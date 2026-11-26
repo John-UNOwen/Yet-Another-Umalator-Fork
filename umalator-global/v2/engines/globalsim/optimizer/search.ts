@@ -18,6 +18,7 @@ import {
 } from './config';
 import { BuildRefLite, calibrateNoise, objectiveOf, pairedOf, PairedDiff, SearchEvaluator, SEED_LIST_SIZE, statsOf } from './evaluator';
 import { NS_SEARCH, NS_VERIFY } from './cache';
+import { currentGpuFit, gpuOpenCostMs } from '../pool';
 import { contributionsOf } from './contributions';
 import { KnapGroup, mckpSolve, mckpSpreadStarts, mckpTopK } from './knapsack';
 import { affordable, affordableAdds, assertFeasible, assertOnePerGroup, BuildSpace, costOf, OptOption, simIdentity } from './space';
@@ -26,6 +27,10 @@ import {
 	ActivationTelemetry, AggregationKind, BuildStats, MeanSem, NoiseInfo, ObjectiveKind, OptimizerProgress,
 	OptimizerResult, ScoredBuild, SeedSlot, SeedValue,
 } from './types';
+
+/** F1: how much of the time left a branch batch must not spend, so it lands
+ *  inside the deadline instead of holding Stage G past it. */
+const BRANCH_BATCH_RESERVE_MS = 1_000;
 
 /** Objective metric as a per-seed pick: a positive Δ must ALWAYS mean "better"
  *  (meanPlacing sign-flipped; gainVsCurrent reduces to lead under pairing —
@@ -508,10 +513,14 @@ async function runSingleScenario(
 	// at every incumbent change and at Stage G; the evaluator enforces the
 	// CACHE_PIN_TOP cap per namespace.
 	const pinnedShort = new Set<string>();
-	const pinSearch = (inc?: BuildRefLite): void => {
+	// F5: two restarts run at once on a timed run, so one incumbent per restart
+	// stays pinned. Pinning only the caller's would let it evict the other's.
+	const pinnedInc = new Map<number, BuildRefLite>();
+	const pinSearch = (restart?: number, inc?: BuildRefLite): void => {
 		if (!ev.pinBuilds) return;
+		if (restart !== undefined && inc) pinnedInc.set(restart, inc);
 		const ids = new Set<string>();
-		if (inc) ids.add(inc.id);
+		for (const b of pinnedInc.values()) ids.add(b.id);
 		for (const b of restartEnds) ids.add(b.id);
 		for (const id of pinnedShort) ids.add(id);
 		ev.pinBuilds(NS_SEARCH, si, [...ids]);
@@ -915,7 +924,7 @@ async function runSingleScenario(
 			if (Date.now() - t0 > cfg.timeBudgetMs || Date.now() > dDeadline) break;
 			// §E: sell known-dead skills before weighing the round (free).
 			X = sellDead(X);
-			pinSearch(X); // §K: the incumbent of this round's ladders is pinned
+			pinSearch(s, X); // §K: the incumbent of this round's ladders is pinned
 			emit('incontext', `${tagOf(s)} round ${it + 1}/${cfg.dMaxIters}`, provisional(X));
 			// ── §K: over-budget adds are measured for the knapsack re-solve ────
 			// An over-budget "X+j" is never adopted (the fallback filter below
@@ -1428,7 +1437,7 @@ async function runSingleScenario(
 					await sev.ensure([{ ns: NS_SEARCH, scenarioIdx: si, build: Xc, positions: Array.from({ length: DEAD_SKILL_MIN_SEEDS }, (_, i) => i) }]);
 					Xc = sellDead(Xc);
 				}
-				pinSearch(Xc); // §K: the climb's incumbent is pinned for this round's ladders
+				pinSearch(s, Xc); // §K: the climb's incumbent is pinned for this round's ladders
 				if (climbOut()) return { X: Xc, p1: false, p2: false };
 				const moves = n1Moves(space, Xc, ctxVal, cfg.deltaMinL, histAdopted, surrScore(Xc), addDead);
 				if (!moves.length) return { X: Xc, p1: true, p2: true }; // degenerate space: X is the only build
@@ -1518,8 +1527,8 @@ async function runSingleScenario(
 		if (!passEnds.some(e => e.id === X.id)) passEnds.push(X);
 		traceRestartEnd(X);
 		peakCerts.set(X.id, { p1: peak.p1, p2: peak.p2 });
-		pinSearch(X); // §K: the end just reached is pinned from here on
-		restartRaceMarks.push(sev.racesRun()); // §K plan: this restart's measured cost is now the estimate for the rest
+		pinSearch(s, X); // §K: the end just reached is pinned from here on
+		restartRaceMarks.push(ev.racesRun()); // §K plan: all routes, the estimate for the rest
 	};
 	for (let s = 0; s < startBuilds.length; s++) {
 		if (ctrl.stopped()) break;
@@ -1536,21 +1545,59 @@ async function runSingleScenario(
 		// G1: the next restart runs on the branch pool while the foreground
 		// carries the restarts after it. The device works for the whole window
 		// instead of one slice, since a device race is slower than a CPU race.
-		// Off for a race budget: concurrent cache sharing would change which
-		// races each restart is charged for and break fixed-budget determinism.
+		// Off for a race budget: shared cache would change the races each restart
+		// is charged for and break fixed-budget determinism, so untimed runs never
+		// pair. Only time-bounded runs, which are not repeatable, ever do.
+		// F7: a cold branch session pays its open inside the first batch, so a pair
+		// whose window cannot cover about three opens would spend it on nothing.
+		const pairWorthOpen = (ev.backgroundWarm?.() ?? false) || restartsEnd - Date.now() >= 3 * gpuOpenCostMs();
 		const pair = !!cfg.concurrentRestarts && !isPolish && Number.isFinite(cfg.timeBudgetMs)
-			&& s + 1 < startBuilds.length && s + 1 !== polishIdx && typeof ev.ensureBackground === 'function';
+			&& s + 1 < startBuilds.length && s + 1 !== polishIdx && typeof ev.ensureBackground === 'function'
+			&& pairWorthOpen;
 		if (pair) {
+			// F1: the branch only takes work the time left can pay for. A launch
+			// that starts before restartsEnd would otherwise run past it and hold
+			// Stage G; with less than one launch floor left the restart stays put.
+			// F2: a batch still in flight at restartsEnd is left behind, so the run
+			// closes on the branch's last adopted end instead of waiting for it.
+			const limited = (reqs: EnsureReq[]): Promise<{ jobErrors: Array<{ jobId: string; error: string }> }> => {
+				const left = restartsEnd - Date.now();
+				if (left <= 0) { ev.abortBackground?.(); return Promise.resolve({ jobErrors: [] }); }
+				const run = ev.ensureBackground!(reqs);
+				run.catch(() => { /* the aborted batch reports nothing */ });
+				return new Promise(resolve => {
+					const timer = setTimeout(() => { ev.abortBackground?.(); resolve({ jobErrors: [] }); }, left);
+					run.then(r => { clearTimeout(timer); resolve(r); }, () => { clearTimeout(timer); resolve({ jobErrors: [] }); });
+				});
+			};
+			const capBranch = async (reqs: EnsureReq[]) => {
+				const left = restartsEnd - Date.now();
+				const asked = reqs.reduce((n, r) => n + r.positions.length, 0);
+				if (left <= 0 || asked <= 0) return { jobErrors: [] };
+				const fit = currentGpuFit();
+				if (!fit) return limited(reqs);
+				const room = left - BRANCH_BATCH_RESERVE_MS - fit.floor;
+				const fits = Math.floor(room / Math.max(1e-6, fit.slope));
+				if (fits < reqs.length) return { jobErrors: [] };
+				const projected = fit.floor + fit.slope * asked;
+				if (projected <= left - BRANCH_BATCH_RESERVE_MS) return limited(reqs);
+				const per = Math.max(1, Math.floor(fits / reqs.length));
+				const capped = reqs.map(r => r.positions.length > per ? { ...r, positions: r.positions.slice(0, per) } : r);
+				return limited(capped);
+			};
 			const branch: SearchEvaluator = {
 				...ev,
-				ensure: ev.ensureBackground!.bind(ev),
+				ensure: capBranch,
 				racesRun: () => ev.racesRun('background'),
 			};
 			const at2 = Date.now();
-			pendingBranch = runRestart(s + 1, branch, { at: at2, deadline: restartsEnd }, false);
+			const branchRun = runRestart(s + 1, branch, { at: at2, deadline: restartsEnd }, false);
+			pendingBranch = branchRun;
 			await runRestart(s, ev, { at, deadline }, false);
 			restartMs.push(Date.now() - at);
-			restartMs.push(Date.now() - at2);
+			// F6: the branch is still running. Its duration joins the average
+			// when it actually ends, not when the foreground start does.
+			void branchRun.then(() => { restartMs.push(Date.now() - at2); });
 			restartAt = null;
 			s++;
 		} else {

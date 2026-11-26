@@ -313,7 +313,13 @@ export function setGpuCostModel(model: { floor: number; slope: number; openMs?: 
 	}
 }
 
-/** Test seam: clear the process-wide gpu model (tests script their own). */
+/** The process-wide device cost model (floor plus slope), for callers that
+ *  size a batch before they ask the pool for it. Null until it is measured. */
+export function currentGpuFit(): { floor: number; slope: number } | null { return sharedGpuFit; }
+
+/** What a cold session costs before its first chunk, measured or the prior. */
+export function gpuOpenCostMs(): number { return sharedGpuOpenMs ?? GPU_STARTUP_PRIOR_MS; }
+
 /** Seeds per bucket for the per-width minimum fit: widths in one bucket share a launch
  *  shape, and the bucket's fastest sample is the least contended one. */
 const GPU_FIT_BUCKET = 64;
@@ -356,6 +362,7 @@ function clampGpuFit(fit: { floor: number; slope: number }, prev?: { floor: numb
 	return { floor, slope };
 }
 
+/** Test seam: clear the process-wide gpu model (tests script their own). */
 export function __testResetGpuFit(): void { sharedGpuFit = null; sharedGpuOpenMs = null; }
 /** Test seam: script the process-wide warm gpu fit. */
 export function __testSetGpuFit(fit: { floor: number; slope: number } | null): void { setGpuCostModel(fit); }
@@ -439,6 +446,9 @@ export interface GlobalsimPool {
 	 * after dispose or a second abort.
 	 */
 	abort(): void;
+	/** True once the gpu lane is warm (handed over warm, or two measured chunks).
+	 *  A cold lane still pays the session open inside its first chunk. */
+	gpuWarm(): boolean;
 	/** Number of live workers (tests). */
 	size(): number;
 	/**
@@ -1777,6 +1787,7 @@ export function createGlobalsimPool(opts: PoolOptions): GlobalsimPool {
 			running = null;
 			r?.reject(new Error('globalsim pool aborted'));
 		},
+		gpuWarm(): boolean { return slots.some(s => isGpuLane(s) && (s.openPaid || s.costSamples.length >= 2)); },
 		size(): number { return slots.length; },
 		timing(): PoolTiming { return { ...timingLedger }; },
 	};

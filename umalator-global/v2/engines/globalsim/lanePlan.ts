@@ -46,6 +46,15 @@ export function plannedBranchThreads(threads: number, cores: number): number {
 }
 
 
+/** Whether a run can pair restarts on the device branch. The search pairs
+ *  only on a timed run with a second start, so any other run (Quick with no
+ *  opening book, Until stopped, an untimed custom run) would leave the device
+ *  idle and two threads unused. Such a run keeps the foreground lane instead.
+ *  `extraStarts` counts the opening-book starts, which add restart points. */
+export function branchCanPair(cfg: { timeBudgetMs: number; restarts: number }, extraStarts = 0): boolean {
+	return Number.isFinite(cfg.timeBudgetMs) && Math.max(1, cfg.restarts) + Math.max(0, extraStarts) >= 2;
+}
+
 export function lanePlanOf(o: { gpu?: GpuVerdict | null; threads: number; cores?: number }): LanePlan {	const { gpu, threads } = o;
 	const cores = o.cores && o.cores > 0 ? Math.floor(o.cores) : undefined;
 	const coreText = cores !== undefined ? ` on ${cores} cores` : '';

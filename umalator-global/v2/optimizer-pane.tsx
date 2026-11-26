@@ -19,7 +19,7 @@ import { buildSpace, BuildSpace, activationCountSkill, simIdentity } from './eng
 import { BuildRefLite, createEvaluator, Evaluator } from './engines/globalsim/optimizer/evaluator';
 import { createController, runOptimizer, SearchController } from './engines/globalsim/optimizer/search';
 import { NS_SEARCH } from './engines/globalsim/optimizer/cache';
-import { plannedBranchThreads } from './engines/globalsim/lanePlan';
+import { branchCanPair, plannedBranchThreads } from './engines/globalsim/lanePlan';
 import { bookCount, bookKey, clearBook, saveBook, selectStarts } from './engines/globalsim/optimizer/book';
 import {
 	applyTuning, CUSTOM_STARTS_MAX, DEFAULT_CUSTOM, effortConfig, KICK_GROW_AFTER, KICKS_PER_VISIT, MAX_SP_BUDGET,
@@ -35,6 +35,7 @@ import type { ChartRaceConditions } from './engines/globalsim/chart';
 import type { MobPreset } from './engines/globalsim/mobs';
 import { ci95 } from './engines/globalsim/metrics';
 import type { WorkerFactory } from './engines/globalsim/pool';
+import { resolveThreadCount } from './engines/globalsim/pool';
 import { loadGlobalsimCourseIds } from './engines/globalsim/courses';
 import { applyExclusions, calculateSkillCost, hintDiscountPercent, hintLinkedIds, MAX_HINT_LEVEL, type PoolExclusion } from './skill-chart-utils';
 import { PoolExclusionList } from './pool-exclusions';
@@ -60,7 +61,7 @@ export interface OptimizerPaneProps {
 	gpuFactory?: WorkerFactory;
 	/** The device branch factory (app-v2 globalsimGpuFactory). When present the
 	 *  second restart runs on the device pool beside the CPU lanes. */
-	gpuBranchFactory?: WorkerFactory;
+	gpuBranchFactory?: WorkerFactory & { prewarm?: () => void };
 	/** CPU-lane factory for the gpu lane's fallback reruns (app-v2 passes the
 	 *  same worker factory). */
 	cpuFactory?: WorkerFactory;
@@ -458,6 +459,10 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 	// away, so every post-await setState below is gated on this.
 	const mountedRef = useRef(true);
 
+	// F7: the session open takes about 27 s on this machine. Asking for it when
+	// the pane first mounts puts that wait in the user's setup time, not the run.
+	useEffect(() => { props.gpuBranchFactory?.prewarm?.(); }, []);
+
 	// If the pane unmounts mid-run, mark it unmounted, then hard-stop the
 	// in-flight work:
 	//  - dispose() only RESOLVES the running pool batch, which does NOT stop the
@@ -704,12 +709,21 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 			// One scenario: the race the user set up.
 			const scenarios: ScenarioSpec[] = [{ id: 'main', label: 'Current setup', conds, mobPreset }];
 			const branchCores = Math.max(1, Math.floor((typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 8));
+			const effort = applyTuning(effortConfig(preset, { starts: customStarts, minutes: customMinutes }), tuningNow());
+			// Opening book: seed the search from prior strong builds for this race
+			// (re-filtered to today's roster).
+			const key = bookKeyNow()!;
+			const bookStarts = useBook ? selectStarts(space, key) : [];
+			// The device branch only pays on a run that pairs restarts. Any other
+			// run keeps the foreground lane and the full thread count, since the
+			// branch would leave the device idle and two threads unused.
+			const branchFactory = props.gpuBranchFactory && branchCanPair(effort, bookStarts.length) ? props.gpuBranchFactory : undefined;
 			ev = createEvaluator({
 				workerFactory, cpuFactory: props.cpuFactory, gpuFactory: props.gpuFactory,
 				// The branch pool owns the device when it exists, so the foreground
 				// pool keeps two threads free for the branch and its host.
-				...(props.gpuBranchFactory
-					? { gpuBranchFactory: props.gpuBranchFactory, gpuBranchThreads: 1, threads: plannedBranchThreads(branchCores, branchCores) }
+				...(branchFactory
+					? { gpuBranchFactory: branchFactory, gpuBranchThreads: 1, threads: plannedBranchThreads(resolveThreadCount(), branchCores) }
 					: {}),
 				space, baseHorse, scenarios, baseSeed: seedUse, skillData,
 				// Every optimizer race runs paired: the search is a chain of paired
@@ -719,14 +733,9 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 			evRef.current = ev;
 			// Open the branch session now. Its engine start takes about half a minute,
 			// which the screening stages can cover instead of the climb.
-			if (props.gpuBranchFactory) {
+			if (branchFactory) {
 				void ev.ensureBackground?.([{ ns: NS_SEARCH, scenarioIdx: 0, build: { id: simIdentity(space, []), selection: [] }, positions: [0] }]).catch(() => { /* the run stays on the CPU lanes */ });
 			}
-
-			// Opening book: seed the search from prior strong builds for this race
-			// (re-filtered to today's roster).
-			const key = bookKeyNow()!;
-			const bookStarts = useBook ? selectStarts(space, key) : [];
 
 			// gainVsCurrent pairs every build against the user's ACTUAL build. That
 			// build is the base build: learned skills ride on baseHorse and
@@ -743,10 +752,9 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 					space, scenarioIdx: 0, objective, aggregation: 'mean',
 					bookStarts, current,
 					effort: {
-						...applyTuning(effortConfig(preset, { starts: customStarts, minutes: customMinutes }), tuningNow()),
-						// With a device branch the restarts pair up; the search itself
-						// keeps the old schedule when there is no time budget.
-						...(props.gpuBranchFactory ? { concurrentRestarts: true } : {}),
+						...effort,
+						// With a device branch the restarts pair up.
+						...(branchFactory ? { concurrentRestarts: true } : {}),
 					},
 					wideSearch, wideSearchSeed: seedUse,
 				},

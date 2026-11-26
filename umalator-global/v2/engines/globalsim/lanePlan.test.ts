@@ -4,7 +4,8 @@
  */
 
 import test from 'tape';
-import { lanePlanOf, lastJobLine, plannedBranchThreads, plannedNativeThreads } from './lanePlan';
+import { branchCanPair, lanePlanOf, lastJobLine, plannedBranchThreads, plannedNativeThreads } from './lanePlan';
+import { effortConfig } from './optimizer/config';
 
 test('lane plan: a ready device names itself and its measured cost', t => {
 	const plan = lanePlanOf({
@@ -59,6 +60,8 @@ test('branch plan: two threads stay free for the device restart', t => {
 	t.equal(plannedBranchThreads(12, 20), 10, 'a smaller request still reserves two');
 	t.equal(plannedBranchThreads(3, 20), 1, 'never below one thread');
 	t.equal(plannedBranchThreads(20, 4), 1, 'a small machine keeps one thread');
+	t.ok(plannedBranchThreads(6, 20) <= 6, 'a 6-thread setting stays at most 6');
+	t.ok(plannedBranchThreads(2, 20) >= 1, 'a 2-thread setting still runs the branch');
 	const plan = lanePlanOf({
 		gpu: { ok: true, device: 'Intel(R) Arc(TM) B580 Graphics', floorMs: 625, slopeMsPerRace: 2.96, parityOk: true },
 		threads: 6, cores: 20,
@@ -76,5 +79,17 @@ test('last job line: races, time, rate and the thread count', t => {
 	t.equal(many, 'Last job: Compare, 1,000 races in 1.6 s (625 races/s) on 19 threads.');
 	const quick = lastJobLine({ label: 'Compare', races: 12, ms: 240, threads: 2 });
 	t.equal(quick, 'Last job: Compare, 12 races in 240 ms (50 races/s) on 2 threads.');
+	t.end();
+});
+
+test('branch pairing: only a timed run with a second start takes the device branch', t => {
+	t.notOk(branchCanPair(effortConfig('quick')), 'Quick has one restart, so it keeps the foreground lane');
+	t.ok(branchCanPair(effortConfig('quick'), 1), 'an opening-book start gives Quick a second restart');
+	t.ok(branchCanPair(effortConfig('standard')), 'Standard pairs');
+	t.ok(branchCanPair(effortConfig('thorough')), 'Thorough pairs');
+	t.notOk(branchCanPair(effortConfig('untilStopped'), 3), 'Until stopped has no time budget, so it never pairs');
+	t.notOk(branchCanPair(effortConfig('custom', { starts: 4, minutes: 0 })), 'an untimed custom run never pairs');
+	t.ok(branchCanPair(effortConfig('custom', { starts: 2, minutes: 5 })), 'a timed custom run with two starts pairs');
+	t.notOk(branchCanPair(effortConfig('custom', { starts: 1, minutes: 5 })), 'a timed custom run with one start does not');
 	t.end();
 });

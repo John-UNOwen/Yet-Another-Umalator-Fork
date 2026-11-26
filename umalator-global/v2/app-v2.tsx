@@ -1040,7 +1040,7 @@ function App() {
 
   // The extra gpu lane's factory: one pinned gpu session, offered only when the
   // server reported a usable GPU. Without it the pools stay all-CPU.
-  const globalsimGpuFactory: WorkerFactory | undefined = useMemo(
+  const globalsimGpuFactory: (WorkerFactory & { prewarm?: () => void }) | undefined = useMemo(
     () =>
       simServerOnline && simServerGpu
         ? simGpuFactory(simServerUrl, simServerToken)

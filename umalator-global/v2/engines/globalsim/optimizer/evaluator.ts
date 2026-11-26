@@ -120,6 +120,12 @@ export interface SearchEvaluator {
 	 *  A slot's value is a pure function of build and seed position, so where it
 	 *  was measured never changes the result. */
 	ensureBackground?(reqs: EnsureReq[]): Promise<{ jobErrors: Array<{ jobId: string; error: string }> }>;
+	/** F2: stop the background route for this run (its deadline passed). The
+	 *  foreground pool and the cache stay as they are. */
+	abortBackground?(): void;
+	/** True once the background route's device session is warm. A cold one
+	 *  still pays its open inside the first chunk. */
+	backgroundWarm?(): boolean;
 	/** Cached seed slots for a build/scenario ([] when unknown). */
 	slots(ns: string, scenarioIdx: number, identity: string): SeedSlot[];
 	/** Races dispatched so far (progress). `route` narrows it to one pool, so
@@ -569,6 +575,8 @@ export function createEvaluator(o: EvaluatorOptions): Evaluator {
 			if (pool) { pool.abort(); pool = null; }
 			if (branchPool) { branchPool.abort(); branchPool = null; }
 		}, // terminal for both pools, the cache survives
+		abortBackground() { if (branchPool) { branchPool.abort(); branchPool = null; } },
+		backgroundWarm: () => (branchPool ? branchPool.gpuWarm() : false),
 		dispose() {
 			if (pool) { pool.dispose(); pool = null; }
 			if (branchPool) { branchPool.dispose(); branchPool = null; }
