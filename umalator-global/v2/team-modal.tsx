@@ -17,7 +17,8 @@ import { UmasTab, UmasTabState } from './roster/umas-tab';
 import { UmasHub, UmasView } from './umas-hub';
 import type { RosterCourse } from './roster/roster-mapping';
 import { umaDisplayName } from './trainee-card-preview';
-import { BASE_PATH, resolveBase } from '../../components/base-path';
+import { resolveBase } from '../../components/base-path';
+import { mobIconUrl } from './icon-urls';
 import icons from '../../icons.json';
 import type { MobPreset } from './engines/globalsim/mobs';
 import {
@@ -60,7 +61,7 @@ interface TeamModalProps {
 
 function portraitFor(outfitId: string, index: number): string {
 	const own = outfitId ? resolveBase((icons as Record<string, string>)[outfitId]) : '';
-	return own || `${BASE_PATH}/icons/mob/trained_mob_chr_icon_${8000 + ((index * 79) % 624)}_000001_01.png`;
+	return own || mobIconUrl(index * 79);
 }
 
 /** The character's name; a runner without one is a mob. */

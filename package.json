@@ -10,7 +10,6 @@
   "bugs": {
     "url": "https://github.com/John-UNOwen/Yet-Another-Umalator-Fork/issues"
   },
-  "main": "index.js",
   "scripts": {
     "self-test:gpu": "node tools/gpu-self-test.mjs",
     "build:global": "cd umalator-global && node build.mjs",
@@ -72,21 +71,19 @@
     "commander": "^13.1.0",
     "esbuild": "^0.19.5",
     "tape": "^5.9.0",
+    "ts-node": "^10.9.2",
     "vite": "^7.3.1"
   },
   "dependencies": {
-    "@floating-ui/dom": "^1.7.2",
     "@google/genai": "^2.10.0",
     "@tanstack/react-table": "^8.21.3",
     "d3": "^7.9.0",
     "fast-check": "^4.5.3",
     "immutable": "^5.0.3",
     "lucide-react": "^0.563.0",
-    "posthog-js": "^1.257.0",
     "prando": "^6.0.1",
     "preact": "^10.18.1",
     "preact-i18n": "^2.4.0-preactx",
-    "ts-node": "^10.9.2",
     "unassert-cli": "github:unassert-js/unassert-cli"
   }
 }

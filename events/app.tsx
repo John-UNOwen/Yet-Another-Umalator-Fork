@@ -13,7 +13,6 @@ import {
   Moon,
   Menu,
   Calculator,
-  Zap,
   Book,
   Clock,
   MapPin,
@@ -808,14 +807,6 @@ function App() {
                   >
                     <Calculator size={16} />
                     Umalator
-                  </a>
-                  <a
-                    href="/hp-calculator/"
-                    class="apps-dropdown-item"
-                    onClick={() => setAppsMenuOpen(false)}
-                  >
-                    <Zap size={16} />
-                    HP Calculator
                   </a>
                   <a
                     href="/docs/"

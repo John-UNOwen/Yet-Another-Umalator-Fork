@@ -386,44 +386,12 @@ function validateAndParseHorseJson(json: any): HorseState | null {
 
 ### Uma Card (PNG Export/Import)
 
-**Location**: [components/UmaCard.ts](../components/UmaCard.ts)
-
-Uma Cards embed JSON data in PNG tEXt metadata chunks, similar to SillyTavern character cards.
-
-**Data Structure:**
-```typescript
-interface UmaCardData {
-  version: number;      // Format version (currently 1)
-  horse: any;           // HorseState JSON from horseStateToJson()
-}
-```
-
-**Export Process** (`createUmaCard`):
-1. Fetch uma portrait from `/icons/chara/trained_chr_icon_{uid}_{outfitId}_02.png`
-2. Convert HorseState to JSON using `horseStateToJson()`
-3. Create PNG tEXt chunk with keyword "UmaCard" and JSON data
-4. Insert chunk before IEND chunk in PNG file
-5. Calculate CRC32 checksum for chunk validation
-
-**Import Process** (`extractDataFromPng`):
-1. Verify PNG signature (8 bytes)
-2. Iterate through PNG chunks looking for tEXt with keyword "UmaCard"
-3. Parse JSON from chunk data
-4. Extract `horse` field and validate with `validateAndParseHorseJson()`
-
-**Technical Details:**
-- PNG chunk format: Length (4) + Type (4) + Data (variable) + CRC (4)
-- tEXt chunk data: Keyword + null byte + text
-- CRC32 checksum calculated over Type + Data bytes
-- Compatible with standard PNG viewers (display portrait, ignore metadata)
-
-**File Naming:**
-- Export: `{character_name}_card.png` (e.g., `Special_Week_card.png`)
-- Character name from `umas.json` based on outfit ID
+Removed. `components/UmaCard.ts` had no caller left in the v2 app, so it was deleted in the
+2026-11 cleanup. Builds are shared as JSON, share links and roster files.
 
 ---
 
 ## Related Files
 
-- [JP-GLOBAL-TERMINOLOGY.md](JP-GLOBAL-TERMINOLOGY.md) - Strategy/aptitude enum mappings
+- [JP-GLOBAL-TERMINOLOGY.md](../docs/JP-GLOBAL-TERMINOLOGY.md) - Strategy/aptitude enum mappings
 - [UMALATOR-GLOBAL-MAPPING.md](UMALATOR-GLOBAL-MAPPING.md) - Build process and data file locations

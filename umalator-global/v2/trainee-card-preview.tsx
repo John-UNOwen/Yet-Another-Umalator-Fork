@@ -9,8 +9,9 @@ import type { UmaState } from './uma-panel';
 import umas from '../umas.json';
 import icons from '../../icons.json';
 import { BASE_PATH, resolveBase } from '../../components/base-path';
+import { randomMobIconUrl } from './icon-urls';
 
-const randomMobIcon = `${BASE_PATH}/icons/mob/trained_mob_chr_icon_${8000 + Math.floor(Math.random() * 624)}_000001_01.png`;
+const randomMobIcon = randomMobIconUrl();
 
 /** Character name from an outfit id (e.g. "El Condor Pasa"), or the fallback. */
 export function umaDisplayName(outfitId: string | undefined, fallback: string): string {

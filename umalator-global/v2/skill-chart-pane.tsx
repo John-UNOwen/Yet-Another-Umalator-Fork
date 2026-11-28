@@ -22,7 +22,8 @@ import skillmeta from '../../skill_meta.json';
 import umas from '../../umas.json';
 import icons from '../../icons.json';
 import notInGame from '../not-in-game.json';
-import { BASE_PATH, resolveBase } from '../../components/base-path';
+import { resolveBase } from '../../components/base-path';
+import { skillIconUrl } from './icon-urls';
 
 interface SkillChartPaneProps {
 	data: SkillChartResult[];
@@ -100,7 +101,7 @@ function SkillNameCell(props: { id: string; showUmaIcons: boolean }) {
 
 	return (
 		<div class="v2-skill-chart-skill-name">
-			<img src={`${BASE_PATH}/icons/${skillmeta[id]?.iconId || 'skill_empty'}.png`} alt="" />
+			{(() => { const src = skillIconUrl(skillmeta[id]?.iconId); return <img src={src} alt="" style={src ? undefined : { visibility: 'hidden' }} />; })()}
 			<span>{name}</span>
 		</div>
 	);

@@ -47,7 +47,7 @@ import {
 	Badge, Button, CustomSelect, Dice5, Input, NumberInput, RotateCcw, Search, SegmentedControl, Switch, Trash2, Upload,
 } from './components';
 import { HorseState } from '../../components/HorseDefTypes';
-import { BASE_PATH } from '../../components/base-path';
+import { skillIconUrl } from './icon-urls';
 import { Grade } from '../../uma-skill-tools/RaceParameters';
 import { fromJS, Map as ImmMap } from 'immutable';
 import { skillDisplayName } from './skill-name';
@@ -132,7 +132,11 @@ const meta = skillmeta as Record<string, { iconId?: string | number; groupId?: s
 
 const skillName = (id: string): string => skillDisplayName(id);
 
-const skillIcon = (id: string): string => `${BASE_PATH}/icons/${meta[id]?.iconId || 'skill_empty'}.png`;
+// A skill without an icon keeps its slot, so names stay aligned.
+const SkillImg = ({ id }: { id: string }) => {
+	const src = skillIconUrl(meta[id]?.iconId);
+	return <img src={src} alt="" loading="lazy" style={src ? undefined : { visibility: 'hidden' }} />;
+};
 
 /** Skill kinds for the pool's groups. Inherited uniques (9xxxxx ids) get their
  *  own group, the rest go by the icon family the game uses for the skill
@@ -159,7 +163,7 @@ function SkillChip(props: { id: string; tone?: 'added' | 'missing' | 'must' }) {
 	const { id, tone } = props;
 	return (
 		<span class={`v2-opt-chip${tone ? ` ${tone}` : ''}`} title={`${skillName(id)} (${id})`}>
-			<img src={skillIcon(id)} alt="" loading="lazy" />
+			<SkillImg id={id} />
 			<span>{skillName(id)}</span>
 		</span>
 	);
@@ -1046,7 +1050,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 									const st = stateOf(id);
 									return (
 										<div class={`v2-opt-skill ${st}`} key={id}>
-											<img src={skillIcon(id)} alt="" loading="lazy" />
+											<SkillImg id={id} />
 											<span class="v2-opt-skill-name" title={id}>{skillName(id)}</span>
 											<HintCost id={id} cost={cost} hint={hints.get(id) ?? 0} disabled={running}
 												onChange={props.onHintChange && ((lv) => props.onHintChange!(id, lv))} />
@@ -1313,7 +1317,7 @@ function BuildBreakdown(props: {
 							<tr key={id} title={win ? `Win rate without it: ${fmtN(-win.mean * 100, 1)} ± ${fmtN(ciHalfWidth(win.ci95) * 100, 1)} points` : undefined}>
 								<td>
 									<div class="v2-opt-skill-cell">
-										<img src={skillIcon(id)} alt="" loading="lazy" />
+										<SkillImg id={id} />
 										<span>{skillName(id)}</span>
 										{activationCountSkill(id) && <span class="v2-opt-muted" title="It only fires after other skills have, so its rate is measured from races, not predicted">*</span>}
 									</div>

@@ -14,7 +14,7 @@ This fork is **Global/English only, GlobalSim only**: the JP app, the classic Ty
 
 ### Live Applications
 
-This fork deploys **one** application. `.github/workflows/pages.yml` builds the v2 app and publishes `_site` (the Vite `dist/` plus `icons/`, `fonts/`, `globalsim/` and the og image) to <https://john-unowen.github.io/Yet-Another-Umalator-Fork/> on every push to `master`.
+This fork deploys **one** application. `.github/workflows/pages.yml` builds the v2 app and publishes `_site` (the Vite `dist/` plus `icons/`, `globalsim/`, `ocr/` and the og image) to <https://john-unowen.github.io/Yet-Another-Umalator-Fork/> on every push to `master`.
 
 | Application | Where | Description |
 |------------|-----|-------------|
@@ -68,7 +68,7 @@ node build.mjs --debug      # Unminified with assertions
 - V2: `http://localhost:8000/umalator-global/v2/`
 
 The dev server:
-- Serves files from project root (includes shared `icons/`, `fonts/`)
+- Serves files from project root (includes the shared `icons/`)
 - Auto-rebuilds on source changes
 - Strips `/uma-tools/` prefix from asset requests
 
@@ -89,12 +89,14 @@ committed bundles assume the upstream `/uma-tools/` asset prefix.
 V2 can optionally use Vite for development (faster HMR):
 
 ```bash
-cd umalator-global/v2
-npm run dev    # Vite dev server on http://localhost:5173
-npm run build  # Production build
+npm run dev:v2    # from the repo root: Vite dev server on http://localhost:5173
+npm run build:v2  # production build into umalator-global/v2/dist
 ```
 
-**Note**: `build.mjs` is the primary build system. Vite is optional for v2-only development.
+`umalator-global/v2/` has no `package.json` of its own, so run these from the repo root.
+
+**Note**: the deployed site is the Vite build. `build.mjs` regenerates the data files, and its
+esbuild bundle (`v2/bundle-v2.js`, gitignored) only backs the `--serve` dev server.
 
 ### IDE Errors to Ignore
 
@@ -252,9 +254,7 @@ v2/
 
 **Horse Configuration:**
 - `HorseDefTypes.ts`: HorseState Record class (Immutable.js) with regional defaults
-- `UmaCard.ts`: PNG export/import with embedded JSON metadata
 - `GeminiOCR.ts`: the cloud OCR call kept behind the screenshot import's fallback button
-- `Dropdown.tsx`: Reusable dropdown menu component
 
 **Race Visualization:**
 - `RaceTrack.tsx`: Interactive track visualization with corners, slopes, skill regions
@@ -271,13 +271,6 @@ v2/
 - Uses `horseStateToJson()` to serialize HorseState
 - Skills exported as array of skill IDs
 - Includes all stats, aptitudes, strategy, mood, skills, and forced positions
-
-**Uma Card (PNG Export/Import):**
-- Embeds JSON data in PNG tEXt metadata chunks with keyword "UmaCard"
-- Fetches character portrait from `/icons/chara/trained_chr_icon_{uid}_{outfitId}_02.png`
-- PNG remains viewable while carrying build data
-- Compatible with sharing platforms
-- Extraction reads PNG chunks, parses JSON, validates and loads
 
 **OCR Screenshot Import:**
 - `v2/ocr-modal.tsx` recognises screenshots on the device: `components/screenshot-ocr/ocr.worker.ts`
@@ -823,7 +816,7 @@ The caveats below are inherited from the removed single-uma solver. They have **
 - Skill IDs can be found using `skillgrep.ts -d` or from GameTora (with "Show skill IDs" enabled)
 - The project uses "バ身" (bashin/horse lengths, 1 = 2.5m) as the unit for measuring distance gain
 - Frontend apps use `CC_GLOBAL` flag (esbuild define) to toggle JP/Global variants
-- Shared assets (`icons/`, `fonts/`) sit at the project root and are published alongside the app. The app builds their URLs with `resolveBase()` in `components/base-path.ts`, from `CC_BASE_PATH` (the Pages workflow sets it from the repo name, local builds default to `/uma-tools`)
+- Shared assets (`icons/`) sit at the project root and are published alongside the app. The app builds their URLs with `resolveBase()` in `components/base-path.ts`, from `CC_BASE_PATH` (the Pages workflow sets it from the repo name, local builds default to `/uma-tools`)
 
 ## Japanese-to-English Terminology
 
@@ -859,7 +852,7 @@ The old v1 scheme (hand-edited `?v=YYYYMMDD[x]` version queries on `bundle.js`,
 **Workflow**: `.github/workflows/pages.yml`, on push to `master` or manual dispatch.
 
 - Builds the wasm (`wasm-pack 0.15.1`, `--target web`), the Vite app, and the
-  runtime assets, then assembles `_site` = `umalator-global/v2/dist/.` + `icons/` + `fonts/` +
+  runtime assets, then assembles `_site` = `umalator-global/v2/dist/.` + `icons/` + `ocr/` +
   `globalsim/` + `og-image-v2.png` + `.nojekyll`.
 - `CC_BASE_PATH=/${{ github.event.repository.name }}` sets the asset prefix from the repo name,
   so a rename or a root-domain deploy needs no code change (`CC_BASE_PATH=''` = site root).
@@ -871,7 +864,8 @@ The old v1 scheme (hand-edited `?v=YYYYMMDD[x]` version queries on `bundle.js`,
 `ci.yml` runs on push and pull request: the engine's own `cargo test`, the wasm-vs-native byte
 parity check, the GlobalSim suites (compact-record parity and the full-spurt judge included),
 `test:optimizer`, and the career import, skill hints, team presets, lane plan, skill drift, mechanics and base-path suites.
-It does not run `test:optimizer:slow`, `test:roster` or `uma-skill-tools`' own `npm test`.
+It does not run `test:optimizer:slow` or `test:roster`. `uma-skill-tools`' own `npm test` runs in
+`sync-upstream-data.yml`, not here.
 `sync-upstream-data.yml` runs daily, pulls the upstream
 game data, and opens a PR against `master`. Merging is what deploys it.
 

@@ -36,6 +36,7 @@ import skillmeta from '../../skill_meta.json';
 import { skillGroups } from './skill-chart-utils';
 import notInGame from '../not-in-game.json';
 import { BASE_PATH, resolveBase } from '../../components/base-path';
+import { randomMobIconUrl } from './icon-urls';
 import { track } from './analytics';
 
 // ============================================
@@ -162,9 +163,7 @@ export function UmaPortrait({ outfitId, onSelect, hideNotInGame = false, rosterR
 	}, [searchQuery, hideNotInGame, showUnreleased, globalsimSkillIds]);
 
 	// Random mob portrait for empty state
-	const randomMob = useMemo(() =>
-		`${BASE_PATH}/icons/mob/trained_mob_chr_icon_${8000 + Math.floor(Math.random() * 624)}_000001_01.png`,
-	[]);
+	const randomMob = useMemo(randomMobIconUrl, []);
 
 	const openSearch = useCallback(() => {
 		setIsSearchOpen(true);

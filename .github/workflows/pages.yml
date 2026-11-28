@@ -1,7 +1,7 @@
 # GitHub Pages deployment for the GlobalSim fork (integration plan Phase 6).
 #
 # The v2 app is the site root: _site/ = vite dist + the runtime assets it
-# fetches (icons/, fonts/, globalsim/). The asset prefix is NOT hardcoded —
+# fetches (icons/, globalsim/, ocr/). The asset prefix is NOT hardcoded —
 # CC_BASE_PATH is filled from the repo name, so the Pages project works under
 # any repo name (and a root-level/custom-domain deploy just sets CC_BASE_PATH='').
 # Pages ignores _redirects/Functions, so no Cloudflare-era routing here.
@@ -100,7 +100,7 @@ jobs:
           # _site receives only what the site serves — no git, no mdb, no sources.
           mkdir -p _site
           cp -r umalator-global/v2/dist/. _site/
-          cp -r icons fonts _site/
+          cp -r icons _site/
           cp -r globalsim _site/globalsim
           cp -r ocr _site/ocr
           cp og-image-v2.png _site/ 2>/dev/null || true

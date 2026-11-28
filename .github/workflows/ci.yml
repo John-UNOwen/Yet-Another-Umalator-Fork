@@ -199,7 +199,7 @@ jobs:
       - name: Build v2 (vite)
         run: npm run build:v2
 
-      - name: Build v1 + v2 (esbuild)
+      - name: Build v2 (esbuild)
         run: npm run build:global
 
   optimizer:

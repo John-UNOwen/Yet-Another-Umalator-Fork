@@ -53,54 +53,6 @@ const mockAssert = {
 	}
 };
 
-const redirectTable = {
-	name: 'redirectTable',
-	setup(build) {
-		build.onResolve({filter: /^@tanstack\//}, args => ({
-			path: path.join(dirname, '..', 'vendor', args.path.slice(10), 'index.ts')
-		}));
-	}
-};
-
-const seedrandomPlugin = {
-	name: 'seedrandomPlugin',
-	setup(build) {
-		build.onResolve({filter: /^seedrandom$/}, args => ({
-			path: args.path,
-			namespace: 'seedrandom-ns'
-		}));
-		build.onLoad({filter: /.*/, namespace: 'seedrandom-ns'}, () => ({
-			contents: `
-// Simple seedrandom implementation for browser
-export default function seedrandom(seed) {
-	let x = 0;
-	let y = 0;
-	let z = 0;
-	let w = 0;
-
-	function next() {
-		const t = x ^ (x << 11);
-		x = y;
-		y = z;
-		z = w;
-		w = w ^ (w >>> 19) ^ (t ^ (t >>> 8));
-		return (w >>> 0) / 0x100000000;
-	}
-
-	// Simple seed initialization
-	const str = seed.toString();
-	for (let i = 0; i < str.length; i++) {
-		x = (x * 31 + str.charCodeAt(i)) >>> 0;
-	}
-
-	return next;
-}
-			`,
-			loader: 'js'
-		}));
-	}
-};
-
 // Regenerate not-in-game.json by diffing local data against Global master.mdb.
 // When master.mdb is absent (e.g. on Cloudflare Pages CI), we leave the
 // committed not-in-game.json alone — it's the source of truth at deploy time.
@@ -615,9 +567,9 @@ const buildOptionsV2 = {
 	outdir: '.',
 	write: !serve,
 	format: 'esm',  // v2 uses import.meta (env vars, worker URLs) — legal only in ESM output
-	define: {CC_DEBUG: debug.toString(), CC_GLOBAL: 'true', CC_DEV: isDev.toString(), CC_OCR_PROXY: JSON.stringify(process.env.OCR_PROXY_URL || ''), CC_TURNSTILE_SITEKEY: JSON.stringify(process.env.TURNSTILE_SITEKEY || ''), CC_COW_SKIN: JSON.stringify(process.env.COW_SKIN || ''), CC_GOATCOUNTER: JSON.stringify(process.env.GOATCOUNTER_CODE || ''), 'globalThis.CC_BASE_PATH': JSON.stringify(process.env.CC_BASE_PATH ?? '/uma-tools')},
+	define: {CC_DEBUG: debug.toString(), CC_GLOBAL: 'true', CC_DEV: isDev.toString(), CC_OCR_PROXY: JSON.stringify(process.env.OCR_PROXY_URL || ''), CC_TURNSTILE_SITEKEY: JSON.stringify(process.env.TURNSTILE_SITEKEY || ''), CC_GOATCOUNTER: JSON.stringify(process.env.GOATCOUNTER_CODE || ''), 'globalThis.CC_BASE_PATH': JSON.stringify(process.env.CC_BASE_PATH ?? '/uma-tools')},
 	external: ['*.ttf'],
-	plugins: [redirectData, mockAssert, seedrandomPlugin],  // No redirectTable - use npm packages
+	plugins: [redirectData, mockAssert],
 };
 
 const MIME_TYPES = {

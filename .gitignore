@@ -52,3 +52,11 @@ videos/
 /ocr/ort/
 /ocr/models/
 /ocr/licenses/
+
+# esbuild output of the v2 app (the site deploys the Vite dist/, and CI rebuilds this)
+/umalator-global/v2/bundle-v2.js
+/umalator-global/v2/bundle-v2.css
+
+# regression checkpoints: create-checkpoint.ts writes them, check.ts reads the newest
+/uma-skill-tools/test/regression/checkpoints/
+

@@ -34,7 +34,7 @@ node build.mjs --debug          # unminified, with assertions
 ```
 
 The dev server serves the repo root, so open `http://localhost:8000/umalator-global/v2/`. Shared
-`icons/` and `fonts/` sit above this directory and are served too.
+`icons/` sit above this directory and are served too.
 
 Vite is what CI builds and Pages deploys. From the repo root:
 
