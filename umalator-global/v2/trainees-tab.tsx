@@ -10,7 +10,7 @@ import { h } from 'preact';
 import { useState, useCallback, useEffect, useRef, useMemo } from 'preact/hooks';
 import { Button, Tooltip, Modal, Dropdown } from './components';
 import type { DropdownItem } from './components';
-import { Save, Trash2, Upload, Users, FolderPlus, Folder, FolderOpen, ChevronRight, ChevronDown, ArrowLeft, Layers, List } from 'lucide-react';
+import { Save, Trash2, Upload, Users, FolderPlus, Folder, FolderOpen, ChevronRight, ChevronDown, ArrowLeft, Layers, List, Flag } from 'lucide-react';
 import {
 	SavedSlot,
 	TraineeFolder,
@@ -178,9 +178,11 @@ interface TraineeCardProps {
 	onMoveToFolder: (folder: string | null) => void;
 	showUma2Button: boolean;
 	folders: TraineeFolder[];
+	/** Pick mode: the load button reads this and the card has no other actions. */
+	pickLabel?: string;
 }
 
-function TraineeCard({ slot, onLoadToUma1, onLoadToUma2, onDelete, onMoveToFolder, showUma2Button, folders }: TraineeCardProps) {
+function TraineeCard({ slot, onLoadToUma1, onLoadToUma2, onDelete, onMoveToFolder, showUma2Button, folders, pickLabel }: TraineeCardProps) {
 	const [memo, setMemo] = useState(slot.memo || '');
 	const memoTimeoutRef = useRef<number | null>(null);
 
@@ -216,21 +218,25 @@ function TraineeCard({ slot, onLoadToUma1, onLoadToUma2, onDelete, onMoveToFolde
 	return (
 		<div class="v2-trainee-card">
 			<TraineeCardPreview data={slot.data} name={slot.name}>
-				<textarea
-					class="v2-trainee-memo"
-					placeholder="Add notes..."
-					value={memo}
-					onInput={(e) => handleMemoChange((e.target as HTMLTextAreaElement).value)}
-					rows={1}
-				/>
+				{pickLabel ? (
+					memo && <div class="v2-trainee-memo v2-trainee-memo-readonly">{memo}</div>
+				) : (
+					<textarea
+						class="v2-trainee-memo"
+						placeholder="Add notes..."
+						value={memo}
+						onInput={(e) => handleMemoChange((e.target as HTMLTextAreaElement).value)}
+						rows={1}
+					/>
+				)}
 			</TraineeCardPreview>
 
 			{/* Actions */}
 			<div class="v2-trainee-actions">
 				<button class="v2-trainee-load-btn uma1" onClick={onLoadToUma1}>
-					Load{showUma2Button ? ' Uma 1' : ''}
+					{pickLabel ?? `Load${showUma2Button ? ' Uma 1' : ''}`}
 				</button>
-				{showUma2Button && (
+				{pickLabel ? null : showUma2Button && (
 					<button class="v2-trainee-load-btn uma2" onClick={onLoadToUma2}>
 						Load Uma 2
 					</button>
@@ -255,11 +261,11 @@ function TraineeCard({ slot, onLoadToUma1, onLoadToUma2, onDelete, onMoveToFolde
 						]}
 					/>
 				)}
-				<Tooltip content="Delete" position="top">
+				{!pickLabel && <Tooltip content="Delete" position="top">
 					<button class="v2-trainee-delete-btn" onClick={handleDelete}>
 						<Trash2 size={14} />
 					</button>
-				</Tooltip>
+				</Tooltip>}
 			</div>
 		</div>
 	);
@@ -275,10 +281,12 @@ interface FolderSectionProps {
 	onToggle: () => void;
 	onDelete: () => void;
 	onRename: (newName: string) => void;
+	/** Pick mode: no rename or delete. */
+	readOnly?: boolean;
 	children: any;
 }
 
-function FolderSection({ folder, slots, onToggle, onDelete, onRename, children }: FolderSectionProps) {
+function FolderSection({ folder, slots, onToggle, onDelete, onRename, readOnly, children }: FolderSectionProps) {
 	const [editing, setEditing] = useState(false);
 	const [editName, setEditName] = useState(folder.name);
 	const inputRef = useRef<HTMLInputElement>(null);
@@ -325,17 +333,19 @@ function FolderSection({ folder, slots, onToggle, onDelete, onRename, children }
 							onClick={(e) => e.stopPropagation()}
 						/>
 					) : (
-						<span class="v2-folder-name" onDblClick={(e) => { e.stopPropagation(); handleStartEdit(); }}>
+						<span class="v2-folder-name" onDblClick={readOnly ? undefined : (e) => { e.stopPropagation(); handleStartEdit(); }}>
 							{folder.name}
 						</span>
 					)}
 					<span class="v2-folder-count">{slots.length}</span>
 				</div>
-				<Tooltip content="Delete folder" position="top">
-					<button class="v2-folder-delete-btn" onClick={handleDeleteFolder}>
-						<Trash2 size={14} />
-					</button>
-				</Tooltip>
+				{!readOnly && (
+					<Tooltip content="Delete folder" position="top">
+						<button class="v2-folder-delete-btn" onClick={handleDeleteFolder}>
+							<Trash2 size={14} />
+						</button>
+					</Tooltip>
+				)}
 			</div>
 			{!folder.collapsed && (
 				<div class="v2-folder-section-content">
@@ -395,6 +405,11 @@ interface TraineesTabProps {
 	currentMode: 'compare' | 'skill' | 'optimizer';
 	currentUma1: UmaState;
 	currentUma2: UmaState;
+	/** Pick mode (the Team editor): each card offers one button with this label,
+	 *  which calls onLoadToUma1; saving and folder changes are hidden. */
+	pickLabel?: string;
+	/** Opens the race import (horseACT file or Hakuraku link). */
+	onImportRace?: () => void;
 }
 
 export function TraineesTab({
@@ -403,6 +418,8 @@ export function TraineesTab({
 	currentMode,
 	currentUma1,
 	currentUma2,
+	pickLabel,
+	onImportRace,
 }: TraineesTabProps) {
 	const [slots, setSlots] = useState<SavedSlot[]>([]);
 	const [folders, setFolders] = useState<TraineeFolder[]>([]);
@@ -508,7 +525,7 @@ export function TraineesTab({
 		onLoadToUma2(data);
 	}, [onLoadToUma2]);
 
-	const showUma2Button = currentMode === 'compare';
+	const showUma2Button = currentMode === 'compare' && !pickLabel;
 
 	// Render a grid of trainee cards
 	const renderCards = (cardSlots: SavedSlot[]) => (
@@ -522,7 +539,8 @@ export function TraineesTab({
 					onDelete={() => handleDelete(slot.name)}
 					onMoveToFolder={(f) => handleMoveToFolder(slot.name, f)}
 					showUma2Button={showUma2Button}
-					folders={folders}
+					folders={pickLabel ? [] : folders}
+					pickLabel={pickLabel}
 				/>
 			))}
 		</div>
@@ -542,14 +560,14 @@ export function TraineesTab({
 						<span>{drilldownFolder} ({folderSlots.length})</span>
 					</div>
 					<div class="v2-trainees-save-buttons">
-						<Button
+						{!pickLabel && <Button
 							variant="primary"
 							size="sm"
 							onClick={() => handleOpenSaveModal(1)}
 							icon={<Save size={12} />}
 						>
 							Save{showUma2Button ? ' (1)' : ''}
-						</Button>
+						</Button>}
 						{showUma2Button && (
 							<Button
 								variant="secondary"
@@ -593,14 +611,14 @@ export function TraineesTab({
 					<span>Saved Builds ({slots.length})</span>
 				</div>
 				<div class="v2-trainees-save-buttons">
-					<Button
+					{!pickLabel && <Button
 						variant="primary"
 						size="sm"
 						onClick={() => handleOpenSaveModal(1)}
 						icon={<Save size={12} />}
 					>
 						Save Trainee{showUma2Button ? ' (1)' : ''}
-					</Button>
+					</Button>}
 					{showUma2Button && (
 						<Button
 							variant="secondary"
@@ -611,14 +629,21 @@ export function TraineesTab({
 							Save Trainee (2)
 						</Button>
 					)}
-					<Button
+					{!pickLabel && <Button
 						variant="secondary"
 						size="sm"
 						onClick={() => setFolderModalOpen(true)}
 						icon={<FolderPlus size={12} />}
 					>
 						New Folder
-					</Button>
+					</Button>}
+					{onImportRace && !pickLabel && (
+						<Tooltip content="Add umas from a race: a horseACT race file or a Hakuraku share link" position="top">
+							<Button variant="secondary" size="sm" onClick={onImportRace} icon={<Flag size={12} />}>
+								Import race
+							</Button>
+						</Tooltip>
+					)}
 					<Tooltip content={viewMode === 'sections' ? 'Switch to folder view' : 'Switch to section view'} position="top">
 						<button
 							class="v2-view-toggle-btn"
@@ -656,6 +681,7 @@ export function TraineesTab({
 								onToggle={() => handleToggleFolder(folder.name)}
 								onDelete={() => handleDeleteFolder(folder.name)}
 								onRename={(n) => handleRenameFolder(folder.name, n)}
+								readOnly={!!pickLabel}
 							>
 								{folderSlots.length === 0 ? (
 									<div class="v2-folder-empty">No builds in this folder</div>

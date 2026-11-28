@@ -104,6 +104,9 @@ export interface BanditResult {
 	 *  no prior is given). They never raced, so they are absent from
 	 *  `measured`; the caller treats them as bound-certified hopeless (§C). */
 	priorCut: number;
+	/** A branch batch was capped or skipped, so the ladder stopped short of what
+	 *  it asked for: the batch certifies nothing. */
+	truncated?: boolean;
 }
 
 interface Row {
@@ -153,10 +156,11 @@ export async function banditVsIncumbent(ev: SearchEvaluator, o: BanditOpts): Pro
 	// Round 0: everyone gets the start rung (ensure() skips cached positions).
 	{
 		const positions = Array.from({ length: start }, (_, i) => i);
-		await ev.ensure([
+		const round0 = await ev.ensure([
 			...cands.map(c => ({ ns: o.ns, scenarioIdx: o.scenarioIdx, build: c, positions })),
 			{ ns: o.ns, scenarioIdx: o.scenarioIdx, build: o.incumbent, positions },
 		]);
+		if (round0.truncated) return { survivors: [], measured: [], capCut: 0, priorCut, truncated: true };
 	}
 	let alive = cands;
 	let lastN = start;
@@ -226,9 +230,10 @@ export async function banditVsIncumbent(ev: SearchEvaluator, o: BanditOpts): Pro
 			reqs.push({ ns: o.ns, scenarioIdx: o.scenarioIdx, build: r.build, positions: Array.from({ length: newN }, (_, i) => i) });
 		}
 		reqs.push({ ns: o.ns, scenarioIdx: o.scenarioIdx, build: o.incumbent, positions: Array.from({ length: lastN }, (_, i) => i) });
-		await ev.ensure(reqs);
+		const grown = await ev.ensure(reqs);
 		o.onRound?.(kept.length, lastN);
 		alive = kept.map(r => r.build);
+		if (grown.truncated) return { ...done(best), capCut, priorCut, truncated: true };
 	}
 	return { ...done(best), capCut, priorCut };
 }
@@ -328,10 +333,11 @@ export async function raceWave(ev: SearchEvaluator, o: RaceWaveOpts): Promise<Ra
 	const rungMin = o.rungMin ?? BANDIT_CHUNK_SIZE;
 	const start = o.startSeeds ?? BANDIT_START_SEEDS;
 	const inc = o.incumbent;
-	await ev.ensure([
+	const startBatch = await ev.ensure([
 		...cands.map(c => ({ ns: o.ns, scenarioIdx: o.scenarioIdx, build: c, positions: prefix(start) })),
 		{ ns: o.ns, scenarioIdx: o.scenarioIdx, build: inc, positions: prefix(start) },
 	]);
+	if (startBatch.truncated) return empty(true);
 	const diffOf = (c: BuildRefLite) => ev.paired(o.ns, o.scenarioIdx, c, inc, o.pick);
 	const last = new Map<string, PairedDiff>();
 	const sds: number[] = [];
@@ -390,10 +396,11 @@ export async function raceWave(ev: SearchEvaluator, o: RaceWaveOpts): Promise<Ra
 			let m = Math.min(nMax, CLIMB_CONFIRM_START);
 			while (open.length) {
 				const hi = Math.max(...open.map(c => endOf(c, m)));
-				await ev.ensure([
+				const confirmBatch = await ev.ensure([
 					...open.map(c => ({ ns: o.ns, scenarioIdx: o.scenarioIdx, build: c, positions: range(base.get(c.id)!, endOf(c, m)) })),
 					{ ns: o.ns, scenarioIdx: o.scenarioIdx, build: inc, positions: prefix(hi) },
 				]);
+				if (confirmBatch.truncated) return out(null, true);
 				const passed: BuildRefLite[] = [];
 				const stay: BuildRefLite[] = [];
 				for (const c of open) {
@@ -441,7 +448,8 @@ export async function raceWave(ev: SearchEvaluator, o: RaceWaveOpts): Promise<Ra
 			return { ns: o.ns, scenarioIdx: o.scenarioIdx, build: c, positions: prefix(to) };
 		});
 		reqs.push({ ns: o.ns, scenarioIdx: o.scenarioIdx, build: inc, positions: prefix(incTo) });
-		await ev.ensure(reqs);
+		const grown = await ev.ensure(reqs);
+		if (grown.truncated) return out(null, true);
 		for (const c of alive) { const d = diffOf(c); if (d) last.set(c.id, d); }
 	}
 }

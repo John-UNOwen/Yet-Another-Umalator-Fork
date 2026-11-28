@@ -43,9 +43,13 @@ export interface UmasTabProps {
 	onLoadToUma2: (state: UmaState) => void;
 	currentMode: 'compare' | 'skill' | 'optimizer';
 	course: RosterCourse;
+	/** Pick mode (the Team editor): one button per card with this label, calling onLoadToUma1. */
+	pickLabel?: string;
+	/** Opens the race import (horseACT file or Hakuraku link). */
+	onImportRace?: () => void;
 }
 
-export function UmasTab({ state, onStateChange, onLoadToUma1, onLoadToUma2, currentMode, course }: UmasTabProps) {
+export function UmasTab({ state, onStateChange, onLoadToUma1, onLoadToUma2, currentMode, course, pickLabel, onImportRace }: UmasTabProps) {
 	const { roster, filters, sort, filtersOpen } = state;
 	const [code, setCode] = useState('');
 	const [error, setError] = useState('');
@@ -178,6 +182,11 @@ export function UmasTab({ state, onStateChange, onLoadToUma1, onLoadToUma2, curr
 				<span class="rosterHint">
 					Your roster export from UmaExtractor. Nothing leaves your browser.
 				</span>
+				{onImportRace && (
+					<Button variant="secondary" onClick={onImportRace} title="Add umas from a race: a horseACT race file or a Hakuraku share link">
+						Import race
+					</Button>
+				)}
 			</div>
 
 			<details class="rosterPasteFallback">
@@ -246,6 +255,7 @@ export function UmasTab({ state, onStateChange, onLoadToUma1, onLoadToUma2, curr
 							uma={uma}
 							course={course}
 							showUma2={currentMode === 'compare'}
+							pickLabel={pickLabel}
 							onLoadUma1={u => onLoadToUma1(decodedUmaToUmaState(u, course))}
 							onLoadUma2={u => onLoadToUma2(decodedUmaToUmaState(u, course))}
 							onPromote={handlePromote}

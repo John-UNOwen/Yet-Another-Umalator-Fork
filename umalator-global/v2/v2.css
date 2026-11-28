@@ -939,6 +939,8 @@ body {
 }
 .v2-globalsim-field .v2-select {
   min-width: 10rem;
+  /* A long team name truncates instead of widening the header row. */
+  max-width: 18rem;
 }
 /* Compare layout switch (Mob field | Head-to-head): a compact mode-toggle
    living next to the field/gate selects instead of the header's big one. */
@@ -2424,6 +2426,7 @@ body {
 
 .v2-select-trigger {
   width: 100%;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2453,6 +2456,8 @@ body {
 
 .v2-select-value {
   flex: 1;
+  /* Lets a long label (a team name) shrink to its ellipsis. */
+  min-width: 0;
   text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2603,7 +2608,8 @@ body {
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-lg);
   padding: 4px;
-  z-index: 1000;
+  /* Portaled to <body>: above dialogs (1150), like the select dropdown. */
+  z-index: 1200;
   animation: v2-dropdown-appear 0.15s ease-out;
 }
 
@@ -2934,7 +2940,9 @@ body {
   justify-content: center;
   background: rgba(0, 0, 0, 0.7);
   backdrop-filter: blur(4px);
-  z-index: 300;
+  /* Above the phone nav bar (1000) and settings sheet (1100), below select
+     dropdowns (1200) so a select inside a dialog still opens over it. */
+  z-index: 1150;
   animation: v2-modal-fade-in 0.2s ease-out;
 }
 
@@ -2954,6 +2962,10 @@ body {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
   max-height: 90vh;
+  /* Never wider than the screen: a fixed size class (800px) would otherwise
+     fall back to its content's width and push Close off a phone. */
+  max-width: calc(100vw - 2 * var(--space-md));
+  min-width: 0;
   display: flex;
   flex-direction: column;
   animation: v2-modal-slide-in 0.25s ease-out;
@@ -3024,6 +3036,7 @@ body {
 
 .v2-modal-body {
   flex: 1;
+  min-width: 0;
   padding: var(--space-lg);
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -4859,7 +4872,9 @@ body {
 /* Grid */
 .v2-trainees-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  /* minmax(0, …): a plain 1fr column never shrinks below its content, and the
+     stat row pushed the right column past the drawer's edge. */
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-md);
   padding: var(--space-md);
   overflow-y: auto;
@@ -4953,7 +4968,8 @@ body {
 /* Stats preview */
 .v2-trainee-stats-preview {
   display: flex;
-  gap: var(--space-xs);
+  flex-wrap: wrap;
+  gap: 2px var(--space-xs);
   font-size: var(--font-xs);
   font-family: var(--font-mono);
   color: var(--color-text-muted);
@@ -5116,9 +5132,9 @@ body {
   color: var(--color-text-faint);
 }
 
-/* Folder dropdown portal needs higher z-index */
+/* Folder dropdown portal needs higher z-index (above dialogs, 1150) */
 .v2-dropdown-menu[style*="position: fixed"] {
-  z-index: 1000;
+  z-index: 1200;
 }
 
 /* View toggle button */
@@ -8913,7 +8929,9 @@ tr:hover .v2-skill-hide-btn {
   left: 50%;
   bottom: calc(24px + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
-  z-index: 10001;
+  /* Above the phone nav bar (1000), below the settings sheet (1100) and
+     dialogs (1150), so it never covers or swallows their controls. */
+  z-index: 1050;
   display: flex;
   align-items: center;
   gap: var(--space-md);
@@ -8976,5 +8994,514 @@ tr:hover .v2-skill-hide-btn {
   .v2-update-banner-actions {
     width: 100%;
     justify-content: flex-end;
+  }
+}
+
+/* ============================================
+   TEAM (custom fields) + IMPORT RACE
+   ============================================ */
+
+/* In the settings panel (phones) the field row wraps: a long field name would
+   otherwise push Team, Gate and the paired switch off the screen. */
+.v2-conditions .v2-globalsim-field {
+  flex-wrap: wrap;
+}
+.v2-conditions .v2-globalsim-field .v2-field-preset-select {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+/* The Umas tab: saved builds and the game roster behind one switch. */
+.v2-umas-hub {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.v2-umas-hub-switch {
+  margin-bottom: var(--space-sm);
+}
+.v2-umas-hub-body {
+  flex: 1;
+  min-height: 0;
+}
+
+/* Header: the Edit teams button in front of the Field select. An outlined
+   accent button, so it reads as an action and not as a select or as the
+   active half of the Mob field / Head-to-head switch beside it. */
+.v2-field-team-btn.v2-button {
+  height: 34px;
+  flex-shrink: 0;
+  padding: 0 var(--space-md);
+  background: transparent;
+  border: 1.5px solid var(--color-primary);
+  color: var(--color-primary);
+  font-weight: 600;
+}
+.v2-field-team-btn.v2-button:hover:not(:disabled) {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-primary-text);
+  box-shadow: 0 0 12px var(--color-primary-glow);
+}
+.v2-field-team-btn.v2-button:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.v2-team-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-md);
+}
+.v2-team-select {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.v2-team-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+.v2-team-name {
+  margin-bottom: var(--space-md);
+  max-width: 24rem;
+}
+.v2-team-note,
+.v2-team-hint {
+  color: var(--color-text-muted);
+  font-size: var(--font-sm);
+  margin: 0 0 var(--space-md);
+}
+.v2-team-settings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-md) var(--space-lg);
+  margin-bottom: var(--space-sm);
+}
+.v2-team-setting {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+.v2-team-setting-label {
+  font-size: var(--font-sm);
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+.v2-team-error,
+.v2-race-import-error {
+  border: 1px solid var(--color-error);
+  color: var(--color-error);
+  border-radius: var(--radius-sm);
+  padding: var(--space-xs) var(--space-sm);
+  font-size: var(--font-sm);
+  margin-bottom: var(--space-md);
+}
+.v2-team-warning,
+.v2-race-import-warning {
+  border: 1px solid var(--color-warning);
+  color: var(--color-warning);
+  border-radius: var(--radius-sm);
+  padding: var(--space-xs) var(--space-sm);
+  font-size: var(--font-sm);
+  margin-bottom: var(--space-md);
+}
+.v2-team-notice,
+.v2-race-import-notice {
+  color: var(--color-primary);
+  font-size: var(--font-sm);
+  margin-bottom: var(--space-sm);
+}
+
+/* The 3×3 gate grid. */
+.v2-team-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-sm);
+}
+.v2-team-sitout {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-sm); /* the grid's gap, so the cell lines up with the column above */
+  margin-top: var(--space-sm);
+}
+.v2-team-cell {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  grid-template-areas:
+    "gate gate"
+    "img name"
+    "img style"
+    "stats stats";
+  column-gap: var(--space-sm);
+  row-gap: 2px;
+  align-items: center;
+  text-align: left;
+  padding: var(--space-sm);
+  background: var(--color-surface-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  font: inherit;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  min-width: 0;
+}
+.v2-team-cell:not(.selected):not(.you):not(.target):hover:not(:disabled) {
+  border-color: var(--color-border-strong);
+  box-shadow: var(--shadow-md);
+}
+.v2-team-cell.you {
+  border-color: var(--color-primary);
+}
+.v2-team-cell.uma2 {
+  border-style: dashed;
+  cursor: default;
+  opacity: 0.85;
+}
+.v2-team-cell.out {
+  opacity: 0.6;
+  border-style: dashed;
+}
+.v2-team-cell.selected {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px var(--color-primary-glow);
+}
+.v2-team-cell.target {
+  border-style: dashed;
+  border-color: var(--color-primary);
+}
+.v2-team-cell-gate {
+  grid-area: gate;
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  font-size: var(--font-xs, 11px);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--color-text-muted);
+}
+.v2-team-cell-who {
+  color: var(--color-primary);
+}
+.v2-team-cell-portrait {
+  grid-area: img;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-sm);
+  border: 2px solid var(--color-border);
+  object-fit: cover;
+  background: var(--color-surface);
+}
+.v2-team-cell-name {
+  grid-area: name;
+  font-size: var(--font-md);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v2-team-cell-style {
+  grid-area: style;
+  font-size: var(--font-sm);
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v2-team-cell-stats {
+  grid-area: stats;
+  font-size: var(--font-xs, 11px);
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.v2-team-pick-hint {
+  margin-top: var(--space-md);
+}
+.v2-team-editor {
+  margin-top: var(--space-md);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+.v2-team-editor-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface-elevated);
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+}
+.v2-team-editor > .v2-team-notice,
+.v2-team-editor > .v2-team-hint,
+.v2-team-readonly {
+  padding: var(--space-sm) var(--space-md) 0;
+}
+.v2-team-readonly {
+  padding-bottom: var(--space-md);
+}
+.v2-team-tabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-xs);
+}
+.v2-team-editor-body {
+  padding: var(--space-sm);
+}
+
+/* Import race */
+.v2-race-import-source {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+.v2-race-import-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+}
+.v2-race-import-link {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+.v2-race-import-hint,
+.v2-race-import-meta,
+.v2-race-import-count {
+  color: var(--color-text-muted);
+  font-size: var(--font-sm);
+}
+.v2-race-import-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  color: var(--color-text-faint);
+  font-size: var(--font-sm);
+}
+.v2-race-import-divider::before,
+.v2-race-import-divider::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--color-border);
+}
+.v2-race-import-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-sm);
+}
+.v2-race-import-summary strong {
+  display: block;
+}
+.v2-race-import-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-md);
+  margin-bottom: var(--space-sm);
+}
+.v2-race-import-link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-size: var(--font-sm);
+  color: var(--color-primary);
+  cursor: pointer;
+}
+.v2-race-import-link-btn:hover {
+  text-decoration: underline;
+}
+.v2-race-horses {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+.v2-race-horse {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-sm);
+  background: var(--color-surface-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  transition: all var(--transition-fast);
+}
+.v2-race-horse:not(.checked) {
+  opacity: 0.6;
+}
+.v2-race-horse.me {
+  border-color: var(--color-primary);
+}
+.v2-race-horse-gate {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--color-surface-overlay);
+  font-size: var(--font-sm);
+  font-weight: 600;
+}
+.v2-race-horse-portrait {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+  border: 2px solid var(--color-border);
+  object-fit: cover;
+  background: var(--color-surface);
+}
+.v2-race-horse-info {
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+}
+.v2-race-horse-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v2-race-horse-sub {
+  font-size: var(--font-sm);
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Phones: the name gets the row's width, and the finish place and Me? move to
+   a second line, so names don't cut to a few letters. */
+@media (max-width: 480px) {
+  .v2-race-horse {
+    flex-wrap: wrap;
+    gap: var(--space-xs);
+  }
+  .v2-race-horse-portrait {
+    width: 32px;
+    height: 32px;
+  }
+  .v2-race-horse-info {
+    flex: 1 1 calc(100% - 96px);
+  }
+  .v2-race-horse-name,
+  .v2-race-horse-sub {
+    white-space: normal;
+  }
+  .v2-race-horse-finish {
+    margin-left: auto;
+  }
+}
+.v2-race-horse-tag {
+  font-size: var(--font-xs, 11px);
+  font-weight: 600;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--color-surface-overlay);
+  color: var(--color-text-secondary);
+}
+.v2-race-horse-finish {
+  flex: 0 0 auto;
+  font-size: var(--font-sm);
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.v2-race-horse-me {
+  flex: 0 0 auto;
+  min-width: 48px;
+  padding: var(--space-xs) var(--space-sm);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: var(--font-sm);
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+.v2-race-horse-me:hover {
+  border-color: var(--color-border-strong);
+  color: var(--color-text);
+}
+.v2-race-horse-me.active {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-primary-text);
+}
+.v2-race-import-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm) var(--space-md);
+  margin-top: var(--space-md);
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+.v2-race-import-options-title {
+  font-size: var(--font-sm);
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  flex-basis: 100%;
+}
+.v2-race-import-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-sm);
+  width: 100%;
+}
+.v2-race-import-count {
+  margin-right: auto;
+}
+
+@media (max-width: 768px) {
+  /* Phones hide the header's mode toggles; the dialog's own stay. */
+  .v2-team-modal .v2-mode-toggle {
+    display: flex;
+  }
+  .v2-team-cell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "gate"
+      "img"
+      "name"
+      "style";
+    justify-items: center;
+    text-align: center;
+  }
+  .v2-team-cell-stats {
+    display: none;
+  }
+  .v2-team-cell-gate {
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+  .v2-team-cell-name,
+  .v2-team-cell-style {
+    max-width: 100%;
+  }
+  .v2-race-horse .v2-trainee-stats-preview {
+    display: none;
   }
 }

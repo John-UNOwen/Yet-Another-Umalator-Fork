@@ -111,12 +111,13 @@ The enum is at [`uma-skill-tools/RaceParameters.ts:3`](../uma-skill-tools/RacePa
 | 夏 | natsu | Summer | `Season.Summer` | 2 | Both |
 | 秋 | aki | Autumn | `Season.Autumn` | 3 | Both |
 | 冬 | fuyu | Winter | `Season.Winter` | 4 | Both |
-| 桜花賞 | oukashow | Sakura (special) | `Season.Sakura` | 5 | **JP only** |
+| 桜 | sakura | Sakura / cherry blossom (special) | `Season.Sakura` | 5 | Both (race files only) |
 
 The enum is at [`uma-skill-tools/RaceParameters.ts:4`](../uma-skill-tools/RaceParameters.ts#L4).
-`Season.Sakura` exists in the enum but Global does not use it, so the app's picker offers the four
-seasons (`SEASON_LABELS` in
-[`umalator-global/v2/conditions.tsx:24`](../umalator-global/v2/conditions.tsx#L24)). Keep the row:
+The picker offers the four seasons, but Global races do use season 5: the game names it
+`CherryBlossom` (`RaceDefine.Season`), and a race import can set it. The picker then shows Spring
+selected, and the engine races season 5, so the season==5 skills apply. The four labels are `SEASON_LABELS` in
+[`umalator-global/v2/conditions.tsx:24`](../umalator-global/v2/conditions.tsx#L24). Keep the row:
 this table documents the enum, not only the Global UI.
 
 ## Time of day

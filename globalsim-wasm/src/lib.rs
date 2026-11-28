@@ -109,7 +109,7 @@ impl PreparedRace {
         let result = catch_unwind(AssertUnwindSafe(|| -> Result<String, String> {
             meta.clear();
             packet.clear();
-            let simulation = race.run(i64_seed)?;
+            let simulation = race.run_reduced(i64_seed)?;
             simulation.into_binary(meta, packet); // metadata = reply WITHOUT frames
             compact_record(meta, packet, seed as f64, track_skill_id, second_player_index, distance)
         }));

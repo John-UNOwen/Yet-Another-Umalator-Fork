@@ -7,7 +7,8 @@
  */
 
 import { h, Fragment } from 'preact';
-import { CustomSelect, Tooltip } from './components';
+import { CustomSelect, Tooltip, Button } from './components';
+import { Users } from 'lucide-react';
 import { BASE_PATH } from '../../components/base-path';
 import { GroundCondition } from '../../uma-skill-tools/RaceParameters';
 
@@ -40,6 +41,8 @@ interface CompactConditionsProps {
 		gate: number | 'auto';
 		setGate: (v: number | 'auto') => void;
 		presets: { value: string; label: string }[];
+		/** Opens the team editor (make, edit and delete fields). */
+		onConfigureTeam?: () => void;
 		/** Compare field layout (head-to-head opt-in); shown only in Compare mode. */
 		layout?: 'mob' | 'h2h';
 		setLayout?: (v: 'mob' | 'h2h') => void;
@@ -106,10 +109,11 @@ export function ConditionGroups({
 			</div>
 			<div class="v2-icon-group">
 				{[1, 2, 3, 4].map((s) => (
-					<Tooltip key={s} content={SEASON_LABELS[s - 1]} position="bottom">
+					<Tooltip key={s} content={s === 1 && season === 5 ? 'Spring (cherry blossom)' : SEASON_LABELS[s - 1]} position="bottom">
 						<button
 							type="button"
-							class={season === s ? 'selected' : ''}
+							// Season 5 is the cherry-blossom spring an imported race can carry.
+							class={season === s || (season === 5 && s === 1) ? 'selected' : ''}
 							onClick={() => setSeason(s)}
 						>
 							<img
@@ -150,6 +154,19 @@ export function GlobalsimFieldControls({
 }) {
 	return (
 		<div class="v2-globalsim-field">
+			{globalsimField.onConfigureTeam && (
+				<Tooltip content="Make and edit the fields your uma races against" position="bottom">
+					<Button
+						variant="secondary"
+						size="sm"
+						className="v2-field-team-btn"
+						onClick={globalsimField.onConfigureTeam}
+						icon={<Users size={15} />}
+					>
+						Edit teams
+					</Button>
+				</Tooltip>
+			)}
 			<CustomSelect
 				value={globalsimField.preset}
 				onChange={(val) => globalsimField.setPreset(val as string)}

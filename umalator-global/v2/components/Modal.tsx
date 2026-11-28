@@ -14,6 +14,12 @@ import { useBackdropClose } from './backdrop';
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 let modalSeq = 0;
+// Open dialogs, innermost last. A dialog can open another (the Team editor
+// holds the uma panel, whose save box is a Modal too); only the innermost one
+// answers Escape and keeps Tab inside it.
+const openStack: string[] = [];
+const isTop = (id: string) => openStack[openStack.length - 1] === id;
+let scrollLocks = 0;
 
 interface ModalProps {
 	isOpen: boolean;
@@ -50,8 +56,12 @@ export function Modal({
 		const panel = panelRef.current;
 		const first = panel?.querySelector<HTMLElement>(FOCUSABLE);
 		(first ?? panel)?.focus();
+		openStack.push(titleId);
 		function trapTab(e: KeyboardEvent) {
-			if (e.key !== 'Tab' || !panel) return;
+			if (e.key !== 'Tab' || !panel || !isTop(titleId)) return;
+			// Focus in a picker portaled to <body> (the skill picker) belongs to that picker.
+			const focused = document.activeElement;
+			if (focused && focused !== document.body && !panel.contains(focused)) return;
 			const items = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(el => el.offsetParent !== null);
 			if (!items.length) { e.preventDefault(); panel.focus(); return; }
 			const head = items[0], tail = items[items.length - 1];
@@ -62,6 +72,8 @@ export function Modal({
 		document.addEventListener('keydown', trapTab);
 		return () => {
 			document.removeEventListener('keydown', trapTab);
+			const at = openStack.indexOf(titleId);
+			if (at >= 0) openStack.splice(at, 1);
 			if (opener && document.contains(opener)) opener.focus();
 		};
 	}, [isOpen]);
@@ -69,16 +81,21 @@ export function Modal({
 	// Close on escape
 	useEffect(() => {
 		function handleEscape(e: KeyboardEvent) {
-			if (e.key === 'Escape' && closeOnEscape) {
-				onClose();
-			}
+			if (e.key !== 'Escape' || !closeOnEscape || !isTop(titleId)) return;
+			// Escape in a picker portaled outside this dialog closes that picker only.
+			const t = e.target as Node | null;
+			const panel = panelRef.current;
+			if (panel && t instanceof Node && t !== document.body && !panel.contains(t)) return;
+			onClose();
 		}
 		if (isOpen) {
 			document.addEventListener('keydown', handleEscape);
+			scrollLocks++;
 			document.body.style.overflow = 'hidden';
 			return () => {
 				document.removeEventListener('keydown', handleEscape);
-				document.body.style.overflow = '';
+				// An outer dialog still open keeps the page from scrolling.
+				if (--scrollLocks === 0) document.body.style.overflow = '';
 			};
 		}
 	}, [isOpen, closeOnEscape, onClose]);

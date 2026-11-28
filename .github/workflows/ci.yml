@@ -14,8 +14,9 @@ name: CI
 #   optimizer   : the skill optimizer's suites (test:optimizer). Mostly
 #                 synthetic evaluators, but evaluator.test.ts runs the real
 #                 engine, so the job builds its own wasm pkg.
-#   app-logic   : career import, skill hints, skill drift against
-#                 docs/master.mdb, the mechanics explorer and base-path.
+#   app-logic   : career import, skill hints, team presets and race import,
+#                 the lane plan, skill drift against docs/master.mdb, the
+#                 mechanics explorer and base-path.
 #                 Not run anywhere yet: test:optimizer:slow (about an hour),
 #                 test:roster, and uma-skill-tools' own npm test.
 #   ocr         : the screenshot parser suites, plus a check that every
@@ -278,6 +279,12 @@ jobs:
 
       - name: skill hints
         run: npm run test:skill-hints
+
+      - name: team presets and race import
+        run: npm run test:team
+
+      - name: lane plan (Settings GPU line, branch thread sizing)
+        run: npm run test:lane-plan
 
       # Global-live skill definitions against the committed docs/master.mdb.
       - name: skill drift

@@ -88,7 +88,7 @@ export function lanePlanOf(o: { gpu?: GpuVerdict | null; threads: number; cores?
 	return {
 		state: 'on',
 		headline: `GPU lane: on (${gpu.device ?? 'exact device'})`,
-		detail: `Native threads: ${native}${coreText}, plus the GPU lane when a job covers its launch floor. An Optimizer run also runs one restart on the device branch, which reserves two native threads.${cost}${parity}`,
+		detail: `Native threads: ${native}${coreText}, plus the GPU lane for Compare and the skill chart when a job covers its launch floor. Optimizer runs stay on the native threads.${cost}${parity}`,
 	};
 }
 

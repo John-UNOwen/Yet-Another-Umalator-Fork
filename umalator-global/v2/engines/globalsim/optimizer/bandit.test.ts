@@ -12,7 +12,7 @@
 import test from 'tape';
 import { banditVsIncumbent, raceWave } from './bandit';
 import { BuildRefLite, EnsureReq, pairedOf, SearchEvaluator, statsOf } from './evaluator';
-import { CLIMB_CONFIRM_START, CLIMB_NMAX_FACTOR, CLIMB_TARGET_SEEDS, EffortConfig, SEED_LIST_SIZE, SEQ_ADOPT_Z, STANDARD } from './config';
+import { BANDIT_START_SEEDS, CLIMB_CONFIRM_START, CLIMB_NMAX_FACTOR, CLIMB_TARGET_SEEDS, EffortConfig, SEED_LIST_SIZE, SEQ_ADOPT_Z, STANDARD } from './config';
 import { SeedSlot, SeedValue } from './types';
 
 // ── deterministic PRNG + normal (CRN: identical per (position, build)) ──────
@@ -240,7 +240,7 @@ test('race wave: moves with a spread of 0 do not set the noise', async t => {
 	};
 	const r = await raceWave(new FakeEval(mu, 1, { twin }), { ns: 's', scenarioIdx: 0, incumbent: inc, candidates: cands, pick: pickLead, cfg, targetOf });
 	t.ok(r.sigma > 1, `σ comes from the move that has a spread (${r.sigma.toFixed(3)})`);
-	t.ok(r.nMax > 1000, `so the seed cap is the noise's (${r.nMax})`);
+	t.ok(r.nMax > CLIMB_NMAX_FACTOR * BANDIT_START_SEEDS, `so the seed cap is the noise's (${r.nMax})`);
 	t.equal(r.adopted?.build.id, cands[10].id, 'the real improver is adopted');
 	t.end();
 });

@@ -45,6 +45,11 @@ export interface EffortConfig {
 	 *  race budgets instead" of a round cap). The climb stops and keeps its best
 	 *  (un-certified) build once the restart's search races exceed this. */
 	climbRaces: number;
+	/** Search races for the whole run (count-gated mode). Absent on the presets,
+	 *  which are time-gated: with it the wall-clock shares fall away and the
+	 *  run stops once `racesRun` has grown by this many. Stage G verification
+	 *  still runs after it, as it does past the time budget. */
+	raceBudget?: number;
 	/** Stage G verification seeds: minimum per scenario, then hard cap. */
 	gSeedsMin: number;
 	gSeedsCap: number;
@@ -316,10 +321,24 @@ export const CLIMB_WAVE = 128;
  *    4 at a time. Without that, testing 128 moves at every rung adopted a
  *    no-gain move in 25–37% of waves that held none (2% with it).
  *  - CLIMB_TARGET_SEEDS: the first target gain g is the gain a no-gain move
- *    is set aside under after about 400 seeds, SEQ_ADOPT_Z·σ/√400 (0.3 L at
- *    that noise, never below δ_min). A settled climb halves g and screens
- *    again while it has room, down to δ_min, so small gains that add up are
- *    still taken. The cache keeps every seed already raced.
+ *    is set aside under, SEQ_ADOPT_Z·σ/√n (never below δ_min). A settled
+ *    climb halves g and screens again while it has room, down to δ_min, so
+ *    small gains that add up are still taken. 100 seeds (about 0.6 L at the
+ *    measured climb noise) sets no-gain moves aside sooner and screens more
+ *    of the neighbourhood inside a budget-capped climb: on a second career
+ *    dump (108 offered skills) a 48-run-seed A/B at Quick 60 s gained
+ *    0.032 L (t 2.37, 7 seeds better, 1 worse), the first career was
+ *    neutral at Quick 60 s (0.008 L, t 0.67) and positive at Standard 5 min
+ *    (0.014 L, 2 seeds better, 0 worse, 6 of 8 identical). The old 400 came
+ *    from the paired noise record and had no A/B behind it. The cache keeps
+ *    every seed already raced.
+ *  - CLIMB_TARGET_SEEDS_MULTI: a multi-scenario run keeps the 400-seed target.
+ *    Its climb sees one blended objective per wave, so the same seed count
+ *    ties g to a larger noise and resolves less. On the §G two-scenario
+ *    instances the coarser target left the one aggregated search 0.179 L
+ *    behind the per-scenario apart baseline, outside the verify band, while
+ *    the apart arm found the better build. Keep them at 400 until a
+ *    multi-scenario A/B says the coarse target pays there too.
  *  - CLIMB_NMAX_FACTOR: a move is set aside at 8 × (SEQ_ADOPT_Z·σ/g)² seeds,
  *    8 times the count at which a gain of g clears the sequential bound on
  *    average (3,200 seeds at the first g).
@@ -338,8 +357,14 @@ export const CLIMB_WAVE = 128;
 export const CLIMB_PATIENCE = 2;
 export const CLIMB_CONFIRM_START = 100;
 export const CLIMB_CONFIRM_PARALLEL = 4;
-export const CLIMB_TARGET_SEEDS = 400;
+export const CLIMB_TARGET_SEEDS = 100;
+/** Multi-scenario climbs keep the finer target, see the constant list above. */
+export const CLIMB_TARGET_SEEDS_MULTI = 400;
 export const CLIMB_NMAX_FACTOR = 8;
+/** Offered options a climb race budget is sized for. Career A offers 52, and a
+ *  wider pool gets a bigger budget in proportion (N3: +0.04 L at Standard on a
+ *  108-option career, neutral at Quick). */
+export const CLIMB_WIDTH_UNIT = 52;
 export const CLIMB_POLISH_SHARE = 0.25;
 export const CLIMB_STAGE_D_SHARE = 0.5;
 export const CLIMB_POLISH_LEVELS = 2;

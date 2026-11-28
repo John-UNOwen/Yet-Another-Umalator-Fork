@@ -11,7 +11,7 @@
  * for a manually-entered uma.
  */
 import { DecodedUma } from './roster-decoder';
-import { UmaState, defaultUmaState } from '../uma-panel';
+import { UmaState, defaultUmaState } from '../uma-state';
 import skilldata from '../../skill_data.json';
 import umas from '../../umas.json';
 import icons from '../../../icons.json';
@@ -109,7 +109,7 @@ export function decodedUmaToUmaState(uma: DecodedUma, course: RosterCourse): Uma
 		starCount: Math.max(1, Math.min(5, uma.talent_level ?? 3)) as 1 | 2 | 3 | 4 | 5,
 		uniqueLv: (() => {
 			const s = Math.max(1, Math.min(5, uma.talent_level ?? 3));
-			return s % 3 + Math.floor(s / 3); // v2's formula (uma-panel.tsx:595)
+			return s % 3 + Math.floor(s / 3); // v2's formula (uma-panel.tsx, the uniqueLv default)
 		})(),
 		speed: uma.speed,
 		stamina: uma.stamina,

@@ -404,6 +404,52 @@ different capture door), `scenarioId`/`routeId`/`entryProgramId` (career context
 verified mapping onto an app course), and in a snapshot the race history, the support-card and
 fan-club state, the training levels and `live_data_set`.
 
+### Team presets and race import
+
+The **Edit teams** button in front of the Field select opens `v2/team-modal.tsx`: make, duplicate,
+rename and delete fields, and lay out the 9 gates on a 3×3 grid (one cell is the tested uma).
+The modal also holds the Gate (Fixed / Random) and Layout (Mob field / Head-to-head) switches,
+which are the same settings as the header's.
+
+- **Storage**: `v2/team-presets.ts`, localStorage key `umalator_v2_team_presets`. A team keeps its 8
+  runners as `UmaState`s (`v2/uma-state.ts`), so a runner is edited with the uma panel or picked from
+  the Umas tab (`v2/umas-hub.tsx`: saved builds and the game roster behind one switch, in their
+  `pickLabel` mode). The selected field is a built-in key from
+  `mob-presets.json` or `team:<id>`.
+- **Engine mapping**: `teamToMobPreset` runs each runner through `toGlobalSimRunner`, like the tested
+  uma: the unique skill at its level, every other skill at `MEASURED_SKILL_LEVEL`, and skills the
+  engine table lacks are left out and counted. Built-in presets keep their own data (skill ids as bare
+  strings, which the engine reads as level 1), so a duplicated built-in races its skills at the
+  measured level.
+- **Grid vs engine**: mobs fill the free gates in preset order (`buildMobField`); head-to-head puts
+  Uma 2 in the gate after yours, and runner 8 sits out. `gridCells` draws exactly that, and
+  `swapCells` reorders the runners so a swap moves only the two cells. `npm run test:team` checks
+  both against the field builders.
+- **Share links** carry a team's runners (`FieldSettings.team`), since the field exists only in the
+  sender's browser. On load, a saved team with the same runners is reused, else one is added.
+
+**Import race** (`v2/race-import.ts`, `v2/race-import-modal.tsx`; the Umas tab's saved builds and the
+Team modal) reads one real race:
+
+| Source | Recognised by | Extras |
+|---|---|---|
+| horseACT race export (`.json`) | `raceHorse[].responseHorseData` | the viewer's horse (`playerHorseIndex`), team, finishing order, `runningStyleEx` (Oonige), time of day |
+| Hakuraku share link (`hakuraku.moe/racedata?kv=<id>`) | fetched from `hakuraku.moe/api/share/<id>` (CORS `*`); `raceHorseInfo` is a JSON string | none of those: the user marks their horse, Oonige comes from Runaway (`202051`) |
+
+Both carry the game's `race_horse_data` per horse, which maps like a roster uma
+(`decodedUmaToUmaState`, aptitudes for the race's own course), plus stars from `rarity`, the unique
+level from its skill row and mood from `motivation - 3`. The game's ground names are off by one from
+the English labels: `Good`, `Soft`, `Hard`, `Bad` are the app's GroundCondition 1 to 4 (Firm, Good,
+Soft, Heavy). The season `CherryBlossom` is season 5, which the engine calls Sakura. The picked
+horses can be saved to a Saved folder named after the race, or **Use as team** makes the other 8 a
+field in gate order, switches Compare to the mob layout, and can load your horse into Uma 1, fix your
+gate and apply the race's course and conditions, which rebuilds the race's lineup. A horse past the
+9th gate (a 12-horse race) can't keep its gate, so the gate option is turned off for it.
+
+Field ids are checked with `isBuiltinField` (own keys of `mob-presets.json` only), never `id in
+mobPresets`, since a link or session could otherwise name `__proto__`. Tabs share the field list
+through the `storage` event, so one tab's write doesn't drop a field another tab made.
+
 ### URL State Features (V2)
 
 **Hash-based State Serialization:**
@@ -824,7 +870,7 @@ The old v1 scheme (hand-edited `?v=YYYYMMDD[x]` version queries on `bundle.js`,
 
 `ci.yml` runs on push and pull request: the engine's own `cargo test`, the wasm-vs-native byte
 parity check, the GlobalSim suites (compact-record parity and the full-spurt judge included),
-`test:optimizer`, and the career import, skill hints, skill drift, mechanics and base-path suites.
+`test:optimizer`, and the career import, skill hints, team presets, lane plan, skill drift, mechanics and base-path suites.
 It does not run `test:optimizer:slow`, `test:roster` or `uma-skill-tools`' own `npm test`.
 `sync-upstream-data.yml` runs daily, pulls the upstream
 game data, and opens a PR against `master`. Merging is what deploys it.

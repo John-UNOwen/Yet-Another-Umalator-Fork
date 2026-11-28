@@ -102,7 +102,7 @@ export function UpdateBanner({ visible, busy, onDismiss }: UpdateBannerProps) {
 				<span>
 					{busy
 						? 'Reload when your run finishes. Reloading now ends it.'
-						: 'Reload to update. Your builds and settings are kept.'}
+						: 'Reload to update. Your builds, field and race settings are kept; Optimizer settings and hint levels reset.'}
 				</span>
 			</div>
 			<div class="v2-update-banner-actions">

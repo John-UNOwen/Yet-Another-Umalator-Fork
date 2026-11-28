@@ -115,11 +115,11 @@ export interface SearchEvaluator {
 	/** Run all missing slots across the requests in ONE pool batch. Concurrent
 	 *  calls queue in order: the pool runs one batch at a time, so a restart's
 	 *  batch never rejects another's. */
-	ensure(reqs: EnsureReq[]): Promise<{ jobErrors: Array<{ jobId: string; error: string }> }>;
+	ensure(reqs: EnsureReq[]): Promise<{ jobErrors: Array<{ jobId: string; error: string }>; truncated?: boolean }>;
 	/** `ensure` on the background gpu pool, concurrent with a foreground batch.
 	 *  A slot's value is a pure function of build and seed position, so where it
 	 *  was measured never changes the result. */
-	ensureBackground?(reqs: EnsureReq[]): Promise<{ jobErrors: Array<{ jobId: string; error: string }> }>;
+	ensureBackground?(reqs: EnsureReq[]): Promise<{ jobErrors: Array<{ jobId: string; error: string }>; truncated?: boolean }>;
 	/** F2: stop the background route for this run (its deadline passed). The
 	 *  foreground pool and the cache stay as they are. */
 	abortBackground?(): void;

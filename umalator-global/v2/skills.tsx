@@ -484,7 +484,14 @@ export function SkillChip({
 					<span class="v2-skill-lv" onClick={e => e.stopPropagation()}>
 						<label>Lvl</label>
 						<input type="number" class="v2-skill-lv-input" min={minLv} max={maxLv} value={lv}
-							onInput={e => onLvChange(+(e.target as HTMLInputElement).value)} />
+							onInput={e => {
+								// Keep the level a whole number in range: the engine refuses a
+								// unique level outside 1..6 and the whole run fails.
+								const raw = (e.target as HTMLInputElement).value;
+								const n = Math.round(+raw);
+								if (raw === '' || !Number.isFinite(n)) return;
+								onLvChange(Math.max(minLv ?? 1, Math.min(maxLv ?? 6, n)));
+							}} />
 					</span>
 				)}
 				{enableVersionToggle && onVersionChange && (

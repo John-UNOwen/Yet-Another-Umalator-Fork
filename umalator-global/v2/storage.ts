@@ -6,7 +6,7 @@
  * Licensed under GPL-3.0-or-later
  */
 
-import { UmaState, defaultUmaState } from './uma-panel';
+import { UmaState, defaultUmaState } from './uma-state';
 import umas from '../umas.json'; // Use global version for English names
 import skilldata from '../skill_data.json'; // Use Global version
 import courseData from '../course_data.json';
@@ -95,6 +95,9 @@ export function validateAndParseUmaJson(json: any): UmaState | null {
 		mood: json.mood,
 		skills: validSkills,
 		forcedSkillPositions,
+		// The roster's rating badge: kept when present, so a saved or reloaded
+		// roster uma still shows it.
+		...(Number.isFinite(json.rosterRating) ? { rosterRating: json.rosterRating } : {}),
 	};
 }
 
@@ -506,6 +509,9 @@ export interface FieldSettings {
 	layout?: 'mob' | 'h2h';
 	gate?: number | 'auto';
 	preset?: string;
+	/** A share link to one of the sender's own fields carries the field: its
+	 *  name and 8 runners. Checked by parseTeamData (team-presets.ts) on load. */
+	team?: { name: string; runners: unknown[] };
 }
 
 /** The field settings a stored session or a link may carry. Anything out of
@@ -519,6 +525,7 @@ export function parseFieldSettings(json: unknown): FieldSettings {
 	if (j.layout === 'mob' || j.layout === 'h2h') out.layout = j.layout;
 	if (j.gate === 'auto' || (typeof j.gate === 'number' && Number.isInteger(j.gate) && j.gate >= 0 && j.gate <= 8)) out.gate = j.gate;
 	if (typeof j.preset === 'string' && j.preset.length <= 64) out.preset = j.preset;
+	if (j.team && typeof j.team === 'object' && Array.isArray((j.team as any).runners)) out.team = j.team as FieldSettings['team'];
 	return out;
 }
 

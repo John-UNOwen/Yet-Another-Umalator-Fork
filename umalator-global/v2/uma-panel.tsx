@@ -75,50 +75,10 @@ function isGeneralSkill(id: string): boolean {
 	return skill.rarity < 3 || universallyAccessiblePinks.includes(baseId);
 }
 
-// Types
-type Aptitude = 'S' | 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G';
-type Strategy = 'Nige' | 'Senkou' | 'Sasi' | 'Oikomi' | 'Oonige';
-type Mood = -2 | -1 | 0 | 1 | 2;
-
-export interface UmaState {
-	outfitId: string;
-	starCount: number;
-	uniqueLv: number;
-	/** Game rating (rank_score) of the trained uma this was loaded from, if it came from the
-	 *  Umas roster tab. Display-only: the sim ignores it. */
-	rosterRating?: number;
-	speed: number;
-	stamina: number;
-	power: number;
-	guts: number;
-	wisdom: number;
-	strategy: Strategy;
-	distanceAptitude: Aptitude;
-	surfaceAptitude: Aptitude;
-	strategyAptitude: Aptitude;
-	mood: Mood;
-	skills: string[];
-	forcedSkillPositions: Record<string, string>;
-}
-
-// Default state
-export const defaultUmaState: UmaState = {
-	outfitId: '',
-	starCount: 3,
-	uniqueLv: 1,
-	speed: 1200,
-	stamina: 1200,
-	power: 800,
-	guts: 400,
-	wisdom: 400,
-	strategy: 'Senkou',
-	distanceAptitude: 'S',
-	surfaceAptitude: 'A',
-	strategyAptitude: 'A',
-	mood: 2,
-	skills: [],
-	forcedSkillPositions: {},
-};
+// The uma model lives in uma-state.ts, so data code can use it without this UI module.
+import type { Aptitude, Strategy, Mood, UmaState } from './uma-state';
+export type { UmaState } from './uma-state';
+export { defaultUmaState } from './uma-state';
 
 // ============================================
 // STAT RANK CALCULATION

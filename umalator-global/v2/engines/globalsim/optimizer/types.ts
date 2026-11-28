@@ -217,6 +217,10 @@ export interface OptimizerResult {
 	 *  target gain a race wave used (δ_min on the certify climb), and how many
 	 *  waves, adoptions and patience stops it had. */
 	climbStats?: { mode: 'race' | 'certify'; targetL: number; waves: number; adoptions: number; stalls: number };
+	/** Each restart's climb end, in restart order (the polish included). A
+	 *  measurement reads which restart reached the recommendation and how far
+	 *  the ends sit apart, so restart diversity is visible without a rerun. */
+	restartEnds?: { id: string; selection: string[] }[];
 }
 
 /** §7.3 noise calibration output. */

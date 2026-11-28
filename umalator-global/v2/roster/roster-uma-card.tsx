@@ -46,10 +46,12 @@ interface RosterUmaCardProps {
 	showUma2: boolean;
 	onLoadUma1: (uma: DecodedUma) => void;
 	onLoadUma2: (uma: DecodedUma) => void;
+	/** Pick mode: one button with this label, calling onLoadUma1. */
+	pickLabel?: string;
 	onPromote: (uma: DecodedUma) => void;
 }
 
-export function RosterUmaCard({ uma, course, showUma2, onLoadUma1, onLoadUma2, onPromote }: RosterUmaCardProps) {
+export function RosterUmaCard({ uma, course, showUma2, onLoadUma1, onLoadUma2, onPromote, pickLabel }: RosterUmaCardProps) {
 	const { charName, outfitName, iconSrc } = useMemo(() => getCharInfo(uma.card_id), [uma.card_id]);
 	const sp = useMemo(() => calcTotalSP(uma.skills), [uma.skills]);
 	const unknown = useMemo(() => unknownSkillCount(uma), [uma]);
@@ -125,9 +127,9 @@ export function RosterUmaCard({ uma, course, showUma2, onLoadUma1, onLoadUma2, o
 			</div>
 
 			<div class="rosterCardActions">
-				<button type="button" class="v2-trainee-load-btn uma1" onClick={() => onLoadUma1(uma)}>Load Uma 1</button>
-				{showUma2 && <button type="button" class="v2-trainee-load-btn uma2" onClick={() => onLoadUma2(uma)}>Load Uma 2</button>}
-				<button type="button" class="v2-trainee-load-btn v2-trainee-move-btn" onClick={() => onPromote(uma)} title="Copy into the Saved tab">Save</button>
+				<button type="button" class="v2-trainee-load-btn uma1" onClick={() => onLoadUma1(uma)}>{pickLabel ?? 'Load Uma 1'}</button>
+				{showUma2 && !pickLabel && <button type="button" class="v2-trainee-load-btn uma2" onClick={() => onLoadUma2(uma)}>Load Uma 2</button>}
+				{!pickLabel && <button type="button" class="v2-trainee-load-btn v2-trainee-move-btn" onClick={() => onPromote(uma)} title="Copy into the Saved tab">Save</button>}
 			</div>
 		</div>
 	);

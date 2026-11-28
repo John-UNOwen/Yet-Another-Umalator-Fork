@@ -11,7 +11,7 @@
 
 import { banditVsIncumbent, BanditOpts, BanditOutcome, betaOf, raceWave } from './bandit';
 import {
-	BANDIT_CHUNK_SIZE, BANDIT_MAX_ALIVE, BANDIT_RUNG_MIN_SEEDS, BANDIT_START_SEEDS, CLIMB_NMAX_FACTOR, CLIMB_PATIENCE, CLIMB_POLISH_LEVELS, CLIMB_POLISH_SHARE, CLIMB_STAGE_D_SHARE, CLIMB_TARGET_SEEDS, CLIMB_WAVE,
+	BANDIT_CHUNK_SIZE, BANDIT_MAX_ALIVE, BANDIT_RUNG_MIN_SEEDS, BANDIT_START_SEEDS, CLIMB_NMAX_FACTOR, CLIMB_PATIENCE, CLIMB_POLISH_LEVELS, CLIMB_POLISH_SHARE, CLIMB_STAGE_D_SHARE, CLIMB_TARGET_SEEDS, CLIMB_TARGET_SEEDS_MULTI, CLIMB_WIDTH_UNIT, CLIMB_WAVE,
 	CONTRIB_SEEDS, DEAD_SKILL_MIN_SEEDS,
 	EffortConfig, KAPPA, KICKS_PER_VISIT, kickLevelOf, kickSizeRange, LAMBDA_MAXIMIN, PRUNE_KAPPA, SEQ_ADOPT_Z,
 	SURROGATE_MIN_FIT, SURROGATE_MIN_R2, SURROGATE_PAIR_CAP, SURROGATE_PAIR_MIN_COOC, SURROGATE_REFIT_EVERY,
@@ -178,6 +178,10 @@ export interface SearchInput {
 	 *  `aggregatedSearch: false` (§G). Either way the recommendation aggregates
 	 *  by `aggregation` (§6.4). Empty/omitted → [scenarioIdx]. */
 	scenarioIdxs?: number[];
+	/** Internal: the climb's first target seed count. The multi-scenario
+	 *  planner sets the multi constant here, single-scenario runs leave it
+	 *  unset: a multi run resolves less per seed and keeps the finer target. */
+	climbTargetSeeds?: number;
 	objective: ObjectiveKind;
 	aggregation: AggregationKind;
 	effort: EffortConfig;
@@ -339,6 +343,17 @@ async function runSingleScenario(
 	 *  the verify and worth tail check it, not only the loop boundaries, so a
 	 *  long wave cannot run the clock several times over. */
 	const overTime = (): boolean => Date.now() - t0 > cfg.timeBudgetMs;
+	/** Count-gated mode: one search race budget instead of the wall clock. The
+	 *  verify tail still runs after it, as Stage G does past the time budget. */
+	const budgetRaces = cfg.raceBudget ?? Infinity;
+	const races0 = ev.racesRun();
+	const overBudget = (): boolean => overTime()
+		|| (Number.isFinite(budgetRaces) && ev.racesRun() - races0 >= budgetRaces);
+	// A wider pool has more moves to screen before the clock binds, so the climb
+	// race budget grows with the option count. Rounding to 1,000 keeps the budget
+	// a plain number and reproduces the arms that measured the rule.
+	const widthScale = Math.max(1, space.options.length / CLIMB_WIDTH_UNIT);
+	const climbRacesFor = (races: number): number => Math.round(races * widthScale / 1000) * 1000;
 	const pick = objPick(objective);
 	// Builds to verify and report: the setting when given, else 5 (3 after Stop).
 	const shortK = cfg.shortlistSize ?? 5;
@@ -398,7 +413,7 @@ async function runSingleScenario(
 	// no ETA until the first restart ends tells us what a restart costs (the
 	// anytime UI already tolerates a missing etaMs / racesPlanned).
 	const perRestartPlan = (): number | undefined =>
-		Number.isFinite(cfg.climbRaces) ? cfg.dMaxIters * cfg.batchCap + cfg.climbRaces : undefined;
+		Number.isFinite(cfg.climbRaces) ? cfg.dMaxIters * cfg.batchCap + climbRacesFor(cfg.climbRaces) : undefined;
 	let startCount = Math.max(1, cfg.restarts); // Stage C replaces it with the real restart count
 	let searchRaces0 = 0; // races spent before the restart loop starts
 	const restartRaceMarks: number[] = []; // total races at each completed restart
@@ -513,15 +528,26 @@ async function runSingleScenario(
 	// at every incumbent change and at Stage G; the evaluator enforces the
 	// CACHE_PIN_TOP cap per namespace.
 	const pinnedShort = new Set<string>();
+	// Every result reports the restart ends, a stopped run's too (Until
+	// stopped only ever ends by Stop).
+	const withEnds = <R extends { restartEnds?: unknown }>(res: R): R => {
+		res.restartEnds = restartEnds.map(b => ({ id: b.id, selection: [...b.selection] }));
+		return res;
+	};
 	// F5: two restarts run at once on a timed run, so one incumbent per restart
 	// stays pinned. Pinning only the caller's would let it evict the other's.
+	// A restart's entry goes when it ends (its end is pinned as a restart end),
+	// so the map holds only the restarts still running. The evaluator keeps the
+	// first CACHE_PIN_TOP ids, so the running incumbents come first and the
+	// newest restart ends next: a long Until-stopped run drops its oldest ends,
+	// never the build the next ladder compares against.
 	const pinnedInc = new Map<number, BuildRefLite>();
 	const pinSearch = (restart?: number, inc?: BuildRefLite): void => {
 		if (!ev.pinBuilds) return;
 		if (restart !== undefined && inc) pinnedInc.set(restart, inc);
 		const ids = new Set<string>();
 		for (const b of pinnedInc.values()) ids.add(b.id);
-		for (const b of restartEnds) ids.add(b.id);
+		for (let i = restartEnds.length - 1; i >= 0; i--) ids.add(restartEnds[i].id);
 		for (const id of pinnedShort) ids.add(id);
 		ev.pinBuilds(NS_SEARCH, si, [...ids]);
 	};
@@ -705,7 +731,7 @@ async function runSingleScenario(
 		};
 	};
 
-	if (ctrl.stopped()) return verify(await shortlistBy(ev, si, evaluated, restartEnds, objective, vs, stopK, space, fillSkip, cfg.shortlistSize != null), Math.min(1000, cfg.gSeedsCap), Math.min(1000, cfg.gSeedsCap), true);
+	if (ctrl.stopped()) return withEnds(await verify(await shortlistBy(ev, si, evaluated, restartEnds, objective, vs, stopK, space, fillSkip, cfg.shortlistSize != null), Math.min(1000, cfg.gSeedsCap), Math.min(1000, cfg.gSeedsCap), true));
 
 	// ── Stage B: screening chart — out-of-context v⁰ (chart-parity filter) ──
 	emit('screen', `screening ${space.options.filter(o => !o.forced).length} options`);
@@ -744,7 +770,7 @@ async function runSingleScenario(
 		}
 	}
 	dbg('v0', [...v0.entries()].map(([k, v]) => k + ':' + v.mean.toFixed(2) + '±' + v.sem.toFixed(2)).join(' '));
-	if (ctrl.stopped()) return verify(await shortlistBy(ev, si, evaluated, restartEnds, objective, vs, stopK, space, fillSkip, cfg.shortlistSize != null), Math.min(1000, cfg.gSeedsCap), Math.min(1000, cfg.gSeedsCap), true);
+	if (ctrl.stopped()) return withEnds(await verify(await shortlistBy(ev, si, evaluated, restartEnds, objective, vs, stopK, space, fillSkip, cfg.shortlistSize != null), Math.min(1000, cfg.gSeedsCap), Math.min(1000, cfg.gSeedsCap), true));
 
 	// ── Stage C: starting builds by multiple-choice knapsack ──────────────────
 	emit('knapsack');
@@ -921,7 +947,7 @@ async function runSingleScenario(
 			}
 		};
 		for (let it = 0; it < (isPolish ? 0 : cfg.dMaxIters); it++) {
-			if (Date.now() - t0 > cfg.timeBudgetMs || Date.now() > dDeadline) break;
+			if (overBudget() || Date.now() > dDeadline) break;
 			// §E: sell known-dead skills before weighing the round (free).
 			X = sellDead(X);
 			pinSearch(s, X); // §K: the incumbent of this round's ladders is pinned
@@ -1043,8 +1069,9 @@ async function runSingleScenario(
 				ns: NS_SEARCH, scenarioIdx: si, incumbent: X,
 				candidates: cands.sort((a, b) => (a.id < b.id ? -1 : 1)), pick: searchPick, cfg,
 				prior: diffPrior(surrogate, X), // the raw fit, not the r2-gated one (see diffPrior)
-				stopped: () => ctrl.stopped() || overTime() || Date.now() > dDeadline,
+				stopped: () => ctrl.stopped() || overBudget() || Date.now() > dDeadline,
 			});
+			if (bres.truncated) { dbg('  D batch truncated, the branch window is over'); break; }
 			if (bres.priorCut) dbg('  prior-cut', bres.priorCut, 'of', cands.length, 'candidates (Δ-SE bound under δ_min)');
 			const outcomes = bres.measured; // eliminated candidates' numbers feed the re-solve too (§8D)
 			if (bres.capCut) { // §D.4: the alive cap bound this batch, not the indifference zone
@@ -1175,9 +1202,9 @@ async function runSingleScenario(
 		// candidates at 50 seeds each while realistic N1s run 1,000–5,000, so
 		// every round was cut mid-screen and the peak could never certify. The
 		// preset time budget still bounds the run.
-		let climbBudget = cfg.climbRaces;
+		let climbBudget = climbRacesFor(cfg.climbRaces);
 		const restartRaces0 = sev.racesRun();
-		const climbOut = (): boolean => ctrl.stopped() || overTime() || Date.now() > clock.deadline
+		const climbOut = (): boolean => ctrl.stopped() || overBudget() || Date.now() > clock.deadline
 			|| sev.racesRun() - climbRaces0 >= climbBudget;
 
 		/** Races this restart's climb may still run: its race budget, and the
@@ -1303,6 +1330,7 @@ async function runSingleScenario(
 					// early marks the round cut: it certifies nothing.
 					stopped: () => (climbOut() ? (cut = true) : false),
 				});
+				if (bres.truncated) cut = true; // an unscreened wave certifies nothing
 				applyMeasured(bres.measured, dropOf, addedOf);
 				for (const out of bres.measured) surrHarvest(out.build);
 				for (const out of bres.measured) {
@@ -1336,9 +1364,10 @@ async function runSingleScenario(
 		 *  seeds at the noise this wave measured, halved per level and never
 		 *  below δ_min. A move gets CLIMB_NMAX_FACTOR times the seeds that show
 		 *  a gain of g, within the seed list and the restart's room. */
+		const targetSeeds = input.climbTargetSeeds ?? CLIMB_TARGET_SEEDS;
 		const targetOf = (waveLen: number, level: number) => (sigma: number) => {
 			const g = Number.isFinite(sigma)
-				? Math.max(cfg.deltaMinL, (SEQ_ADOPT_Z * sigma) / Math.sqrt(CLIMB_TARGET_SEEDS) / 2 ** level)
+				? Math.max(cfg.deltaMinL, (SEQ_ADOPT_Z * sigma) / Math.sqrt(targetSeeds) / 2 ** level)
 				: cfg.deltaMinL;
 			const byNoise = Number.isFinite(sigma) ? Math.ceil(CLIMB_NMAX_FACTOR * Math.pow((SEQ_ADOPT_Z * sigma) / g, 2)) : cfg.batchCap;
 			const room = climbRoom();
@@ -1527,12 +1556,13 @@ async function runSingleScenario(
 		if (!passEnds.some(e => e.id === X.id)) passEnds.push(X);
 		traceRestartEnd(X);
 		peakCerts.set(X.id, { p1: peak.p1, p2: peak.p2 });
-		pinSearch(s, X); // §K: the end just reached is pinned from here on
+		pinnedInc.delete(s); // this restart is over: its end is pinned as a restart end
+		pinSearch(); // §K: the end just reached is pinned from here on
 		restartRaceMarks.push(ev.racesRun()); // §K plan: all routes, the estimate for the rest
 	};
 	for (let s = 0; s < startBuilds.length; s++) {
 		if (ctrl.stopped()) break;
-		if (Date.now() - t0 > cfg.timeBudgetMs) { dbg('time budget hit at restart', s); break; }
+		if (overBudget()) { dbg('budget hit at restart', s); break; }
 		const isPolish = s === polishIdx;
 		// A budget for each restart (race climb): the time left, shared by the
 		// restarts still to run, so the first climb cannot spend the whole run.
@@ -1560,30 +1590,31 @@ async function runSingleScenario(
 			// Stage G; with less than one launch floor left the restart stays put.
 			// F2: a batch still in flight at restartsEnd is left behind, so the run
 			// closes on the branch's last adopted end instead of waiting for it.
-			const limited = (reqs: EnsureReq[]): Promise<{ jobErrors: Array<{ jobId: string; error: string }> }> => {
+			const limited = (reqs: EnsureReq[]): Promise<{ jobErrors: Array<{ jobId: string; error: string }>; truncated?: boolean }> => {
 				const left = restartsEnd - Date.now();
-				if (left <= 0) { ev.abortBackground?.(); return Promise.resolve({ jobErrors: [] }); }
+				if (left <= 0) { ev.abortBackground?.(); return Promise.resolve({ jobErrors: [], truncated: true }); }
 				const run = ev.ensureBackground!(reqs);
 				run.catch(() => { /* the aborted batch reports nothing */ });
 				return new Promise(resolve => {
-					const timer = setTimeout(() => { ev.abortBackground?.(); resolve({ jobErrors: [] }); }, left);
-					run.then(r => { clearTimeout(timer); resolve(r); }, () => { clearTimeout(timer); resolve({ jobErrors: [] }); });
+					const timer = setTimeout(() => { ev.abortBackground?.(); resolve({ jobErrors: [], truncated: true }); }, left);
+					run.then(r => { clearTimeout(timer); resolve(r); }, () => { clearTimeout(timer); resolve({ jobErrors: [], truncated: true }); });
 				});
 			};
 			const capBranch = async (reqs: EnsureReq[]) => {
 				const left = restartsEnd - Date.now();
 				const asked = reqs.reduce((n, r) => n + r.positions.length, 0);
-				if (left <= 0 || asked <= 0) return { jobErrors: [] };
+				if (left <= 0 || asked <= 0) return { jobErrors: [], truncated: true };
 				const fit = currentGpuFit();
 				if (!fit) return limited(reqs);
 				const room = left - BRANCH_BATCH_RESERVE_MS - fit.floor;
 				const fits = Math.floor(room / Math.max(1e-6, fit.slope));
-				if (fits < reqs.length) return { jobErrors: [] };
+				if (fits < reqs.length) return { jobErrors: [], truncated: true };
 				const projected = fit.floor + fit.slope * asked;
 				if (projected <= left - BRANCH_BATCH_RESERVE_MS) return limited(reqs);
 				const per = Math.max(1, Math.floor(fits / reqs.length));
 				const capped = reqs.map(r => r.positions.length > per ? { ...r, positions: r.positions.slice(0, per) } : r);
-				return limited(capped);
+				const cut = await limited(capped);
+				return { ...cut, truncated: true };
 			};
 			const branch: SearchEvaluator = {
 				...ev,
@@ -1597,7 +1628,7 @@ async function runSingleScenario(
 			restartMs.push(Date.now() - at);
 			// F6: the branch is still running. Its duration joins the average
 			// when it actually ends, not when the foreground start does.
-			void branchRun.then(() => { restartMs.push(Date.now() - at2); });
+			void branchRun.then(() => { restartMs.push(Date.now() - at2); }, () => { /* a failed branch restart reports nothing */ });
 			restartAt = null;
 			s++;
 		} else {
@@ -1609,7 +1640,7 @@ async function runSingleScenario(
 		// A pass that ran no new races found nothing left to try (every move is
 		// cached), so the search ends there and Stage G takes over.
 		if (s === startBuilds.length - 1 && !Number.isFinite(cfg.kicks)
-			&& !ctrl.stopped() && Date.now() - t0 <= cfg.timeBudgetMs) {
+			&& !ctrl.stopped() && !overBudget()) {
 			const spent = ev.racesRun() - passRaces0;
 			passRaces0 = ev.racesRun();
 			if (spent === 0) { dbg('pass ran no new races, search ends'); break; }
@@ -1632,11 +1663,11 @@ async function runSingleScenario(
 		}
 	}
 	if (pendingBranch) await pendingBranch; // the branch restart's end must be in restartEnds before Stage G
-	if (ctrl.stopped()) return verify(await shortlistBy(ev, si, evaluated, restartEnds, objective, vs, stopK, space, fillSkip, cfg.shortlistSize != null), Math.min(1000, cfg.gSeedsCap), Math.min(1000, cfg.gSeedsCap), true);
+	if (ctrl.stopped()) return withEnds(await verify(await shortlistBy(ev, si, evaluated, restartEnds, objective, vs, stopK, space, fillSkip, cfg.shortlistSize != null), Math.min(1000, cfg.gSeedsCap), Math.min(1000, cfg.gSeedsCap), true));
 
 	// ── Stage G: verification on fresh seeds (the only numbers reported) ──────
 	const short = await shortlistBy(ev, si, evaluated, restartEnds, objective, vs, shortK, space, fillSkip, cfg.shortlistSize != null);
-	return verify(short, cfg.gSeedsMin, cfg.gSeedsCap, false);
+	return withEnds(await verify(short, cfg.gSeedsMin, cfg.gSeedsCap, false));
 }
 
 /**
@@ -1827,7 +1858,7 @@ export async function runOptimizer(
 		// The adapter has already applied the §F currency per scenario and
 		// combined it by the aggregation, so the pipeline reads its slots as-is.
 		const agg = await runSingleScenario(
-			aggEv, { ...input, scenarioIdx: 0, scenarioIdxs: undefined, searchCurrency: 'lead' }, ctrl, onProgress);
+			aggEv, { ...input, scenarioIdx: 0, scenarioIdxs: undefined, searchCurrency: 'lead', climbTargetSeeds: CLIMB_TARGET_SEEDS_MULTI }, ctrl, onProgress);
 		// One search measured every candidate in every scenario, so each
 		// scenario's own champion among them costs nothing to name. Stage G
 		// sees those too: the pool would otherwise be only what the aggregated
@@ -1848,7 +1879,7 @@ export async function runOptimizer(
 	const ranIdxs: number[] = [];
 	const per: OptimizerResult[] = [];
 	for (const si of sidxs) {
-		per.push(await runSingleScenario(ev, { ...input, scenarioIdx: si, scenarioIdxs: undefined }, ctrl, onProgress));
+		per.push(await runSingleScenario(ev, { ...input, scenarioIdx: si, scenarioIdxs: undefined, climbTargetSeeds: CLIMB_TARGET_SEEDS_MULTI }, ctrl, onProgress));
 		ranIdxs.push(si);
 		if (ctrl.stopped()) break; // Stop: aggregate on what finished (anytime, P5)
 	}

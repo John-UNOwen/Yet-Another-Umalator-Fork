@@ -53,7 +53,6 @@ import {
 } from "./components";
 import { NotificationBanner } from "./components/NotificationBanner";
 import {
-  Users,
   MessageSquare,
   Minus,
   Plus,
@@ -65,6 +64,7 @@ import { CompactConditions, ConditionGroups, GlobalsimFieldControls } from "./co
 import { presets, visiblePresets, DEFAULT_PRESET, EventType } from "./presets";
 import { V2UmaPanel, UmaState, defaultUmaState } from "./uma-panel";
 import { TraineesTab } from "./trainees-tab";
+import { UmasHub, UmasView } from "./umas-hub";
 import { UmasTab, UmasTabState, initialUmasTabState } from "./roster/umas-tab";
 import { V2ResultsPane, CompareResults, RaceSnapshot, calcStats } from "./results-pane";
 import { VelocityOverlay } from "./velocity-overlay";
@@ -118,6 +118,12 @@ import type { GpuVerdict, LastJob } from "./engines/globalsim/lanePlan";
 import { HorseState } from "../../components/HorseDefTypes";
 import { fromJS, Map as ImmMap } from "immutable";
 import mobPresets from "./engines/globalsim/mob-presets.json";
+import { TeamModal } from "./team-modal";
+import { RaceImportModal, RaceTeamChoice } from "./race-import-modal";
+import {
+  TeamPreset, loadTeamPresets, saveTeamPresets, isTeamId, teamFieldId, teamToMobPreset,
+  parseTeamData, sameRunners, newTeamId, uniqueName, isBuiltinField, fieldGate, TEAM_STORAGE_KEY,
+} from "./team-presets";
 import { MobileNav, MobileView } from "./mobile-nav";
 import {
   loadSession,
@@ -409,9 +415,53 @@ function App() {
   // GlobalSim field selection (integration plan Phase 3): mob preset + gate mode.
   // The same seed and preset give the same field; "Auto" draws the tested uma's
   // gate per seed, identically for both races of a compare pair.
-  const [globalsimFieldPreset, setGlobalsimFieldPreset] = useState(
-    savedField.preset && savedField.preset in mobPresets ? savedField.preset : "default",
-  );
+  // The user's own fields (team-presets.ts), beside the built-in ones.
+  const [teams, setTeams] = useState<TeamPreset[]>(loadTeamPresets);
+  const [globalsimFieldPreset, setGlobalsimFieldPreset] = useState(() => {
+    const id = savedField.preset;
+    if (!id) return "default";
+    if (isTeamId(id)) return teams.some((t) => teamFieldId(t) === id) ? id : "default";
+    return isBuiltinField(mobPresets, id) ? id : "default";
+  });
+  const [teamModalOpen, setTeamModalOpen] = useState(false);
+  const [raceImport, setRaceImport] = useState<null | { returnToTeam: boolean }>(null);
+  // Remounts the Saved tab after a race import wrote to it.
+  const [savedTabKey, setSavedTabKey] = useState(0);
+  // Set while the browser refuses to store the fields; the Team dialog shows it.
+  const [teamSaveError, setTeamSaveError] = useState<string | null>(null);
+  const reportTeamSave = useCallback((ok: boolean) => {
+    const msg = "Could not save your fields: the browser refused to store them (storage full or blocked). They last until you reload.";
+    setTeamSaveError(ok ? null : msg);
+    if (!ok) setGlobalsimError(msg);
+  }, []);
+  const handleTeamsChange = useCallback((next: TeamPreset[]) => {
+    setTeams(next);
+    reportTeamSave(saveTeamPresets(next));
+  }, [reportTeamSave]);
+  // Another tab changed the fields: take its list, so this tab's next write
+  // doesn't drop what that tab made.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === TEAM_STORAGE_KEY || e.key === null) setTeams(loadTeamPresets());
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+  const activeTeam = isTeamId(globalsimFieldPreset)
+    ? teams.find((t) => teamFieldId(t) === globalsimFieldPreset) ?? null
+    : null;
+  // The field every run races: a built-in preset as is, or the selected team
+  // mapped like the tested uma. A deleted or broken team falls back to Default.
+  const activeField = useMemo(() => {
+    const fallback = (mobPresets as any)["default"];
+    if (!activeTeam) {
+      const own = isBuiltinField(mobPresets, globalsimFieldPreset) ? (mobPresets as any)[globalsimFieldPreset] : null;
+      return { preset: own ?? fallback, dropped: 0, errors: [] as string[] };
+    }
+    const conv = teamToMobPreset(activeTeam, globalsimSkillIds);
+    return conv.errors.length ? { ...conv, preset: fallback } : conv;
+  }, [activeTeam, globalsimFieldPreset, globalsimSkillIds]);
+  const activeMobPreset = activeField.preset;
   // Collapsible "Advanced" strip in the header (threads / sim server / notices).
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [globalsimGate, setGlobalsimGate] = useState<number | "auto">(savedField.gate ?? "auto");
@@ -433,7 +483,16 @@ function App() {
     setPreset: setGlobalsimFieldPreset,
     gate: globalsimGate,
     setGate: setGlobalsimGate,
-    presets: Object.entries(mobPresets).map(([value, p]: [string, any]) => ({ value, label: `Field: ${p.name}` })),
+    presets: [
+      ...Object.entries(mobPresets).map(([value, p]: [string, any]) => ({ value, label: `Field: ${p.name}` })),
+      ...teams.map((t) => ({ value: teamFieldId(t), label: `Field: ${t.name}` })),
+    ],
+    onConfigureTeam: () => {
+      // The phone settings sheet sits above dialogs: close it first.
+      setMobileSettingsOpen(false);
+      setMobileView((v) => (v === "settings" ? "track" : v));
+      setTeamModalOpen(true);
+    },
     layout: globalsimLayout,
     setLayout: setGlobalsimLayout,
     showLayout: mode === "compare",
@@ -474,7 +533,9 @@ function App() {
 
   // Panel visibility
   const [umaDrawerOpen, setUmaDrawerOpen] = useState(false);
-  const [activeUmaTab, setActiveUmaTab] = useState<1 | 2 | "trainees" | "umas">(1);
+  const [activeUmaTab, setActiveUmaTab] = useState<1 | 2 | "umas">(1);
+  // Inside the Umas tab: saved builds or the imported game roster.
+  const [umasView, setUmasView] = useState<UmasView>("saved");
   // Lifted so the roster/filters/sort survive the tab unmount that Load triggers.
   const [umasState, setUmasState] = useState<UmasTabState>(initialUmasTabState);
   const [summaryDrawerOpen, setSummaryDrawerOpen] = useState(false);
@@ -740,7 +801,28 @@ function App() {
           if (f.paired !== undefined) setGlobalsimPaired(f.paired);
           if (f.layout) setGlobalsimLayout(f.layout);
           if (f.gate !== undefined) setGlobalsimGate(f.gate);
-          if (f.preset && f.preset in mobPresets) setGlobalsimFieldPreset(f.preset);
+          if (f.preset && isBuiltinField(mobPresets, f.preset)) setGlobalsimFieldPreset(f.preset);
+          // A link to one of the sender's own fields carries the field itself:
+          // reuse a saved one with the same runners, else add it.
+          const shared = f.preset && isTeamId(f.preset) ? parseTeamData(f.team) : null;
+          if (f.preset && isTeamId(f.preset) && !shared) {
+            setGlobalsimError("The link's field could not be read (it needs 8 valid runners), so your current field is kept.");
+          }
+          if (shared) {
+            const saved = loadTeamPresets();
+            let team = saved.find((t) => sameRunners(t.runners, shared.runners));
+            if (!team) {
+              team = {
+                id: newTeamId(saved.map((t) => t.id)),
+                name: uniqueName(`${shared.name} (shared)`, saved.map((t) => t.name)),
+                runners: shared.runners,
+              };
+              saved.push(team);
+              reportTeamSave(saveTeamPresets(saved));
+            }
+            setTeams(saved);
+            setGlobalsimFieldPreset(teamFieldId(team));
+          }
           // Restore hint levels (older links omit this → empty map = all zero).
           setSkillHints(
             state.skillHints
@@ -764,6 +846,37 @@ function App() {
   // ============================================
   // HANDLERS
   // ============================================
+
+  // Import race, Use as team: the other runners become a new field, and
+  // optionally your horse, its gate and the race's conditions come along.
+  const handleRaceAsTeam = useCallback((c: RaceTeamChoice) => {
+    const saved = loadTeamPresets();
+    const team: TeamPreset = {
+      id: newTeamId(saved.map((t) => t.id)),
+      name: uniqueName(c.team.name, saved.map((t) => t.name)),
+      runners: c.team.runners,
+    };
+    handleTeamsChange([...saved, team]);
+    setGlobalsimFieldPreset(teamFieldId(team));
+    if (c.loadMe) setUma1(c.me.uma);
+    // The race's own lineup is the mob layout: head-to-head would put Uma 2
+    // in a gate and sit the 8th runner out.
+    setGlobalsimLayout("mob");
+    // A gate past the 9th (a 12-horse race) has no place in the field.
+    const g = fieldGate(c.me.gate);
+    if (c.useGates && g !== null) setGlobalsimGate(g);
+    if (c.useConditions) {
+      setSelectedPresetId(null);
+      if (c.race.courseId !== null) setCourseId(c.race.courseId);
+      const k = c.race.conditions;
+      if (k.ground) setGround(k.ground);
+      if (k.weather) setWeather(k.weather);
+      if (k.season) setSeason(k.season);
+      if (k.time) setTime(k.time);
+    }
+    setRaceImport(null);
+    setTeamModalOpen(true);
+  }, [handleTeamsChange]);
 
   // Handler to apply a preset
   const handlePresetSelect = useCallback((presetId: number | null) => {
@@ -833,13 +946,14 @@ function App() {
       // Only persist non-zero hint levels to keep the link compact.
       skillHints: Object.fromEntries([...skillHints].filter(([, v]) => v > 0)),
       mode,
-      field: fieldSettings,
+      // A user field exists only in this browser, so the link carries it.
+      field: activeTeam ? { ...fieldSettings, team: { name: activeTeam.name, runners: activeTeam.runners } } : fieldSettings,
     });
     if (!copied && url) window.prompt("Copy this link:", url);
     if (shareNoticeTimer.current !== null) window.clearTimeout(shareNoticeTimer.current);
     setShareNotice(copied ? "Link copied" : url ? null : "Could not make a link");
     shareNoticeTimer.current = window.setTimeout(() => setShareNotice(null), 2500);
-  }, [courseId, ground, weather, season, time, samples, uma1, uma2, skillHints, mode, fieldSettings]);
+  }, [courseId, ground, weather, season, time, samples, uma1, uma2, skillHints, mode, fieldSettings, activeTeam]);
 
   const handleSwapUmas = useCallback(() => {
     setUma1(uma2);
@@ -1079,7 +1193,7 @@ function App() {
   const chartInputRef = useRef<any>(null);
   // What the chart on screen measured. Once the build, course, conditions or
   // field change, the table is marked stale instead of passing for current.
-  const chartSetupKey = JSON.stringify([uma1, courseId, ground, weather, season, time, globalsimFieldPreset, globalsimGate]);
+  const chartSetupKey = JSON.stringify([uma1, courseId, ground, weather, season, time, activeMobPreset, globalsimGate]);
   const [chartRunKey, setChartRunKey] = useState<string | null>(null);
   const handleRunSkillChart = useCallback((runSeed: number) => {
     chartAbortRef.current?.abort();
@@ -1175,7 +1289,7 @@ function App() {
           knownSkillIds,
           skillData: skillTable,
           courseIds,
-          mobPreset: (mobPresets as any)[globalsimFieldPreset] ?? (mobPresets as any)["default"],
+          mobPreset: activeMobPreset,
           fixedGate: globalsimGate === "auto" ? undefined : globalsimGate,
           seedBase: runSeed,
         };
@@ -1196,7 +1310,7 @@ function App() {
           knownSkillIds,
           skillData: skillTable,
           courseIds,
-          mobPreset: (mobPresets as any)[globalsimFieldPreset] ?? (mobPresets as any)["default"],
+          mobPreset: activeMobPreset,
           fixedGate: globalsimGate === "auto" ? undefined : globalsimGate,
           // The seed shown in the box, 0 included, so a chart can be re-run.
           seedBase: runSeed,
@@ -1247,7 +1361,7 @@ function App() {
     globalsimSkillTable,
     globalsimTableFailed,
     samples,
-    globalsimFieldPreset,
+    activeMobPreset,
     globalsimGate,
     globalsimLayout,
     globalsimThreads,
@@ -1269,6 +1383,19 @@ function App() {
       optimizerControl.current?.stop();
       return;
     }
+    // The same button stops a Compare or skill chart run, from any mode (the
+    // label names it there). Rows and races that already streamed in stay.
+    if (compareRunning || chartRunning) {
+      compareAbortRef.current?.abort();
+      chartAbortRef.current?.abort();
+      return;
+    }
+    // A team with a runner the engine refuses would race the Default field
+    // instead: say so rather than run a field the user didn't pick.
+    if (activeTeam && activeField.errors.length) {
+      setGlobalsimError(`The field "${activeTeam.name}" can't run: ${activeField.errors.join(" ")} Fix it in Team, or pick another field.`);
+      return;
+    }
     // A run is when an old page meets a newer engine, so look for a deploy now.
     update.check();
     if (mode === "optimizer") {
@@ -1279,13 +1406,6 @@ function App() {
         setSeed(next);
         optimizerControl.current?.run(next);
       } else optimizerControl.current?.run();
-      return;
-    }
-    // The same button stops a Compare or skill chart run. Rows and races that
-    // already streamed in stay on screen.
-    if (compareRunning || chartRunning) {
-      compareAbortRef.current?.abort();
-      chartAbortRef.current?.abort();
       return;
     }
     setGlobalsimError(null); // superseded by this run
@@ -1356,7 +1476,7 @@ function App() {
             knownSkillIds,
             skillData: skillTable,
             courseIds,
-            mobPreset: (mobPresets as any)[globalsimFieldPreset] ?? (mobPresets as any)["default"],
+            mobPreset: activeMobPreset,
             fixedGate: globalsimGate === "auto" ? undefined : globalsimGate,
             fieldLayout: globalsimLayout,
             // Off = retail (official parity); on = paired draws (lower noise).
@@ -1411,7 +1531,9 @@ function App() {
     globalsimSkillIds,
     globalsimSkillTable,
     globalsimTableFailed,
-    globalsimFieldPreset,
+    activeTeam,
+    activeField,
+    activeMobPreset,
     globalsimGate,
     globalsimLayout,
     globalsimPaired,
@@ -2142,6 +2264,46 @@ function App() {
                     the compare/chart results pane would otherwise just sit at
                     its empty state with the error in the console only.
                     Dismissible; cleared by the next run or an engine switch. */}
+                {/* Portaled: inside the header they would draw under the page. */}
+                {createPortal(<TeamModal
+                  isOpen={teamModalOpen}
+                  onClose={() => setTeamModalOpen(false)}
+                  builtins={mobPresets as any}
+                  teams={teams}
+                  onTeamsChange={handleTeamsChange}
+                  fieldId={activeTeam || !isTeamId(globalsimFieldPreset) ? globalsimFieldPreset : "default"}
+                  onFieldChange={setGlobalsimFieldPreset}
+                  gate={globalsimGate}
+                  setGate={setGlobalsimGate}
+                  layout={globalsimLayout}
+                  setLayout={setGlobalsimLayout}
+                  uma1={uma1}
+                  uma2={uma2}
+                  onImportRace={() => {
+                    setTeamModalOpen(false);
+                    setRaceImport({ returnToTeam: true });
+                  }}
+                  droppedSkills={activeTeam ? activeField.dropped : 0}
+                  teamErrors={activeTeam ? activeField.errors : []}
+                  saveError={teamSaveError}
+                  course={courseData[courseId]}
+                  courseDistance={(courseData as Record<string, { distance: number }>)[courseId]?.distance}
+                  hideNotInGame={hideNotInGame}
+                  globalsimSkillIds={globalsimSkillIds}
+                  umasState={umasState}
+                  setUmasState={setUmasState}
+                />, document.body)}
+                {createPortal(<RaceImportModal
+                  isOpen={raceImport !== null}
+                  onClose={() => {
+                    const back = raceImport?.returnToTeam;
+                    setRaceImport(null);
+                    if (back) setTeamModalOpen(true);
+                  }}
+                  fallbackCourseId={courseId}
+                  onSaved={() => { setSavedTabKey((k) => k + 1); setUmasView("saved"); }}
+                  onUseAsTeam={handleRaceAsTeam}
+                />, document.body)}
                 <UpdateBanner
                   visible={update.visible}
                   busy={compareRunning || chartRunning || optimizerRunning}
@@ -2377,10 +2539,7 @@ function App() {
                     courseId={courseId}
                     conditions={{ ground, weather, season, time }}
                     onStrategyChange={(style) => handleUma1Change({ strategy: style as UmaState["strategy"] })}
-                    mobPreset={
-                      (mobPresets as any)[globalsimFieldPreset] ??
-                      (mobPresets as any)["default"]
-                    }
+                    mobPreset={activeMobPreset}
                     fixedGate={globalsimGate === "auto" ? undefined : globalsimGate}
                     ownedByGroup={hasSkills}
                     hints={skillHints}
@@ -2453,14 +2612,6 @@ function App() {
                   )}
                   <button
                     type="button"
-                    class={`v2-uma-tab-trainees ${activeUmaTab === "trainees" ? "active" : ""}`}
-                    onClick={() => setActiveUmaTab("trainees")}
-                  >
-                    <Users size={14} />
-                    Saved
-                  </button>
-                  <button
-                    type="button"
                     class={`v2-uma-tab-umas ${activeUmaTab === "umas" ? "active" : ""}`}
                     onClick={() => setActiveUmaTab("umas")}
                   >
@@ -2525,23 +2676,31 @@ function App() {
                       globalsimSkillIds={globalsimSkillIds}
                     />
                   )}
-                  {activeUmaTab === "trainees" && (
-                    <TraineesTab
-                      onLoadToUma1={handleUma1Load}
-                      onLoadToUma2={handleUma2Load}
-                      currentMode={mode as "compare" | "skill" | "optimizer"}
-                      currentUma1={uma1}
-                      currentUma2={uma2}
-                    />
-                  )}
                   {activeUmaTab === "umas" && (
-                    <UmasTab
-                      state={umasState}
-                      onStateChange={setUmasState}
-                      onLoadToUma1={(s) => { handleUma1Load(s); setActiveUmaTab(1); }}
-                      onLoadToUma2={(s) => { handleUma2Load(s); setActiveUmaTab(2); }}
-                      currentMode={mode as "compare" | "skill" | "optimizer"}
-                      course={courseData[courseId]}
+                    <UmasHub
+                      view={umasView}
+                      onViewChange={setUmasView}
+                      saved={() => (
+                        <TraineesTab
+                          key={savedTabKey}
+                          onImportRace={() => setRaceImport({ returnToTeam: false })}
+                          onLoadToUma1={handleUma1Load}
+                          onLoadToUma2={handleUma2Load}
+                          currentMode={mode as "compare" | "skill" | "optimizer"}
+                          currentUma1={uma1}
+                          currentUma2={uma2}
+                        />
+                      )}
+                      roster={() => (
+                        <UmasTab
+                          state={umasState}
+                          onStateChange={setUmasState}
+                          onLoadToUma1={(s) => { handleUma1Load(s); setActiveUmaTab(1); }}
+                          onLoadToUma2={(s) => { handleUma2Load(s); setActiveUmaTab(2); }}
+                          currentMode={mode as "compare" | "skill" | "optimizer"}
+                          course={courseData[courseId]}
+                        />
+                      )}
                     />
                   )}
                 </div>

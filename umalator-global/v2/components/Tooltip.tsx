@@ -143,7 +143,9 @@ export function Tooltip({
 			class={`v2-tooltip-trigger ${className}`}
 			onMouseEnter={showTooltip}
 			onMouseLeave={hideTooltip}
-			onFocus={showTooltip}
+			// Keyboard focus only: a dialog hands focus back to the button that opened it,
+			// and a mouse user would then see the tooltip pop up over the page.
+			onFocus={(e: FocusEvent) => { if ((e.target as Element).matches?.(':focus-visible')) showTooltip(); }}
 			onBlur={hideTooltip}
 		>
 			{children}

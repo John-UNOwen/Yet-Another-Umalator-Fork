@@ -20,6 +20,7 @@ import { BuildRefLite, createEvaluator, Evaluator } from './engines/globalsim/op
 import { createController, runOptimizer, SearchController } from './engines/globalsim/optimizer/search';
 import { NS_SEARCH } from './engines/globalsim/optimizer/cache';
 import { branchCanPair, plannedBranchThreads } from './engines/globalsim/lanePlan';
+
 import { bookCount, bookKey, clearBook, saveBook, selectStarts } from './engines/globalsim/optimizer/book';
 import {
 	applyTuning, CUSTOM_STARTS_MAX, DEFAULT_CUSTOM, effortConfig, KICK_GROW_AFTER, KICKS_PER_VISIT, MAX_SP_BUDGET,
@@ -52,6 +53,10 @@ import { fromJS, Map as ImmMap } from 'immutable';
 import { skillDisplayName } from './skill-name';
 import skillmeta from '../../skill_meta.json';
 import { track } from './analytics';
+
+/** GPU-2 measures concurrent restarts on a time-bound run before this opens.
+ *  Until then every run keeps the foreground lane and the full thread count. */
+const PAIR_RESTARTS_ON_DEVICE: boolean = false;
 
 export interface OptimizerPaneProps {
 	/** GlobalSim worker-pool factory (app-v2 globalsimWorkerFactory). */
@@ -459,9 +464,9 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 	// away, so every post-await setState below is gated on this.
 	const mountedRef = useRef(true);
 
-	// F7: the session open takes about 27 s on this machine. Asking for it when
-	// the pane first mounts puts that wait in the user's setup time, not the run.
-	useEffect(() => { props.gpuBranchFactory?.prewarm?.(); }, []);
+	// The branch session opens with the run (see the run setup below). A mount
+	// prewarm would arm the 10 s idle close before a cold open finishes, so it
+	// rarely survived; the in-run warm-up covers the case that matters.
 
 	// If the pane unmounts mid-run, mark it unmounted, then hard-stop the
 	// in-flight work:
@@ -714,10 +719,13 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 			// (re-filtered to today's roster).
 			const key = bookKeyNow()!;
 			const bookStarts = useBook ? selectStarts(space, key) : [];
-			// The device branch only pays on a run that pairs restarts. Any other
-			// run keeps the foreground lane and the full thread count, since the
-			// branch would leave the device idle and two threads unused.
-			const branchFactory = props.gpuBranchFactory && branchCanPair(effort, bookStarts.length) ? props.gpuBranchFactory : undefined;
+			// GPU-2's gate: restarts pair on the device only once a time-bound run
+			// measured it. While PAIR_RESTARTS_ON_DEVICE is off, no run takes the
+			// branch, so every run keeps the full thread count instead of
+			// reserving two threads for an idle device. The app passes no
+			// gpuFactory here, so an Optimizer run is CPU-only either way.
+			const branchFactory = PAIR_RESTARTS_ON_DEVICE && props.gpuBranchFactory
+				&& branchCanPair(effort, bookStarts.length) ? props.gpuBranchFactory : undefined;
 			ev = createEvaluator({
 				workerFactory, cpuFactory: props.cpuFactory, gpuFactory: props.gpuFactory,
 				// The branch pool owns the device when it exists, so the foreground

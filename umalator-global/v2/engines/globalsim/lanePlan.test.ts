@@ -66,7 +66,10 @@ test('branch plan: two threads stay free for the device restart', t => {
 		gpu: { ok: true, device: 'Intel(R) Arc(TM) B580 Graphics', floorMs: 625, slopeMsPerRace: 2.96, parityOk: true },
 		threads: 6, cores: 20,
 	});
-	t.ok(plan.detail.includes('An Optimizer run also runs one restart on the device branch'), 'the line mentions the branch restart');
+	// The Optimizer gets no GPU lane (its device branch is parked), so the line
+	// must not promise one.
+	t.ok(plan.detail.includes('Optimizer runs stay on the native threads'), 'the line says the Optimizer stays on the CPU');
+	t.notOk(/device branch/.test(plan.detail), 'no device-branch promise');
 	t.end();
 });
 

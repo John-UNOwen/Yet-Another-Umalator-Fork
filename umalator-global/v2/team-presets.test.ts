@@ -1,0 +1,363 @@
+/**
+ * Team presets and race import: reading horseACT and Hakuraku races, the team
+ * store, the mapping onto engine runners, and the 3×3 grid's agreement with
+ * where the engine really places each runner.
+ *
+ * Run via: npm run test:team
+ */
+// HorseDefTypes' Record defaults read this esbuild-time constant (see adapter.test.ts).
+(globalThis as any).CC_GLOBAL = true;
+
+import test from 'tape';
+import mobPresets from './engines/globalsim/mob-presets.json';
+import { buildMobField, buildH2hMobField, FIELD_SIZE, MobPreset } from './engines/globalsim/mobs';
+import { MEASURED_SKILL_LEVEL } from './engines/globalsim/adapter';
+import { parseRaceImport, hakurakuShareId } from './race-import';
+import {
+	TEAM_SIZE, parseTeamData, loadTeamPresets, saveTeamPresets, teamToMobPreset, mobRunnerToUma,
+	gridCells, swapCells, uniqueName, sameRunners, moveYou, isBuiltinField, fieldGate,
+} from './team-presets';
+import { serializeStateToHash, deserializeStateFromHash, validateAndParseUmaJson } from './storage';
+import type { UmaState } from './uma-state';
+
+const DIRT_MILE = 10611;  // Tokyo 1600 dirt
+const TURF_COURSE = 10506; // Nakayama 2500 turf
+
+// Nine real outfits; the record shape is the game's race_horse_data.
+const CARDS = [106501, 100601, 101901, 101001, 101901, 104602, 101101, 101002, 109801];
+const STYLES = [1, 2, 4, 2, 4, 1, 3, 2, 1];
+
+function record(i: number, over: Record<string, unknown> = {}) {
+	return {
+		trainer_name: `Trainer${i % 3}`,
+		card_id: CARDS[i],
+		chara_id: Math.floor(CARDS[i] / 100),
+		rarity: i === 1 ? 3 : 4,
+		talent_level: 5,
+		frame_order: i + 1,
+		skill_array: [{ skill_id: 200331, level: 1 }, { skill_id: 999999, level: 1 }],
+		speed: 1500 + i, stamina: 600, pow: 1100, guts: 500, wiz: 1000,
+		running_style: STYLES[i],
+		proper_distance_short: 2, proper_distance_mile: 8, proper_distance_middle: 6, proper_distance_long: 1,
+		proper_running_style_nige: 7, proper_running_style_senko: 6, proper_running_style_sashi: 5, proper_running_style_oikomi: 4,
+		proper_ground_turf: 3, proper_ground_dirt: 7,
+		motivation: 5,
+		...over,
+	};
+}
+
+function horseActRace() {
+	const raceHorse = CARDS.map((_, i) => ({
+		horseIndex: i,
+		finishOrder: (i + 3) % 9,
+		trainerName: `Trainer${i % 3}`,
+		runningStyleEx: i === 0 ? 'Oonige' : 'None',
+		responseHorseData: record(i, i === 0 ? { skill_array: [{ skill_id: 100651, level: 5 }, { skill_id: 200331, level: 1 }] } : {}),
+	})).reverse(); // out of gate order on purpose
+	return {
+		raceType: 'Champions',
+		raceCourseSet: { id: DIRT_MILE },
+		groundCondition: 'Hard', weather: 'Snow', season: 'Winter', time: 'Daytime',
+		playerHorseIndex: 7,
+		playerTeamMemberArray: [{ horseIndex: 2 }, { horseIndex: 6 }, { horseIndex: 7 }],
+		raceHorse,
+	};
+}
+
+function hakurakuShare(over: Record<string, unknown> = {}) {
+	return {
+		shareFormatVersion: 2,
+		detectedCourseId: DIRT_MILE,
+		raceType: 'Champions',
+		trackDetails: { condition: 'Good', weather: 'Rain', season: 'Spring' },
+		raceHorseInfo: JSON.stringify(CARDS.map((_, i) =>
+			record(i, i === 0 ? { skill_array: [{ skill_id: 202051, level: 1 }] } : {}))),
+		...over,
+	};
+}
+
+test('hakurakuShareId reads a share link or a bare id', (t) => {
+	t.equal(hakurakuShareId('https://hakuraku.moe/racedata?kv=0WBFgEo6cpSiVl-Y6rQI16w2'), '0WBFgEo6cpSiVl-Y6rQI16w2');
+	t.equal(hakurakuShareId('  0WBFgEo6cpSiVl-Y6rQI16w2 '), '0WBFgEo6cpSiVl-Y6rQI16w2');
+	t.equal(hakurakuShareId('https://evil.example/racedata?kv=0WBFgEo6cpSiVl-Y6rQI16w2'), null, 'other hosts are refused');
+	t.equal(hakurakuShareId('https://hakuraku.moe/racedata'), null);
+	t.equal(hakurakuShareId('hello'), null);
+	t.end();
+});
+
+test('horseACT race: horses, player, finish, conditions and per-course aptitudes', (t) => {
+	const r = parseRaceImport(horseActRace(), TURF_COURSE)!;
+	t.ok(r, 'parsed');
+	t.equal(r.source, 'horseACT');
+	t.equal(r.courseId, DIRT_MILE, 'the race course, not the fallback');
+	t.deepEqual(r.conditions, { ground: 3, weather: 4, season: 4, time: 2 }, 'Hard is the app\'s Soft (重), Daytime is Midday');
+	t.deepEqual(r.horses.map((h) => h.gate), [0, 1, 2, 3, 4, 5, 6, 7, 8], 'gate order');
+	t.deepEqual(r.horses.filter((h) => h.isPlayer).map((h) => h.gate), [7], 'player from playerHorseIndex');
+	t.deepEqual(r.horses.filter((h) => h.isTeam).map((h) => h.gate), [2, 6, 7], 'team members');
+	t.equal(r.horses[0].finish, 4, 'finishOrder is 0-based in the file');
+	const helios = r.horses[0].uma;
+	t.equal(helios.strategy, 'Oonige', 'runningStyleEx Oonige');
+	t.equal(helios.strategyAptitude, 'A', 'Oonige takes the Nige grade');
+	t.equal(helios.uniqueLv, 5, 'unique level from the skill row');
+	t.equal(helios.starCount, 4, 'stars from rarity');
+	t.equal(r.horses[1].uma.starCount, 3);
+	t.equal(r.horses[1].uma.mood, 2, 'motivation 5 (Great) is mood +2');
+	t.equal(r.horses[1].uma.surfaceAptitude, 'A', 'dirt grade 7 on a dirt course');
+	t.equal(r.horses[1].uma.distanceAptitude, 'S', 'mile grade 8 on a mile course');
+	t.equal(r.horses[1].unknownSkills, 1, 'an id Global lacks is counted');
+	t.notOk(r.horses[1].uma.skills.includes('999999'), 'and left out');
+	t.deepEqual(r.warnings, []);
+	t.end();
+});
+
+test('Hakuraku share: records in a JSON string, Oonige from Runaway, no player', (t) => {
+	const r = parseRaceImport(hakurakuShare(), TURF_COURSE)!;
+	t.equal(r.source, 'Hakuraku');
+	t.equal(r.horses.length, 9);
+	t.deepEqual(r.conditions, { ground: 1, weather: 3, season: 1, time: undefined });
+	t.equal(r.horses[0].uma.strategy, 'Oonige', 'running_style 1 with Runaway');
+	t.equal(r.horses[5].uma.strategy, 'Nige', 'running_style 1 without it');
+	t.notOk(r.horses.some((h) => h.isPlayer));
+	t.end();
+});
+
+test('an unknown course falls back to the selected one, with a warning', (t) => {
+	const r = parseRaceImport(hakurakuShare({ detectedCourseId: 1 }), TURF_COURSE)!;
+	t.equal(r.courseId, null);
+	t.equal(r.warnings.length, 1);
+	t.equal(r.horses[1].uma.surfaceAptitude, 'E', 'turf grade 3 on the turf fallback');
+	t.equal(parseRaceImport({ hello: 1 }, TURF_COURSE), null, 'not a race');
+	t.equal(parseRaceImport(hakurakuShare({ raceHorseInfo: '{broken' }), TURF_COURSE), null);
+	t.end();
+});
+
+const runners = (): UmaState[] => parseRaceImport(horseActRace(), TURF_COURSE)!.horses.slice(0, TEAM_SIZE).map((h) => h.uma);
+
+test('parseTeamData takes exactly 8 valid runners', (t) => {
+	const ok = parseTeamData({ name: '  My field ', runners: runners() });
+	t.ok(ok);
+	t.equal(ok!.name, 'My field');
+	t.equal(parseTeamData({ name: 'x', runners: runners().slice(0, 7) }), null, '7 runners');
+	t.equal(parseTeamData({ name: 'x', runners: [...runners().slice(0, 7), { speed: 'fast' }] }), null, 'a bad runner');
+	t.equal(parseTeamData({ name: '', runners: runners() })!.name, 'Custom field', 'empty name');
+	t.end();
+});
+
+test('the team store keeps valid entries and drops the rest', (t) => {
+	const mem = new Map<string, string>();
+	(globalThis as any).localStorage = {
+		getItem: (k: string) => mem.get(k) ?? null,
+		setItem: (k: string, v: string) => { mem.set(k, v); },
+	};
+	t.deepEqual(loadTeamPresets(), [], 'empty');
+	t.ok(saveTeamPresets([{ id: 'abc', name: 'A', runners: runners() }]));
+	const raw = JSON.parse(mem.get('umalator_v2_team_presets')!);
+	raw.push({ id: 'bad', name: 'B', runners: [] }, { id: 'abc', name: 'dup', runners: runners() }, { id: 'X!', name: 'C', runners: runners() });
+	mem.set('umalator_v2_team_presets', JSON.stringify(raw));
+	const loaded = loadTeamPresets();
+	t.deepEqual(loaded.map((x) => x.id), ['abc'], 'short, duplicate and odd ids dropped');
+	t.ok(sameRunners(loaded[0].runners, runners()), 'runners round-trip');
+	mem.set('umalator_v2_team_presets', '{not json');
+	t.deepEqual(loadTeamPresets(), [], 'corrupt storage');
+	t.end();
+});
+
+test('teamToMobPreset maps runners like the tested uma', (t) => {
+	const team = { name: 'Race', runners: runners() };
+	const conv = teamToMobPreset(team);
+	t.deepEqual(conv.errors, []);
+	t.equal(conv.preset.runners.length, TEAM_SIZE);
+	const helios = conv.preset.runners[0];
+	t.equal(helios.strategy, 'Oonige');
+	t.notOk('gateIndex' in helios, 'gates are placed by the field builder');
+	t.deepEqual(helios.skills.find((s) => s.isUnique), { skillId: '100651', level: 5, isUnique: true }, 'unique at its level');
+	t.ok(helios.skills.filter((s) => !s.isUnique).every((s) => s.level === MEASURED_SKILL_LEVEL), 'others at the measured level');
+
+	const known = new Set(['200331']);
+	const limited = teamToMobPreset(team, known);
+	t.equal(limited.dropped, 1, 'Helios\'s unique is not in the engine table here');
+	t.ok(limited.preset.runners.every((r) => r.skills.every((s) => s.skillId === '200331')));
+	t.end();
+});
+
+test('the built-in field converts to editable runners', (t) => {
+	const def = (mobPresets as any).default as MobPreset;
+	const umas = def.runners.map(mobRunnerToUma);
+	t.ok(parseTeamData({ name: 'copy', runners: umas }), 'a valid team');
+	const back = teamToMobPreset({ name: 'copy', runners: umas });
+	t.deepEqual(back.errors, []);
+	back.preset.runners.forEach((r, i) => {
+		const o = def.runners[i];
+		t.deepEqual(
+			[r.speed, r.stamina, r.power, r.guts, r.wisdom, r.strategy, r.distanceAptitude, r.surfaceAptitude, r.strategyAptitude, r.mood],
+			[o.speed, o.stamina, o.power, o.guts, o.wisdom, o.strategy, o.distanceAptitude, o.surfaceAptitude, o.strategyAptitude, o.mood],
+			`runner ${i + 1} keeps its stats`,
+		);
+		t.equal(r.skills.length, new Set(o.skills as unknown as string[]).size, `runner ${i + 1} keeps its skills`);
+	});
+	t.end();
+});
+
+// A preset whose runners are told apart by speed, to see where each one lands.
+const tagged: MobPreset = { name: 't', runners: (mobPresets as any).default.runners.map((r: any, i: number) => ({ ...r, speed: 1000 + i })) };
+
+test('the grid shows the gates the engine assigns (mob field)', (t) => {
+	for (let gate = 0; gate < FIELD_SIZE; gate++) {
+		const cells = gridCells(gate, false);
+		const { mobs } = buildMobField(tagged, 0, { fixedGate: gate });
+		const byGate = Object.fromEntries(mobs.map((m) => [m.gateIndex, m.speed - 1000]));
+		const shown = Object.fromEntries(cells.map((c, g) => [g, c]).filter(([, c]) => typeof c === 'number'));
+		t.deepEqual(shown, byGate, `you at gate ${gate + 1}`);
+		t.equal(cells[gate], 'you');
+	}
+	t.end();
+});
+
+test('the grid shows the gates the engine assigns (head-to-head)', (t) => {
+	for (let gate = 0; gate < FIELD_SIZE; gate++) {
+		const cells = gridCells(gate, true);
+		const { mobs } = buildH2hMobField(tagged, gate, (gate + 1) % FIELD_SIZE);
+		const byGate = Object.fromEntries(mobs.map((m) => [m.gateIndex, m.speed - 1000]));
+		const shown = Object.fromEntries(cells.map((c, g) => [g, c]).filter(([, c]) => typeof c === 'number'));
+		t.deepEqual(shown, byGate, `you at gate ${gate + 1}`);
+		t.equal(cells[(gate + 1) % FIELD_SIZE], 'uma2');
+		t.notOk(cells.includes(TEAM_SIZE - 1), 'runner 8 sits out');
+	}
+	t.end();
+});
+
+test('swapping cells moves exactly the two runners', (t) => {
+	const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+	const label = (gate: number, rs: string[]) => gridCells(gate, false).map((c) => (c === 'you' ? 'YOU' : rs[c as number]));
+	for (let gate = 0; gate < FIELD_SIZE; gate++) {
+		for (let a = 0; a < FIELD_SIZE; a++) {
+			for (let b = 0; b < FIELD_SIZE; b++) {
+				const before = label(gate, names);
+				const res = swapCells(names, gate, a, b);
+				const after = label(res.gate, res.runners);
+				const want = before.slice();
+				[want[a], want[b]] = [want[b], want[a]];
+				if (JSON.stringify(after) !== JSON.stringify(want)) {
+					t.fail(`gate ${gate}, swap ${a}↔${b}: ${after} != ${want}`);
+					return t.end();
+				}
+			}
+		}
+	}
+	t.pass('every swap of every layout');
+	t.end();
+});
+
+test('uniqueName', (t) => {
+	t.equal(uniqueName('A', []), 'A');
+	t.equal(uniqueName('A', ['A']), 'A (2)');
+	t.equal(uniqueName('A', ['A', 'A (2)']), 'A (3)');
+	t.end();
+});
+
+test('uniqueName keeps the suffix inside 60 characters', (t) => {
+	const long = 'N'.repeat(60);
+	const n = uniqueName(long, [long]);
+	t.equal(n.length, 60, 'capped');
+	t.ok(n.endsWith(' (2)'), 'and the suffix survives a reload');
+	t.end();
+});
+
+test('isBuiltinField takes only own preset keys', (t) => {
+	t.ok(isBuiltinField(mobPresets, 'default'));
+	for (const k of ['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'nope']) {
+		t.notOk(isBuiltinField(mobPresets, k), `${k} is not a field`);
+	}
+	t.notOk(isBuiltinField(mobPresets, 3));
+	t.end();
+});
+
+test('fieldGate takes only the 9 gates', (t) => {
+	t.deepEqual([0, 8].map(fieldGate), [0, 8]);
+	t.deepEqual([9, 12, -1, 1.5, 'auto', NaN].map(fieldGate), [null, null, null, null, null, null]);
+	t.end();
+});
+
+test('head-to-head: moving you keeps every runner not in the way at its gate', (t) => {
+	const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+	const label = (gate: number, rs: string[]) => gridCells(gate, true).map((c) => (typeof c === 'number' ? rs[c] : c));
+	let bad = '';
+	for (let gate = 0; gate < FIELD_SIZE && !bad; gate++) {
+		for (let to = 0; to < FIELD_SIZE && !bad; to++) {
+			if (to === gate) continue;
+			const before = label(gate, names);
+			const next = moveYou(names, gate, to, true);
+			const after = label(to, next);
+			const uma2At = (to + 1) % FIELD_SIZE;
+			if (after[to] !== 'you' || after[uma2At] !== 'uma2') bad = `${gate}->${to}: you/uma2 misplaced`;
+			// Every gate that neither layout gives to you or Uma 2 keeps its runner.
+			for (let g = 0; g < FIELD_SIZE && !bad; g++) {
+				const busy = [gate, (gate + 1) % FIELD_SIZE, to, uma2At];
+				if (!busy.includes(g) && after[g] !== before[g]) bad = `${gate}->${to}: gate ${g} changed`;
+			}
+			if (next[TEAM_SIZE - 1] !== 'h') bad = `${gate}->${to}: the sit-out runner changed`;
+			if ([...next].sort().join('') !== names.join('')) bad = `${gate}->${to}: runners lost`;
+			// The runner on the gate you took lands on the gate you left.
+			if (typeof before[to] === 'string' && before[to] !== 'you' && before[to] !== 'uma2' && after[gate] !== 'you' && after[gate] !== 'uma2' && after[gate] !== before[to]) {
+				bad = `${gate}->${to}: the tapped runner went to ${after.indexOf(before[to])}, not ${gate}`;
+			}
+		}
+	}
+	t.equal(bad, '', 'every gate pair');
+	t.end();
+});
+
+test('race import: CherryBlossom, camelCase skill ids, career mob names, race labels', (t) => {
+	const race = horseActRace() as any;
+	race.season = 'CherryBlossom';
+	race.raceType = 'RoomMatch';
+	race.raceHorse[0].charaName = 'Some Mob';
+	race.raceHorse[0].responseHorseData.card_id = 0;
+	const r = parseRaceImport(race, TURF_COURSE)!;
+	t.equal(r.conditions.season, 5, 'CherryBlossom is season 5');
+	t.ok(r.label.startsWith('Room Match'), 'a readable race type');
+	const mob = r.horses.find((h) => h.uma.outfitId === '0' || h.name === 'Some Mob');
+	t.equal(mob?.name, 'Some Mob', 'a card-0 mob keeps its name from the outer entry');
+
+	const camel = hakurakuShare({ raceHorseInfo: JSON.stringify(CARDS.map((_, i) => record(i, { skill_array: [{ skillId: 200331, level: 1 }] }))) });
+	const rc = parseRaceImport(camel, TURF_COURSE)!;
+	t.deepEqual(rc.horses[1].uma.skills, ['200331'], '{ skillId } entries are read');
+	t.end();
+});
+
+test('hakurakuShareId accepts a link without its scheme', (t) => {
+	t.equal(hakurakuShareId('hakuraku.moe/racedata?kv=0WBFgEo6cpSiVl-Y6rQI16w2'), '0WBFgEo6cpSiVl-Y6rQI16w2');
+	t.equal(hakurakuShareId('evil.example/racedata?kv=0WBFgEo6cpSiVl-Y6rQI16w2'), null);
+	t.end();
+});
+
+test('validateAndParseUmaJson keeps the roster rating', (t) => {
+	const u = { ...runners()[0], rosterRating: 21000 };
+	t.equal(validateAndParseUmaJson(u)?.rosterRating, 21000);
+	t.notOk('rosterRating' in (validateAndParseUmaJson(runners()[0]) as object), 'absent stays absent');
+	t.end();
+});
+
+test('a share link carries a team that matches the saved one', async (t) => {
+	const team = { name: 'Linked', runners: runners().map((u, i) => (i === 0 ? { ...u, rosterRating: 20000 } : u)) };
+	const stored = parseTeamData(team)!; // what the store holds after a reload
+	const hash = await serializeStateToHash({
+		courseId: TURF_COURSE, ground: 1, weather: 1, season: 1, time: 2, samples: 100,
+		uma1: runners()[0], uma2: runners()[1],
+		field: { preset: 'team:abc', gate: 3, layout: 'h2h', team: { name: team.name, runners: team.runners } },
+	});
+	const back = await deserializeStateFromHash(hash);
+	t.ok(back?.field?.team, 'the team rides along');
+	const shared = parseTeamData(back!.field!.team)!;
+	t.ok(shared, 'and parses');
+	t.ok(sameRunners(stored.runners, shared.runners), 'matches the saved team, so no "(shared)" copy is added');
+	t.equal(back!.field!.gate, 3);
+	t.equal(back!.field!.layout, 'h2h');
+	const seven = await deserializeStateFromHash(await serializeStateToHash({
+		courseId: TURF_COURSE, ground: 1, weather: 1, season: 1, time: 2, samples: 100,
+		uma1: runners()[0], uma2: runners()[1],
+		field: { preset: 'team:x', team: { name: 'seven', runners: runners().slice(0, 7) } },
+	}));
+	t.equal(parseTeamData(seven?.field?.team), null, 'a 7-runner team is refused (the app then says so)');
+	t.end();
+});
