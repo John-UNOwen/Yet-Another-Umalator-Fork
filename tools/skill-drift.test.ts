@@ -9,7 +9,7 @@
 import test from 'tape';
 import * as fs from 'fs';
 import * as path from 'path';
-import { applyDrift, formatDrift, liveSkillDrift, mdbIds, openMasterMdb, serializeSkillData } from './skill-drift';
+import { applyDrift, eolOf, formatDrift, liveSkillDrift, mdbIds, openMasterMdb, serializeSkillData } from './skill-drift';
 
 const skillDataText = fs.readFileSync(path.join(__dirname, '..', 'umalator-global', 'skill_data.json'), 'utf8');
 const skillData = JSON.parse(skillDataText);
@@ -56,7 +56,7 @@ test('skill_data.json live skills against master.mdb', t => {
 		t.deepEqual(liveSkillDrift(db, planted).drifted, [], 'the merge leaves no drift');
 		t.equal(planted[jpOnly].alternatives[0].condition, 'always==1', 'the merge leaves JP-only entries alone');
 		planted[jpOnly] = skillData[jpOnly];
-		t.ok(serializeSkillData(planted) === skillDataText, 'the merged file is byte-identical to the shipped one');
+		t.ok(serializeSkillData(planted, eolOf(skillDataText)) === skillDataText, 'the merged file is byte-identical to the shipped one');
 	} finally {
 		db.close();
 	}

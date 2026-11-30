@@ -150,10 +150,16 @@ export function applyDrift(skillData: Record<string, any>, report: DriftReport):
 	}
 }
 
-/** skill_data.json's own format: tab indent, CRLF, trailing newline. */
-export function serializeSkillData(skillData: Record<string, any>): string {
-	return JSON.stringify(skillData, null, '\t').replace(/\n/g, '\r\n') + '\r\n';
+/**
+ * skill_data.json's own format: tab indent and a trailing newline. The repo stores LF and a
+ * Windows checkout may hold CRLF, so `eol` is whatever the file being replaced used.
+ */
+export function serializeSkillData(skillData: Record<string, any>, eol: '\n' | '\r\n' = '\n'): string {
+	return JSON.stringify(skillData, null, '\t').replace(/\n/g, eol) + eol;
 }
+
+/** The line ending a text uses. */
+export const eolOf = (text: string): '\n' | '\r\n' => (text.includes('\r\n') ? '\r\n' : '\n');
 
 /** The report text, shared by this CLI and fast-forward-global.ts. */
 export function formatDrift(report: DriftReport): string[] {
@@ -181,13 +187,14 @@ if (require.main === module) {
 		console.error(`${file} not found. Pull it with tools/pull-master-mdb.sh.`);
 		process.exit(2);
 	}
-	const skillData = JSON.parse(fs.readFileSync(SKILL_DATA, 'utf8'));
+	const skillDataText = fs.readFileSync(SKILL_DATA, 'utf8');
+	const skillData = JSON.parse(skillDataText);
 	const report = liveSkillDrift(db, skillData);
 	db.close();
 	for (const line of formatDrift(report)) console.log(line);
 	if (fix && report.drifted.length) {
 		applyDrift(skillData, report);
-		fs.writeFileSync(SKILL_DATA, serializeSkillData(skillData));
+		fs.writeFileSync(SKILL_DATA, serializeSkillData(skillData, eolOf(skillDataText)));
 		console.log(`  merged ${report.drifted.length} skill(s) into skill_data.json`);
 		process.exit(0);
 	}
