@@ -548,21 +548,45 @@ Global, plus ~850 fast-forwarded from JP. Two rules follow from that:
 - Match the file's existing format (tab indent, original top-level key order) or the diff
   becomes unreviewable whitespace churn.
 
-`tools/skill-drift.ts` **detects and reports this drift**: `npm run check:skill-drift`
-compares every skill present in `docs/master.mdb` (precondition, condition, duration and
-effects, with the 1.2 patch applied) and prints
+`tools/skill-drift.ts` **detects this drift and does the merge**: `npm run check:skill-drift`
+compares every skill present in `docs/master.mdb` (rarity, precondition, condition, duration,
+duration scaling and effects with their scaling, the 1.2 patch applied) and prints
 `⚠️ [STALE DATA] N Global-live skill(s) no longer match master.mdb` plus each id and field.
-JP-only entries are never compared. `fast-forward-global.ts` prints the same report on every
-run. Neither rewrites `skill_data.json`: the warning is your cue to re-run the merge. Both
-read the mdb with Node's built-in `node:sqlite`, so the `sqlite3` CLI is not needed
-(`build.mjs` still shells out to it and falls back to the git remote without it).
-`npm run test:skill-drift` checks that planted drift is caught.
+JP-only entries are never compared. `npm run check:skill-drift -- --fix` rewrites the drifted
+skills from the mdb, keeping their `tags` and `wisdomCheck`, the file's format and each
+skill's own choice of writing `durationScaling: 1`. `fast-forward-global.ts` prints the same
+report but never rewrites. Everything here reads the mdb with Node's built-in `node:sqlite`,
+so the `sqlite3` CLI is not needed. `npm run test:skill-drift` checks that planted drift is
+caught and that the merge puts the shipped file back byte for byte.
 
 ### Updating Global master.mdb
 
-The Global `master.mdb` (SQLite database extracted from the game client) is the source of truth for what skills, characters, and courses are currently in the Global version. It is stored at `docs/master.mdb` and automatically synced to MEGA (`/uma/master.mdb`) from another machine.
+The Global `master.mdb` (SQLite database extracted from the game client) is the source of truth for what skills, characters, and courses are currently in the Global version. It is stored at `docs/master.mdb`.
 
-**Pull the latest DB:**
+**From the installed game (the usual way):** the client keeps its own copy current on every
+patch, at `Steam/steamapps/common/UmamusumePrettyDerby/UmamusumePrettyDerby_Data/Persistent/master/master.mdb`.
+
+```bash
+npm run data:update                 # copy it in, merge skill_data.json, regenerate, test
+npm run data:update -- --commit     # same, but commit to a data/game-<date>-<hash> branch off master
+```
+
+`tools/update-game-data.mjs` copies the game's mdb to `docs/master.mdb`, runs
+`check:skill-drift --fix`, runs `umalator-global/build.mjs` (not-in-game, the umas.json and
+skillnames.json names, the career files) and the skill-drift and career-import tests. It does
+nothing when the mdb has not changed. `--mdb <path>` (or `UMA_MASTER_MDB`) points it at another
+install, and `--force` reruns anyway. With `--commit` it builds the commit through a scratch
+index and puts the checkout's files back, so the current branch is never touched. It needs the
+data files to match `master` first, and skips an mdb that already has a branch. It never pushes:
+merging the branch into `master` is what deploys it.
+
+`tools/schedule-game-data.ps1` registers a Windows scheduled task, "Umalator game data update",
+that runs `--commit` daily at 06:00 and logs to `umalator-data-update.log` in the local app
+data folder. `-Remove` unregisters it.
+
+The daily `sync-upstream-data.yml` still pulls alpha123's copy of the same data as a fallback.
+
+**Pull the latest DB from MEGA (upstream's way):**
 ```bash
 ./tools/pull-master-mdb.sh          # Download latest from MEGA → docs/master.mdb
 ./tools/pull-master-mdb.sh --check  # Check if a newer version is available
@@ -587,8 +611,8 @@ cd umalator-global && node build.mjs
 The build generates `umalator-global/not-in-game.json` listing skills and outfits that exist in our data files but aren't in the Global game yet (fast-forwarded from JP). The UI uses this to show a "Not in game" badge and allow filtering.
 
 **How it works** (in `generateNotInGame()` in `umalator-global/build.mjs`):
-1. **Primary**: Diffs `skill_data.json` and `umas.json` against `docs/master.mdb` via `sqlite3` CLI
-2. **Fallback**: If `master.mdb` is unavailable (e.g. a CI run without the DB), diffs against the `kachi-dev/master` git remote
+1. Diffs `skill_data.json` and `umas.json` against `docs/master.mdb`, read with `node:sqlite`
+2. If `master.mdb` is unavailable (e.g. a CI run without the DB), the committed file is left alone
 
 **UI usage**: Skills filter in `v2/skills.tsx`, uma panel in `v2/uma-panel.tsx`, skill charts in `v2/skill-chart-pane.tsx`
 

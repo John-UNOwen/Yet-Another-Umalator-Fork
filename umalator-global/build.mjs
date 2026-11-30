@@ -53,6 +53,26 @@ const mockAssert = {
 	}
 };
 
+// Every master.mdb read goes through node:sqlite, so no sqlite3 CLI is needed.
+// Loaded lazily so a Node without node:sqlite only skips the generators that call it.
+function queryDb(dbPath, sql) {
+	const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
+	const db = new DatabaseSync(dbPath, { readOnly: true });
+	try {
+		return db.prepare(sql).all();
+	} finally {
+		db.close();
+	}
+}
+
+// text_data rows of one category as a Map of index (string) to text.
+function textMap(dbPath, category) {
+	return new Map(queryDb(dbPath, `SELECT "index" AS i, text FROM text_data WHERE category = ${category}`)
+		.map(r => [String(r.i), r.text]));
+}
+
+const idSet = (dbPath, table) => new Set(queryDb(dbPath, `SELECT id FROM ${table}`).map(r => String(r.id)));
+
 // Regenerate not-in-game.json by diffing local data against Global master.mdb.
 // When master.mdb is absent (e.g. on Cloudflare Pages CI), we leave the
 // committed not-in-game.json alone — it's the source of truth at deploy time.
@@ -77,8 +97,7 @@ function generateNotInGame() {
 	}
 
 	try {
-		const dbSkillsRaw = execSync(`sqlite3 "${masterDb}" "SELECT id FROM skill_data"`, { encoding: 'utf-8' });
-		const dbSkills = new Set(dbSkillsRaw.trim().split('\n'));
+		const dbSkills = idSet(masterDb, 'skill_data');
 
 		// docs/master.mdb is synced by hand and routinely lags the live client, which makes
 		// already-released skills show a "Not in game" badge. Upstream regenerates their Global
@@ -93,8 +112,7 @@ function generateNotInGame() {
 			for (const id of JSON.parse(fs.readFileSync(livePath, 'utf-8')).skills || []) dbSkills.add(id);
 			upstreamLive = dbSkills.size - before;
 		}
-		const dbOutfitsRaw = execSync(`sqlite3 "${masterDb}" "SELECT id FROM card_data"`, { encoding: 'utf-8' });
-		const dbOutfits = new Set(dbOutfitsRaw.trim().split('\n'));
+		const dbOutfits = idSet(masterDb, 'card_data');
 
 		const localSkills = JSON.parse(fs.readFileSync(path.join(dirname, 'skill_data.json'), 'utf-8'));
 		const localUmas = JSON.parse(fs.readFileSync(path.join(dirname, 'umas.json'), 'utf-8'));
@@ -127,7 +145,6 @@ generateNotInGame();
 
 // The skills the game's skill screen never sells, which master.mdb marks with a
 // negative grade_value. The career import keeps them out of a snapshot's skill pool.
-// Read with node:sqlite like tools/skill-drift.ts, so the sqlite3 CLI is not needed.
 function generateCareerUnbuyable() {
 	const outPath = path.join(dirname, 'career-unbuyable.json');
 	const masterDb = path.join(root, 'docs', 'master.mdb');
@@ -146,16 +163,8 @@ function generateCareerUnbuyable() {
 	}
 
 	try {
-		// Loaded lazily so a Node without node:sqlite only skips this file.
-		const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
-		const db = new DatabaseSync(masterDb, { readOnly: true });
-		let skills;
-		try {
-			const rows = db.prepare('SELECT id FROM skill_data WHERE grade_value < 0 ORDER BY id').all();
-			skills = rows.map(r => String(r.id));
-		} finally {
-			db.close();
-		}
+		const skills = queryDb(masterDb, 'SELECT id FROM skill_data WHERE grade_value < 0 ORDER BY id')
+			.map(r => String(r.id));
 		fs.writeFileSync(outPath, JSON.stringify({ skills }));
 		console.log(`career-unbuyable.json (master.mdb): ${skills.length} skills`);
 	} catch (e) {
@@ -186,22 +195,13 @@ function generateCareerCardSkills() {
 	}
 
 	try {
-		const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
-		const db = new DatabaseSync(masterDb, { readOnly: true });
-		let byCard;
-		try {
-			const rows = db.prepare(
-				`SELECT cd.id AS card, a.skill_id AS skill, a.need_rank AS needRank
-				 FROM card_data cd JOIN available_skill_set a ON a.available_skill_set_id = cd.available_skill_set_id
-				 ORDER BY cd.id, a.need_rank, a.id`
-			).all();
-			byCard = {};
-			for (const r of rows) {
-				const card = String(r.card);
-				(byCard[card] ??= []).push([String(r.skill), Number(r.needRank)]);
-			}
-		} finally {
-			db.close();
+		const rows = queryDb(masterDb,
+			`SELECT cd.id AS card, a.skill_id AS skill, a.need_rank AS needRank
+			 FROM card_data cd JOIN available_skill_set a ON a.available_skill_set_id = cd.available_skill_set_id
+			 ORDER BY cd.id, a.need_rank, a.id`);
+		const byCard = {};
+		for (const r of rows) {
+			(byCard[String(r.card)] ??= []).push([String(r.skill), Number(r.needRank)]);
 		}
 		fs.writeFileSync(outPath, JSON.stringify(byCard));
 		console.log(`career-card-skills.json (master.mdb): ${Object.keys(byCard).length} outfits`);
@@ -231,27 +231,8 @@ function syncUmaLocalizations() {
 
 	// text_data category 5 = outfit epithet (e.g. "[Edomurasaki]")
 	// text_data category 170 = character name (e.g. "Inari One")
-	const epithetsRaw = execSync(
-		`sqlite3 -separator $'\\t' "${masterDb}" "SELECT \\"index\\", text FROM text_data WHERE category = 5"`,
-		{ encoding: 'utf-8' }
-	);
-	const epithets = new Map(
-		epithetsRaw.trim().split('\n').filter(Boolean).map(line => {
-			const tab = line.indexOf('\t');
-			return [line.slice(0, tab), line.slice(tab + 1)];
-		})
-	);
-
-	const namesRaw = execSync(
-		`sqlite3 -separator $'\\t' "${masterDb}" "SELECT \\"index\\", text FROM text_data WHERE category = 170"`,
-		{ encoding: 'utf-8' }
-	);
-	const names = new Map(
-		namesRaw.trim().split('\n').filter(Boolean).map(line => {
-			const tab = line.indexOf('\t');
-			return [line.slice(0, tab), line.slice(tab + 1)];
-		})
-	);
+	const epithets = textMap(masterDb, 5);
+	const names = textMap(masterDb, 170);
 
 	const changes = [];
 	for (const [charaId, chara] of Object.entries(umas)) {
@@ -288,7 +269,7 @@ function syncUmaLocalizations() {
 	for (const c of changes) console.log(`  ${c}`);
 	if (!dryRun) fs.writeFileSync(umasPath, JSON.stringify(umas, null, 2) + '\n');
 	} catch (e) {
-		// e.g. sqlite3 CLI not installed (Cloudflare build image) or a DB read
+		// e.g. a Node without node:sqlite, or a DB read
 		// error. Non-fatal: keep the committed umas.json strings as-is, like
 		// generateNotInGame() does for not-in-game.json.
 		console.warn(`umas.json sync skipped: ${e.message}. Leaving existing file in place.`);
@@ -316,20 +297,10 @@ function syncSkillNames() {
 		const skillnames = JSON.parse(fs.readFileSync(namesPath, 'utf-8'));
 
 		// In-game skill IDs (present in the Global DB).
-		const inGameRaw = execSync(`sqlite3 "${masterDb}" "SELECT id FROM skill_data"`, { encoding: 'utf-8' });
-		const inGame = new Set(inGameRaw.trim().split('\n').filter(Boolean));
+		const inGame = idSet(masterDb, 'skill_data');
 
 		// Official English skill names (text_data category 47), keyed by skill id.
-		const officialRaw = execSync(
-			`sqlite3 -separator $'\\t' "${masterDb}" "SELECT \\"index\\", text FROM text_data WHERE category = 47"`,
-			{ encoding: 'utf-8' }
-		);
-		const official = new Map(
-			officialRaw.trim().split('\n').filter(Boolean).map(line => {
-				const tab = line.indexOf('\t');
-				return [line.slice(0, tab), line.slice(tab + 1)];
-			})
-		);
+		const official = textMap(masterDb, 47);
 
 		// Skills upstream also ships are named by tools/sync-upstream-data.mjs, which takes
 		// upstream's strings: it regenerates from a current client DB while docs/master.mdb
@@ -363,7 +334,7 @@ function syncSkillNames() {
 		for (const c of changes) console.log(`  ${c}`);
 		if (!dryRun) fs.writeFileSync(namesPath, JSON.stringify(skillnames, null, '\t') + '\n');
 	} catch (e) {
-		// e.g. sqlite3 CLI absent on the Cloudflare build image, or a DB read error.
+		// e.g. a Node without node:sqlite, or a DB read error.
 		// Non-fatal: keep the committed skillnames.json as-is, like the other syncs.
 		console.warn(`skillnames.json sync skipped: ${e.message}. Leaving existing file in place.`);
 	}
@@ -398,33 +369,27 @@ function generateCMPresets() {
 
 	try {
 		// JP conditions per CM number (round 0 is representative; all rounds share conditions)
-		const jpRaw = execSync(
-			`sqlite3 -separator '|' "${jpDb}" "` +
-			`SELECT cs.id, r.course_set, rc.season, rc.weather, rc.ground, ri.time ` +
+		const jp = new Map();
+		for (const r of queryDb(jpDb,
+			`SELECT cs.id, r.course_set AS course, rc.season, rc.weather, rc.ground, ri.time ` +
 			`FROM champions_schedule cs ` +
 			`JOIN champions_race_condition crc ON crc.champions_id = cs.id AND crc.round_id = 0 ` +
 			`JOIN race_instance ri ON ri.id = crc.race_instance_id ` +
 			`JOIN race r ON r.id = ri.race_id ` +
 			`JOIN race_condition rc ON rc.id = crc.race_condition_id ` +
-			`ORDER BY cs.id"`,
-			{ encoding: 'utf-8' }
-		);
-		const jp = new Map();
-		for (const line of jpRaw.trim().split('\n').filter(Boolean)) {
-			const [id, course, season, weather, ground, time] = line.split('|').map(Number);
-			jp.set(id, { courseId: course, season, weather, ground, time });
+			`ORDER BY cs.id`)) {
+			jp.set(Number(r.id), {
+				courseId: Number(r.course), season: Number(r.season), weather: Number(r.weather),
+				ground: Number(r.ground), time: Number(r.time),
+			});
 		}
 
 		// Authoritative Global run dates per CM number (when the client knows them)
 		const globalDates = new Map();
 		if (fs.existsSync(globalDb)) {
-			const gRaw = execSync(
-				`sqlite3 -separator '|' "${globalDb}" "SELECT id, strftime('%Y-%m-%d', start_date, 'unixepoch') FROM champions_schedule"`,
-				{ encoding: 'utf-8' }
-			);
-			for (const line of gRaw.trim().split('\n').filter(Boolean)) {
-				const [id, date] = line.split('|');
-				globalDates.set(Number(id), date);
+			for (const r of queryDb(globalDb,
+				`SELECT id, strftime('%Y-%m-%d', start_date, 'unixepoch') AS date FROM champions_schedule`)) {
+				globalDates.set(Number(r.id), r.date);
 			}
 		}
 

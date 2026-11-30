@@ -54,6 +54,7 @@
     "test:skill-drift": "npx ts-node --transpile-only --compiler-options \"{\\\"moduleResolution\\\":\\\"node\\\",\\\"module\\\":\\\"commonjs\\\"}\" tools/skill-drift.test.ts",
     "test:skill-data-fields": "npx ts-node --transpile-only --compiler-options \"{\\\"moduleResolution\\\":\\\"node\\\",\\\"module\\\":\\\"commonjs\\\"}\" tools/skill-data-fields.test.ts",
     "test:base-path": "npx ts-node --transpile-only --compiler-options \"{\\\"moduleResolution\\\":\\\"node\\\",\\\"module\\\":\\\"commonjs\\\"}\" components/base-path.test.ts",
+    "data:update": "node tools/update-game-data.mjs",
     "check:skill-drift": "npx ts-node --transpile-only --compiler-options \"{\\\"moduleResolution\\\":\\\"node\\\",\\\"module\\\":\\\"commonjs\\\"}\" tools/skill-drift.ts",
     "sim-server": "npx ts-node --transpile-only --compiler-options \"{\\\"moduleResolution\\\":\\\"node\\\",\\\"module\\\":\\\"commonjs\\\"}\" umalator-global/v2/engines/globalsim/sim-server.ts",
     "globalsim:coverage": "node tools/globalsim-coverage.mjs",

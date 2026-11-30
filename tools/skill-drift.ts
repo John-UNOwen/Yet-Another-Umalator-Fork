@@ -4,15 +4,16 @@
  *
  * skill_data.json is a JP superset: the skills live on Global plus the ones
  * fast-forwarded from JP. Only the live ones (ids present in the mdb) are
- * compared, and nothing is ever rewritten here: a drift report is the cue to
- * re-run the merge described in CLAUDE.md ("Keeping skill_data.json in sync").
+ * compared. A drift report is the cue to merge: --fix rewrites each drifted
+ * skill's rarity and alternatives from the mdb (the 1.2 patch applied), keeps its
+ * other fields (tags, wisdomCheck) and leaves every JP-only entry alone.
  *
  * Reads the mdb with node:sqlite (Node 22.5 or later), so the sqlite3 CLI is
  * not needed.
  *
- *   npx ts-node --transpile-only tools/skill-drift.ts [path/to/master.mdb]
+ *   npx ts-node --transpile-only tools/skill-drift.ts [--fix] [path/to/master.mdb]
  *
- * Exit code 0 with no drift, 1 with drift, 2 when the mdb cannot be read.
+ * Exit code 0 with no drift (or after --fix), 1 with drift, 2 when the mdb cannot be read.
  */
 
 import * as fs from 'fs';
@@ -45,8 +46,11 @@ export function mdbIds(db: any, table: 'skill_data' | 'chara_data' | 'card_data'
 	return new Set((db.prepare(`SELECT id FROM ${table}`).all() as { id: number }[]).map(r => Number(r.id)));
 }
 
-interface Effect { type: number; modifier: number; target: number }
-interface Alternative { precondition: string; condition: string; baseDuration: number; effects: Effect[] }
+interface Effect { modifier: number; scaling: number; target: number; type: number }
+interface Alternative { baseDuration: number; condition: string; durationScaling: number; effects: Effect[]; precondition: string }
+
+/** Drops float noise such as 3500 * 1.2 = 4200.000000000001. */
+const tidy = (x: number) => Math.round(x * 1e6) / 1e6;
 
 /** The alternatives make_skill_data.pl would emit for one mdb row (the fields compared). */
 function alternativesFromRow(row: any): Alternative[] {
@@ -60,13 +64,20 @@ function alternativesFromRow(row: any): Alternative[] {
 			const type = Number(row[`ability_type_${k}_${e}`]);
 			if (e > 1 && type === 0) continue;
 			const raw = Number(row[`float_ability_value_${k}_${e}`]);
-			effects.push({ type, modifier: SCENARIO_X1_2.has(id) ? raw * 1.2 : raw, target: Number(row[`target_type_${k}_${e}`]) });
+			// Keys in the file's own (alphabetical) order, so a rewrite diffs cleanly.
+			effects.push({
+				modifier: tidy(SCENARIO_X1_2.has(id) ? raw * 1.2 : raw),
+				scaling: Number(row[`ability_value_usage_${k}_${e}`]),
+				target: Number(row[`target_type_${k}_${e}`]),
+				type,
+			});
 		}
 		alts.push({
-			precondition: String(row[`precondition_${k}`] ?? ''),
-			condition,
 			baseDuration: Number(row[`float_ability_time_${k}`]),
+			condition,
+			durationScaling: Number(row[`ability_time_usage_${k}`]),
 			effects,
+			precondition: String(row[`precondition_${k}`] ?? ''),
 		});
 	}
 	return alts;
@@ -75,19 +86,22 @@ function alternativesFromRow(row: any): Alternative[] {
 const close = (a: number, b: number) => Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a), Math.abs(b));
 
 /** The fields of one skill that differ, empty when it matches. */
-function diffSkill(json: any, mdb: Alternative[]): string[] {
+function diffSkill(json: any, mdb: Alternative[], rarity: number): string[] {
 	const alts: any[] = json?.alternatives ?? [];
 	if (alts.length !== mdb.length) return [`alternatives (${alts.length} vs ${mdb.length} in master.mdb)`];
 	const out: string[] = [];
+	if (Number(json.rarity) !== rarity) out.push('rarity');
 	mdb.forEach((m, i) => {
 		const j = alts[i];
 		const at = mdb.length > 1 ? ` #${i + 1}` : '';
 		if ((j.precondition ?? '') !== m.precondition) out.push(`precondition${at}`);
 		if ((j.condition ?? '') !== m.condition) out.push(`condition${at}`);
 		if (!close(Number(j.baseDuration), m.baseDuration)) out.push(`baseDuration${at}`);
+		if (Number(j.durationScaling ?? 1) !== m.durationScaling) out.push(`durationScaling${at}`);
 		const je: any[] = j.effects ?? [];
 		if (je.length !== m.effects.length
-			|| m.effects.some((e, n) => Number(je[n].type) !== e.type || Number(je[n].target) !== e.target || !close(Number(je[n].modifier), e.modifier))) {
+			|| m.effects.some((e, n) => Number(je[n].type) !== e.type || Number(je[n].target) !== e.target
+				|| Number(je[n].scaling) !== e.scaling || !close(Number(je[n].modifier), e.modifier))) {
 			out.push(`effects${at}`);
 		}
 	});
@@ -97,7 +111,7 @@ function diffSkill(json: any, mdb: Alternative[]): string[] {
 export interface DriftReport {
 	/** Live skills compared: ids in both skill_data.json and the mdb. */
 	checked: number;
-	drifted: { id: string; fields: string[] }[];
+	drifted: { id: string; fields: string[]; rarity: number; alternatives: Alternative[] }[];
 }
 
 /** Compare the live skills of `skillData` against the mdb's skill_data table. */
@@ -109,11 +123,36 @@ export function liveSkillDrift(db: any, skillData: Record<string, any>): DriftRe
 		const id = String(row.id);
 		if (!skillData[id]) continue;
 		checked++;
-		const fields = diffSkill(skillData[id], alternativesFromRow(row));
-		if (fields.length) drifted.push({ id, fields });
+		const alternatives = alternativesFromRow(row);
+		const rarity = Number(row.rarity);
+		const fields = diffSkill(skillData[id], alternatives, rarity);
+		if (fields.length) drifted.push({ id, fields, rarity, alternatives });
 	}
 	drifted.sort((a, b) => Number(a.id) - Number(b.id));
 	return { checked, drifted };
+}
+
+/**
+ * Rewrite every drifted skill of `skillData` in place from the mdb. Its other
+ * fields (tags, wisdomCheck) are kept, and the top-level keys stay in order.
+ */
+export function applyDrift(skillData: Record<string, any>, report: DriftReport): void {
+	for (const d of report.drifted) {
+		const old: any[] = skillData[d.id].alternatives ?? [];
+		// The file writes the default durationScaling of 1 on some skills and leaves it out on
+		// others: keep whichever the skill had, so the rewrite only touches what changed.
+		const alternatives = d.alternatives.map((a, i) => {
+			if (a.durationScaling !== 1 || (old[i] && 'durationScaling' in old[i])) return a;
+			const { durationScaling, ...rest } = a;
+			return rest;
+		});
+		skillData[d.id] = { ...skillData[d.id], alternatives, rarity: d.rarity };
+	}
+}
+
+/** skill_data.json's own format: tab indent, CRLF, trailing newline. */
+export function serializeSkillData(skillData: Record<string, any>): string {
+	return JSON.stringify(skillData, null, '\t').replace(/\n/g, '\r\n') + '\r\n';
 }
 
 /** The report text, shared by this CLI and fast-forward-global.ts. */
@@ -121,13 +160,16 @@ export function formatDrift(report: DriftReport): string[] {
 	if (!report.drifted.length) return [`  ${report.checked} Global-live skill(s) match master.mdb`];
 	return [
 		`⚠️ [STALE DATA] ${report.drifted.length} Global-live skill(s) no longer match master.mdb`,
-		`  (of ${report.checked} live skills checked; re-run the merge in CLAUDE.md, skill_data.json was not changed)`,
+		`  (of ${report.checked} live skills checked; run with --fix to merge them from master.mdb)`,
 		...report.drifted.map(d => `  ${d.id}: ${d.fields.join(', ')}`),
 	];
 }
 
 if (require.main === module) {
-	const file = process.argv[2] ? path.resolve(process.argv[2]) : GLOBAL_MASTER_MDB;
+	const args = process.argv.slice(2);
+	const fix = args.includes('--fix');
+	const fileArg = args.find(a => a !== '--fix');
+	const file = fileArg ? path.resolve(fileArg) : GLOBAL_MASTER_MDB;
 	let db: any;
 	try {
 		db = openMasterMdb(file);
@@ -139,8 +181,15 @@ if (require.main === module) {
 		console.error(`${file} not found. Pull it with tools/pull-master-mdb.sh.`);
 		process.exit(2);
 	}
-	const report = liveSkillDrift(db, JSON.parse(fs.readFileSync(SKILL_DATA, 'utf8')));
+	const skillData = JSON.parse(fs.readFileSync(SKILL_DATA, 'utf8'));
+	const report = liveSkillDrift(db, skillData);
 	db.close();
 	for (const line of formatDrift(report)) console.log(line);
+	if (fix && report.drifted.length) {
+		applyDrift(skillData, report);
+		fs.writeFileSync(SKILL_DATA, serializeSkillData(skillData));
+		console.log(`  merged ${report.drifted.length} skill(s) into skill_data.json`);
+		process.exit(0);
+	}
 	process.exit(report.drifted.length ? 1 : 0);
 }

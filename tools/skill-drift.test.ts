@@ -1,6 +1,7 @@
 /**
  * The drift check against docs/master.mdb: the shipped data matches, and planted
- * drift on live skills is reported while JP-only entries are never compared.
+ * drift on live skills is reported while JP-only entries are never compared,
+ * and --fix's merge restores the shipped entries byte for byte.
  * Skips when docs/master.mdb is absent.
  *
  * Run via: npm run test:skill-drift
@@ -8,9 +9,10 @@
 import test from 'tape';
 import * as fs from 'fs';
 import * as path from 'path';
-import { formatDrift, liveSkillDrift, mdbIds, openMasterMdb } from './skill-drift';
+import { applyDrift, formatDrift, liveSkillDrift, mdbIds, openMasterMdb, serializeSkillData } from './skill-drift';
 
-const skillData = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'umalator-global', 'skill_data.json'), 'utf8'));
+const skillDataText = fs.readFileSync(path.join(__dirname, '..', 'umalator-global', 'skill_data.json'), 'utf8');
+const skillData = JSON.parse(skillDataText);
 
 test('skill_data.json live skills against master.mdb', t => {
 	const db = openMasterMdb();
@@ -34,15 +36,27 @@ test('skill_data.json live skills against master.mdb', t => {
 		planted[scenario].alternatives[0].effects[0].modifier /= 1.2;
 		const jpOnly = Object.keys(planted).find(id => !live.has(Number(id)))!;
 		planted[jpOnly].alternatives[0].condition = 'always==1';
+		// A dropped scaling and duration scaling, and a wrong rarity, on one live skill.
+		const scaled = Object.keys(skillData).find(id => live.has(Number(id)) && skillData[id].alternatives[0].durationScaling > 1)!;
+		planted[scaled].alternatives[0].effects[0].scaling = 99;
+		delete planted[scaled].alternatives[0].durationScaling;
+		planted[scaled].rarity = 9;
 
 		const dirty = liveSkillDrift(db, planted);
-		t.deepEqual(dirty.drifted, [
+		t.deepEqual(dirty.drifted.map(d => ({ id: d.id, fields: d.fields })), [
 			{ id: '100051', fields: ['condition'] },
 			{ id: scenario, fields: ['effects'] },
-		], 'planted drift on live skills is reported, the JP-only edit is not');
+			{ id: scaled, fields: ['rarity', 'durationScaling', 'effects'] },
+		].sort((a, b) => Number(a.id) - Number(b.id)), 'planted drift on live skills is reported, the JP-only edit is not');
 		const text = formatDrift(dirty);
-		t.equal(text[0], '⚠️ [STALE DATA] 2 Global-live skill(s) no longer match master.mdb', 'report headline');
+		t.equal(text[0], '⚠️ [STALE DATA] 3 Global-live skill(s) no longer match master.mdb', 'report headline');
 		t.ok(text.some(l => l.includes('100051: condition')), 'report names the id and field');
+
+		applyDrift(planted, dirty);
+		t.deepEqual(liveSkillDrift(db, planted).drifted, [], 'the merge leaves no drift');
+		t.equal(planted[jpOnly].alternatives[0].condition, 'always==1', 'the merge leaves JP-only entries alone');
+		planted[jpOnly] = skillData[jpOnly];
+		t.ok(serializeSkillData(planted) === skillDataText, 'the merged file is byte-identical to the shipped one');
 	} finally {
 		db.close();
 	}
