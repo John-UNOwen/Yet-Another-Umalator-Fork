@@ -22,13 +22,15 @@ import { NS_SEARCH } from './engines/globalsim/optimizer/cache';
 import { branchCanPair, plannedBranchThreads } from './engines/globalsim/lanePlan';
 
 import { bookCount, bookKey, clearBook, saveBook, selectStarts } from './engines/globalsim/optimizer/book';
+import { wideCareerHint } from './engines/globalsim/optimizer/career-hint';
 import {
-	applyTuning, CUSTOM_STARTS_MAX, DEFAULT_CUSTOM, effortConfig, KICK_GROW_AFTER, KICKS_PER_VISIT, MAX_SP_BUDGET,
-	SearchTuning, TUNING_LIMITS,
+	applyTuning, CUSTOM_STARTS_MAX, DEFAULT_CUSTOM, DEFAULT_OBJECTIVE, DEFAULT_WORTH_RACES, effortConfig, isCountEffort, KICK_GROW_AFTER, KICKS_PER_VISIT,
+	loadEffortMode, loadWorthRaces, MAX_SP_BUDGET, saveEffortMode, saveWorthRaces, SearchTuning, TUNING_LIMITS,
 } from './engines/globalsim/optimizer/config';
 import { SPREAD_MIN_DIFF_PICKS, SPREAD_NOISE } from './engines/globalsim/optimizer/knapsack';
+import { pushRateSample, raceRateOf, waitLeftMs } from './engines/globalsim/optimizer/wait';
 import type {
-	ActivationTelemetry, ContributionDiff, EffortPreset, MeanSem, ObjectiveKind, OptimizerProgress, OptimizerResult,
+	ActivationTelemetry, ContributionDiff, EffortMode, EffortPreset, MeanSem, ObjectiveKind, OptimizerProgress, OptimizerResult,
 	ScenarioSpec, ScoredBuild,
 } from './engines/globalsim/optimizer/types';
 import { ciHalfWidth, resolvedDiff } from './engines/globalsim/optimizer/contributions';
@@ -270,7 +272,21 @@ const PRESETS: { value: EffortPreset; label: string }[] = [
 	{ value: 'custom', label: 'Custom' },
 	{ value: 'untilStopped', label: 'Until stopped' },
 ];
-function effortHint(preset: EffortPreset, starts: number, minutes: number): string {
+const presetLabel = (p: EffortPreset): string => PRESETS.find((x) => x.value === p)?.label ?? p;
+/** Quick picks beside the worth box: the count, what it costs, and what it buys. */
+const WORTH_PICKS: { value: number; label: string; title: string }[] = [
+	{ value: 200, label: 'Fast 200', title: 'Fewer races, so each per-skill number is looser' },
+	{ value: DEFAULT_WORTH_RACES, label: 'Default 500', title: 'What the pane starts on' },
+	{ value: 1_000, label: 'Precise 1,000', title: 'More races, so each per-skill number is tighter, and the run takes longer' },
+];
+/** Custom and Until stopped are time presets only: count mode names the three
+ *  calibrated ones. */
+const countPreset = (p: EffortPreset): boolean => p === 'quick' || p === 'standard' || p === 'thorough';
+function effortHint(preset: EffortPreset, starts: number, minutes: number, mode: EffortMode): string {
+	if (mode === 'count' && countPreset(preset)) {
+		const cfg = effortConfig(preset, DEFAULT_CUSTOM, 'count');
+		return `${(cfg.raceBudget ?? 0).toLocaleString('en-US')} races of searching, ${cfg.restarts} starting build${cfg.restarts === 1 ? '' : 's'}.`;
+	}
 	switch (preset) {
 		case 'quick': return 'About 1 minute of searching, 1 starting build.';
 		case 'standard': return 'About 5 minutes of searching, 3 starting builds.';
@@ -363,6 +379,10 @@ function WorthBar(props: { d: ContributionDiff | null; lo: number; hi: number })
 interface RunSnapshot {
 	result: OptimizerResult;
 	objective: ObjectiveKind;
+	/** How that run was bounded, which preset and which run seed produced it. */
+	mode: EffortMode;
+	preset: EffortPreset;
+	seed: number;
 	/** Skills that stayed out of that run's pool. */
 	leftOut: number;
 	/** SP held back from that run's budget. */
@@ -406,13 +426,26 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 	const [filter, setFilter] = useState('');
 	const [budget, setBudget] = useState(10000);
 	const [reserve, setReserve] = useState(0);
-	const [objective, setObjective] = useState<ObjectiveKind>('p1');
+	const [objective, setObjective] = useState<ObjectiveKind>(DEFAULT_OBJECTIVE);
 	const [preset, setPreset] = useState<EffortPreset>('standard');
+	/** Timed presets stop on a clock, fixed-work presets on a race count. */
+	const [effortMode, setEffortMode] = useState<EffortMode>(() => loadEffortMode());
+	const chooseMode = (m: EffortMode) => {
+		setEffortMode(m);
+		saveEffortMode(m);
+	};
+	/** The toggle's choice applies to the three calibrated presets only. */
+	const fixedWork = effortMode === 'count' && countPreset(preset);
 	/** Custom effort: starting builds and a time limit in minutes (0 = none). */
 	const [customStarts, setCustomStarts] = useState(DEFAULT_CUSTOM.starts);
 	const [customMinutes, setCustomMinutes] = useState(DEFAULT_CUSTOM.minutes);
 	const [buildsShown, setBuildsShown] = useState(5);
-	const [worthRaces, setWorthRaces] = useState(500);
+	const [worthRaces, setWorthRaces] = useState(() => loadWorthRaces());
+	/** Set the worth count and remember it for this browser, like the work choice. */
+	const chooseWorthRaces = (v: number) => {
+		setWorthRaces(v);
+		saveWorthRaces(v);
+	};
 	const [advanced, setAdvanced] = useState<AdvancedSettings>(NO_ADVANCED);
 	const [ownSeed, setOwnSeed] = useState(props.seed);
 	const seed = props.onSeedChange ? props.seed : ownSeed;
@@ -462,6 +495,8 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 	const lastUiRef = useRef(0); // progress-throttle timestamp
 	const heldUiRef = useRef<OptimizerProgress | null>(null); // newest event the throttle held back
 	const flushUiRef = useRef<number | null>(null); // timer that shows it when the gap ends
+	/** Recent (races, time) samples for the fixed-work wait estimate. */
+	const rateRef = useRef<{ races: number; at: number }[]>([]);
 	// False once unmounted. app-v2 keeps this pane mounted (hidden) in the other
 	// modes, so a run carries on across a tab switch and the app's RUN button
 	// stops it from any mode. Unmounting still happens when the app itself goes
@@ -578,6 +613,15 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 	const hintedInPool = useMemo(() => candidates.filter((id) => (hints.get(id) ?? 0) > 0).length, [candidates, hints]);
 	const mustCost = useMemo(() => costOfIds(mustHave), [mustHave, hints, ownedByGroup]);
 	const spendable = Math.max(0, (Number(budget) || 0) - (Number(reserve) || 0));
+	/** What the wide-career hint counts when no career is imported: the option
+	 *  space the run will search, so Off choices change it. */
+	const optionCount = useMemo(() => {
+		const space = buildSpace({
+			purchasable: [...chosen, ...mustHave], include: [...mustHave], ownedByGroup, fixedIds: [], hints,
+			budget: Math.max(0, Math.min(MAX_SP_BUDGET, Math.floor(Number(budget) || 0)) - Math.max(0, Math.floor(Number(reserve) || 0))),
+		});
+		return space.error ? 0 : space.options.length;
+	}, [chosen, mustHave, ownedByGroup, hints, budget, reserve]);
 
 	const stop = () => ctrlRef.current?.stop();
 
@@ -640,6 +684,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 		setRunResult(null);
 		setProgress(null);
 		setWarnings([]);
+		rateRef.current = [];
 		// A previous run's pool must not linger (dispose before each new run).
 		evRef.current?.dispose();
 		evRef.current = null;
@@ -718,7 +763,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 			// One scenario: the race the user set up.
 			const scenarios: ScenarioSpec[] = [{ id: 'main', label: 'Current setup', conds, mobPreset }];
 			const branchCores = Math.max(1, Math.floor((typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 8));
-			const effort = applyTuning(effortConfig(preset, { starts: customStarts, minutes: customMinutes }), tuningNow());
+			const effort = applyTuning(effortConfig(preset, { starts: customStarts, minutes: customMinutes }, effortMode), tuningNow());
 			// Opening book: seed the search from prior strong builds for this race
 			// (re-filtered to today's roster).
 			const key = bookKeyNow()!;
@@ -741,6 +786,9 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 				// Every optimizer race runs paired: the search is a chain of paired
 				// comparisons, and paired draws cut σΔ(ℓ) about 10×.
 				paired: true,
+				// Count mode's decisions must not read a batch that a failed job
+				// left short: every race the search asked for comes back first.
+				completeBatches: isCountEffort(effort),
 			});
 			evRef.current = ev;
 			// Open the branch session now. Its engine start takes about half a minute,
@@ -768,7 +816,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 						// With a device branch the restarts pair up.
 						...(branchFactory ? { concurrentRestarts: true } : {}),
 					},
-					wideSearch, wideSearchSeed: seedUse,
+					wideSearch, wideSearchSeed: seedUse, runSeed: seedUse,
 				},
 				ctrl,
 				(p) => {
@@ -780,7 +828,11 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 					// 'done' event always passes straight through).
 					const show = (q: OptimizerProgress) => {
 						lastUiRef.current = Date.now();
-						setProgress({ ...q, receivedAt: lastUiRef.current });
+						// Fixed-work wait: the rate spans a long window, so a short
+						// stalled stretch does not collapse it.
+						const samples = rateRef.current;
+						pushRateSample(samples, { races: q.racesRun, at: lastUiRef.current });
+						setProgress({ ...q, receivedAt: lastUiRef.current, raceRate: raceRateOf(samples) ?? undefined });
 					};
 					const wait = 100 - (Date.now() - lastUiRef.current);
 					if (p.stage === 'done' || wait <= 0) {
@@ -802,11 +854,16 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 			);
 			if (!mountedRef.current) return;
 			console.log('[optimizer]', res);
-			setRunResult({ result: res, objective, leftOut: runLeftOut, reserve: reserveUse, mustHave: runMust, hints: runHints, owned: runOwned });
+			setRunResult({
+				result: res, objective, leftOut: runLeftOut, reserve: reserveUse, mustHave: runMust, hints: runHints, owned: runOwned,
+				// What produced this result, read back from the run itself.
+				mode: res.run?.mode ?? (fixedWork ? 'count' : 'timed'), preset: effort.preset, seed: seedUse,
+			});
 			setProgress(null);
 			if (useBook) {
 				saveBook(key, res.shortlist.slice(0, 5).map(r => ({
 					selection: [...r.build.selection], value: r.obj.mean, savedAt: Date.now(),
+					mode: res.run?.mode ?? (fixedWork ? 'count' : 'timed'), preset: effort.preset, seed: seedUse,
 				})));
 				setBookTick((t) => t + 1);
 			}
@@ -860,7 +917,10 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 		/>
 	);
 
-	const cfgNow = effortConfig(preset, { starts: customStarts, minutes: customMinutes });
+	const cfgNow = effortConfig(preset, { starts: customStarts, minutes: customMinutes }, effortMode);
+	// An imported career reports the skills its skill screen offered, and the hint
+	// names that count. Without one, the run's option space is the pool in play.
+	const wideHint = wideCareerHint(preset, career ? career.offered.length : optionCount);
 	const fieldName = mobPreset?.name ? (/field$/i.test(mobPreset.name) ? mobPreset.name : `${mobPreset.name} field`) : '9-runner field';
 	const setAdv = (k: keyof AdvancedSettings) => (v: number | null) => setAdvanced((a) => ({ ...a, [k]: v }));
 	const advancedChanged = Object.values(advanced).some((v) => v != null);
@@ -895,9 +955,17 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 					<NumberInput label="Builds shown" value={buildsShown} min={L.buildsShown.min} max={L.buildsShown.max} step={1} disabled={running}
 						helperText="Best builds checked and listed"
 						onChange={(v) => setBuildsShown(v ?? 5)} />
-					<NumberInput label="Races per skill worth" value={worthRaces} min={L.contribSeeds.min} max={L.contribSeeds.max} step={100} disabled={running}
-						helperText={`Typically ±${fmtN(WORTH_SPREAD_L / Math.sqrt(Math.max(1, worthRaces)), 2)} L per skill`}
-						onChange={(v) => setWorthRaces(v ?? 500)} />
+					<div class="v2-opt-worth-group">
+						<NumberInput label="Races per skill worth" value={worthRaces} min={L.contribSeeds.min} max={L.contribSeeds.max} step={100} disabled={running}
+							helperText={`Typically ±${fmtN(WORTH_SPREAD_L / Math.sqrt(Math.max(1, worthRaces)), 2)} L per skill`}
+							onChange={(v) => chooseWorthRaces(v ?? DEFAULT_WORTH_RACES)} />
+						<div class="v2-input-field v2-opt-worth-picks">
+							<span class="v2-input-label">Quick picks</span>
+							<SegmentedControl<number> value={worthRaces} size="sm" ariaLabel="Races per skill worth quick picks"
+								options={WORTH_PICKS.map((p) => ({ ...p, disabled: running }))}
+								onChange={chooseWorthRaces} />
+						</div>
+					</div>
 				</div>
 
 				<div class="v2-opt-effort">
@@ -906,8 +974,23 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 						<SegmentedControl<EffortPreset> value={preset} size="sm" ariaLabel="Effort"
 							options={PRESETS.map((p) => ({ ...p, disabled: running }))}
 							onChange={setPreset} />
-						<div class="v2-input-helper">{effortHint(preset, customStarts, customMinutes)} Checking the results comes after.</div>
+						<div class="v2-input-helper">{effortHint(preset, customStarts, customMinutes, effortMode)} Checking the results comes after.</div>
+						{wideHint && <div class="v2-input-helper">{wideHint}</div>}
 					</div>
+					{countPreset(preset) && (
+						<div class="v2-input-field">
+							<label class="v2-input-label">Work limit</label>
+							<SegmentedControl<EffortMode> value={effortMode} size="sm" ariaLabel="Work limit"
+								options={[
+									{ value: 'timed', label: 'Timed', disabled: running, title: 'The search stops when the time is up' },
+									{ value: 'count', label: 'Fixed work', disabled: running, title: 'The search runs a fixed number of races, so the same run repeats' },
+								]}
+								onChange={chooseMode} />
+							<div class="v2-input-helper">
+								{effortMode === 'count' ? 'Same work on any PC, so the wait depends on this one' : 'The search stops when the time is up'}
+							</div>
+						</div>
+					)}
 					{preset === 'custom' && (
 						<Fragment>
 							<NumberInput label="Starting builds" value={customStarts} min={1} max={CUSTOM_STARTS_MAX} step={1} disabled={running}
@@ -1078,7 +1161,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 			{running && (
 				<section class="v2-opt-card v2-opt-progress">
 					{progress ? <ProgressView progress={progress} objective={objective} untilStopped={preset === 'untilStopped'}
-						limitMs={cfgNow.timeBudgetMs} />
+						limitMs={cfgNow.timeBudgetMs} fixedWork={fixedWork} />
 						: <div class="v2-opt-muted">Starting the engine…</div>}
 					<div class="v2-opt-muted">Press STOP to end the run early and check what it has found.</div>
 				</section>
@@ -1099,18 +1182,19 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 	);
 }
 
-/** A progress event and when the pane received it, so the clock can tick on
- *  between events. */
-type LiveProgress = OptimizerProgress & { receivedAt: number };
+/** A progress event and when the pane received it, plus the race rate of the
+ *  events just before it, so the clock can tick on between events. */
+type LiveProgress = OptimizerProgress & { receivedAt: number; raceRate?: number };
 
 /** Live progress: the stage, a bar of time spent against the estimated total,
  *  timing and the provisional best build. The clock and the time left tick
  *  every second between events. Until stopped has no end, so its bar only
- *  names the stage. The search moves back and forth between the testing and
- *  improving stages for every starting build, so the step shows where it is
- *  now, not how much is done. */
-function ProgressView(props: { progress: LiveProgress; objective: ObjectiveKind; untilStopped: boolean; limitMs: number }) {
-	const { progress, objective, untilStopped, limitMs } = props;
+ *  names the stage. A fixed-work run shows the races still ahead instead of a
+ *  clock, estimated from the same recent-batch rate. The search moves back and
+ *  forth between the testing and improving stages for every starting build, so
+ *  the step shows where it is now, not how much is done. */
+function ProgressView(props: { progress: LiveProgress; objective: ObjectiveKind; untilStopped: boolean; limitMs: number; fixedWork: boolean }) {
+	const { progress, objective, untilStopped, limitMs, fixedWork } = props;
 	const [now, setNow] = useState(() => Date.now());
 	useEffect(() => {
 		const id = window.setInterval(() => setNow(Date.now()), 1000);
@@ -1118,7 +1202,14 @@ function ProgressView(props: { progress: LiveProgress; objective: ObjectiveKind;
 	}, []);
 	const since = Math.max(0, now - progress.receivedAt);
 	const elapsed = progress.elapsedMs + since;
-	const left = progress.etaMs != null ? Math.max(0, progress.etaMs - since) : null;
+	// Before two events are a second apart the run's own average is the only rate.
+	const rate = progress.raceRate && progress.raceRate > 0 ? progress.raceRate
+		: progress.elapsedMs >= 1000 && progress.racesRun > 0 ? progress.racesRun / (progress.elapsedMs / 1000) : null;
+	const countLeft = fixedWork && progress.racesLeft != null && rate
+		? waitLeftMs(progress.racesLeft, rate, since) : null;
+	// Fixed work has no clock estimate of its own: its wait is the races left
+	// over the measured rate, and nothing until that is known.
+	const left = fixedWork ? countLeft : (progress.etaMs != null ? Math.max(0, progress.etaMs - since) : null);
 	const step = STAGE_ORDER.indexOf(progress.stage);
 	const done = progress.stage === 'done';
 	const frac = done ? 1 : left != null ? Math.min(0.99, elapsed / Math.max(1, elapsed + left)) : null;
@@ -1131,6 +1222,7 @@ function ProgressView(props: { progress: LiveProgress; objective: ObjectiveKind;
 					{step >= 0 ? `step ${step + 1} of ${STAGE_ORDER.length} · ` : ''}
 					{progress.racesRun.toLocaleString()} races · {fmtDuration(elapsed)}
 					{left != null ? ` of about ${fmtEstimate(elapsed + left)} · ${left < 5000 ? 'finishing' : `about ${fmtEstimate(left)} left`}` : ''}
+					{fixedWork && progress.racesLeft != null ? ` · ${progress.racesLeft.toLocaleString()} races left` : ''}
 				</span>
 			</div>
 			<div class={`v2-opt-progressbar${frac == null ? ' indeterminate' : ''}`} role="progressbar"
@@ -1264,6 +1356,9 @@ function OptimizerResults(props: {
 			)}
 
 			<div class="v2-opt-footnote">
+				{result.run
+					? `${result.run.mode === 'count' ? 'Fixed work' : 'Timed'} · ${presetLabel(result.run.preset)}${result.run.seed != null ? ` · seed ${result.run.seed}` : ''} · `
+					: ''}
 				{result.verificationSeeds.toLocaleString()} checking races per build · race noise σΔ {fmtSig(result.noise.sigmaDeltaLead)} L
 				{leftOut > 0 ? ` · ${leftOut} skill${leftOut === 1 ? '' : 's'} left the pool before the search` : ''}
 			</div>

@@ -24,6 +24,10 @@ export type AggregationKind = 'mean' | 'maximin' | 'blend';
 
 export type EffortPreset = 'quick' | 'standard' | 'thorough' | 'untilStopped' | 'custom';
 
+/** How an effort preset is bounded: by the clock, or by a fixed amount of work
+ *  (count mode, a race budget with no time limit). */
+export type EffortMode = 'timed' | 'count';
+
 /** A scenario = one (mob preset, ground, weather, …) race setup (§6.3). */
 export interface ScenarioSpec {
 	id: string;
@@ -173,6 +177,10 @@ export interface OptimizerProgress {
 	/** The time limit, not the work left, ends the search: etaMs is the limit
 	 *  plus the checking stage, and a longer limit would let it try more. */
 	etaCapped?: boolean;
+	/** Count mode: races still ahead, the search budget left plus Stage G's
+	 *  estimate, so the pane can show a wait from the measured race rate.
+	 *  Absent when nothing sets a race budget. */
+	racesLeft?: number;
 	note?: string;
 }
 
@@ -221,6 +229,10 @@ export interface OptimizerResult {
 	 *  measurement reads which restart reached the recommendation and how far
 	 *  the ends sit apart, so restart diversity is visible without a rerun. */
 	restartEnds?: { id: string; selection: string[] }[];
+	/** What bounded the run and where it came from: the mode (a clock or a race
+	 *  budget), the preset and the run seed, so a saved or shared result can be
+	 *  reproduced. The seed is absent when the caller ran without one. */
+	run?: { mode: EffortMode; preset: EffortPreset; seed?: number };
 }
 
 /** §7.3 noise calibration output. */

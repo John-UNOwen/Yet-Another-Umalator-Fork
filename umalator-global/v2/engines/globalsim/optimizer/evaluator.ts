@@ -91,6 +91,11 @@ export interface EvaluatorOptions {
 	paired?: boolean;
 	/** Transposition-table budget (defaults to config CACHE_CAP_BYTES). */
 	cacheCapBytes?: number;
+	/** Fill every requested position before `ensure` returns. Count mode needs
+	 *  complete batches: a job failure leaves holes, and a later ladder that
+	 *  reads a short prefix adopts a different move. Timed runs keep the holes
+	 *  for their next pass, which only costs races they have to spare. */
+	completeBatches?: boolean;
 }
 
 export interface EnsureReq {
@@ -239,6 +244,12 @@ export function statsOf(values: SeedSlot[]): BuildStats {
 export { SEED_LIST_SIZE };
 /** Failed jobs a seed survives as a retryable hole before it becomes 'err'. */
 const JOB_FAIL_ATTEMPTS = 3;
+/**
+ * Process-wide batch nonce for job ids. A reply can arrive after its batch
+ * drained (a retried sim-server POST, a late chunk), so ids must never repeat
+ * across batches. The tag stays out of setupKey, so preparations still reuse.
+ */
+let batchSeq = 0;
 
 /** Paired diff over two slot arrays (§6.2, shared with synthetic evaluators). */
 export function pairedOf(a: SeedSlot[], b: SeedSlot[], pick: (v: SeedValue) => number | null): PairedDiff | null {
@@ -282,6 +293,7 @@ export function createEvaluator(o: EvaluatorOptions): Evaluator {
 	// arithmetic), so only cache keys carry the mode.
 	const paired = o.paired !== false;
 	const gateSplit = o.gateSplit ?? (o.gpuFactory != null && o.gpuBranchFactory == null);
+	const completeBatches = o.completeBatches === true;
 	const cns = (ns: string): string => nsWithMode(ns, paired);
 	// "Must include" locks (space.ts): implicit in every identity, never in a
 	// selection — the horse must carry them regardless of what is searched.
@@ -432,11 +444,13 @@ export function createEvaluator(o: EvaluatorOptions): Evaluator {
 		return next;
 	}
 
-	/** The one batch body: build the missing jobs, run them on the route's pool,
-	 *  fold records into the shared cache and retry the holes. */
-	async function runEnsure(reqs: EnsureReq[], route: 'foreground' | 'background'): Promise<{ jobErrors: Array<{ jobId: string; error: string }> }> {
+	/** The one batch body: build the missing jobs, run them on the route's pool
+	 *  and fold records into the shared cache. */
+	async function runEnsureOnce(reqs: EnsureReq[], route: 'foreground' | 'background'): Promise<{ jobErrors: Array<{ jobId: string; error: string }>; truncated?: boolean }> {
 		const jobs: PoolJob[] = [];
 		const jobReq = new Map<string, { req: EnsureReq; seeds: number[] }>();
+		// One tag for this pool batch: the builder puts it in every job id.
+		const idTag = `b${++batchSeq}.`;
 		for (const req of reqs) {
 			const list = getList(req.ns, req.scenarioIdx);
 			let maxPos = -1;
@@ -448,15 +462,16 @@ export function createEvaluator(o: EvaluatorOptions): Evaluator {
 			let horse = horses.get(req.build.id);
 			if (!horse) { horse = applySelection(req.build.selection); horses.set(req.build.id, horse); }
 			const seeds = missing.map(p => list[p]);
-			// Job ids must be unique per (ns, scenario, identity, gate, chunk):
-			// variantKey carries ns + scenario; the builder appends gate/chunk.
+			// Job ids must be unique per (batch, ns, scenario, identity, gate, chunk):
+			// variantKey carries ns + scenario, the builder appends gate/chunk, and
+			// idTag names the batch.
 			const variantKey = `${req.ns}${req.scenarioIdx}|${req.build.id}`;
 			// The evaluator's stream mode pins the request flag on every race
 			// (its setupKey also carries the mode tag, so a mode never reuses another).
 			// A foreground batch prepares one gate-0 field per build and runs
 			// every seed at its own gate. The background branch stays gate-split,
 			// since the device lane merges request texts rather than seed gates.
-			const built = buildGlobalsimChartJobs({ ...o.scenarios[req.scenarioIdx].conds, paired, gateBatch: route === 'foreground' && !gateSplit }, variantKey, horse, seeds);
+			const built = buildGlobalsimChartJobs({ ...o.scenarios[req.scenarioIdx].conds, paired, gateBatch: route === 'foreground' && !gateSplit }, variantKey, horse, seeds, { idTag });
 			if (built.errors.length) throw new Error(`optimizer job build failed: ${built.errors.join('; ')}`);
 			for (const job of built.jobs) {
 				jobs.push(job);
@@ -532,6 +547,33 @@ export function createEvaluator(o: EvaluatorOptions): Evaluator {
 		for (const req of reqs) keep.add(cache.keyFor(cns(req.ns), sid(req.scenarioIdx), req.build.id));
 		cache.evict(keep);
 		return { jobErrors: res.errors };
+	}
+
+	/** Positions of these requests the cache still lacks (an 'err' slot is an
+	 *  answer, never a hole). */
+	const holesOf = (reqs: readonly EnsureReq[]): EnsureReq[] =>
+		reqs.map((req) => {
+			const vals = cache.peek(cns(req.ns), sid(req.scenarioIdx), req.build.id)?.values ?? [];
+			return { ...req, positions: req.positions.filter((p) => vals[p] == null) };
+		}).filter((req) => req.positions.length > 0);
+
+	/** A count-mode batch is not finished until every requested position is
+	 *  filled: retry the holes a failed job left, so the ladder that reads the
+	 *  batch sees the same seeds whatever the machine did. Two extra passes:
+	 *  a transient failure recovers at once, and a permanent one must not hang
+	 *  the run (the seed becomes 'err' after JOB_FAIL_ATTEMPTS tries). */
+	const HOLE_RETRY_PASSES = 2;
+	async function runEnsure(reqs: EnsureReq[], route: 'foreground' | 'background'): Promise<{ jobErrors: Array<{ jobId: string; error: string }>; truncated?: boolean }> {
+		let res = await runEnsureOnce(reqs, route);
+		if (!completeBatches) return res;
+		const errors = [...res.jobErrors];
+		for (let pass = 0; pass < HOLE_RETRY_PASSES && !res.truncated; pass++) {
+			const holes = holesOf(reqs);
+			if (!holes.length) break;
+			res = await runEnsureOnce(holes, route);
+			errors.push(...res.jobErrors);
+		}
+		return { ...res, jobErrors: errors };
 	}
 
 	return {

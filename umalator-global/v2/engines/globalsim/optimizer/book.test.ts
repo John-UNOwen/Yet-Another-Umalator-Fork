@@ -98,6 +98,14 @@ test('selectStarts keeps only legal, affordable prior builds for the current ros
 	t.end();
 });
 
+test('a saved build keeps the run that found it', t => {
+	const s = new MemStore();
+	saveBook('k', [{ selection: ['a'], mode: 'count', preset: 'quick', seed: 20261115 }], 5, s);
+	const entry = loadBook(s).entries['k'][0];
+	t.deepEqual([entry.mode, entry.preset, entry.seed], ['count', 'quick', 20261115], 'mode, preset and run seed survive the round trip');
+	t.end();
+});
+
 test('a malformed entry is dropped on load instead of breaking a run', t => {
 	const store = new MemStore();
 	store.setItem(BOOK_STORAGE_KEY, JSON.stringify({ version: 1, entries: {

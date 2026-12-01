@@ -8483,6 +8483,27 @@ tr:hover .v2-skill-hide-btn {
    beside it (padding + one line of --font-lg + border = 40px) */
 .v2-opt-input-row { min-height: 40px; }
 
+/* The worth box and its quick picks share one cell, so the picks stay with the
+   box: beside it when the cell has room, under it otherwise. 1 / -1 widens the
+   cell to the whole field row without adding a column on a one-column grid. */
+.v2-opt-worth-group {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.v2-opt-worth-group .v2-input-field {
+  width: auto;
+  min-width: 0;
+}
+
+.v2-opt-worth-group > .v2-input-field:first-child { flex: 1 1 150px; }
+
+.v2-opt-worth-picks { flex: 0 0 auto; }
+
 /* The seed's dice button sits in the input's suffix slot, which ignores
    clicks by default */
 .v2-opt-seed .v2-number-suffix {

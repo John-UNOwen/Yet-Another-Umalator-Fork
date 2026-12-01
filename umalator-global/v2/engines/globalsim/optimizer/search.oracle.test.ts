@@ -17,7 +17,7 @@
 
 import test from 'tape';
 import { NS_SEARCH, NS_VERIFY } from './cache';
-import { applyTuning, EffortConfig, KICK_GROW_AFTER, KICK_MAX_LEVEL, kickLevelOf, kickSizeRange, KICKS_PER_VISIT } from './config';
+import { applyTuning, EffortConfig, isCountEffort, KICK_GROW_AFTER, KICK_MAX_LEVEL, kickLevelOf, kickSizeRange, KICKS_PER_VISIT } from './config';
 import { BuildRefLite, objectiveOf, pairedOf, SearchEvaluator, statsOf } from './evaluator';
 import { affordable, BuildSpace, OptOption, simIdentity } from './space';
 import { aggregateValues, clipLeadL, createController, LEAD_CLIP_MIN_L, LEAD_CLIP_SIGMAS, leadClipL, leadFloorL, runOptimizer, searchPickOf, SearchCurrency } from './search';
@@ -647,6 +647,272 @@ test('time budget: past it the checking stage races its floor and the best build
 	t.ok(worth.length === late.res.best.skillCount && worth.every(c => c.lead !== null),
 		`over time the recommended build still has every skill's worth (${worth.filter(c => c.lead !== null).length}/${late.res.best.skillCount})`);
 	t.ok(free.tail > late.tail, `without a limit the tail still tops up (${free.tail} > ${late.tail})`);
+	t.end();
+});
+
+// ── §N19: count mode ────────────────────────────────────────────────────────
+
+// A multi-scenario apart run gets ONE race budget, not one per scenario. Each
+// scenario's search is read from its first 'noise' event to its first 'verify'
+// event (Stage G starts there).
+test('count mode: one race budget covers a multi-scenario run', async t => {
+	const inst = genInstance(4242, 20, 26);
+	const BUDGET = 30_000;
+	const cfg: EffortConfig = {
+		...TEST_CFG, restarts: 2, dMaxIters: 2, batchCap: 1000, climbRaces: 200_000,
+		raceBudget: BUDGET, timeBudgetMs: Infinity, gSeedsMin: 200, gSeedsCap: 400, contribSeeds: 100,
+	};
+	const ev = new OracleEval(inst);
+	const marks: { stage: string; races: number }[] = [];
+	await runOptimizer(ev, { space: inst.space, scenarioIdx: 0, scenarioIdxs: [0, 1], objective: 'meanLead', aggregation: 'mean', effort: cfg },
+		createController(), (p) => marks.push({ stage: p.stage, races: p.racesRun }));
+	ev.dispose();
+	const searches: number[] = [];
+	let at = -1;
+	for (const m of marks) {
+		if (m.stage === 'noise') at = m.races;
+		else if (m.stage === 'verify' && at >= 0) { searches.push(m.races - at); at = -1; }
+	}
+	t.equal(searches.length, 2, `both scenarios ran a search (${searches.length})`);
+	const half = BUDGET / 2;
+	for (const s of searches) t.ok(s <= half + 8000, `a scenario stops near its half plus one batch (${s} vs ${half})`);
+	const total = searches.reduce((a, b) => a + b, 0);
+	t.ok(total > BUDGET * 0.6, `the two searches spend most of the one budget (${total} of ${BUDGET})`);
+	t.ok(total <= BUDGET + 8000, `and not one budget each (${total} of ${BUDGET})`);
+	t.end();
+});
+
+/** Every non-empty build races identically, so Stage G's top pair never
+ *  resolves, and the empty build is worse, so the recommendation is real.
+ *  Counts search races, where the worth top-ups run. */
+class TieEval implements SearchEvaluator {
+	private table = new Map<string, SeedSlot[]>();
+	races = 0;
+	searchRaces = 0;
+	seeds(_ns: string, _si: number, n: number): number[] { return Array.from({ length: n }, (_, i) => i); }
+	async ensure(reqs: Parameters<SearchEvaluator['ensure']>[0]) {
+		for (const r of reqs) {
+			const key = `${r.ns}|${r.build.id}`;
+			let arr = this.table.get(key);
+			if (!arr) { arr = []; this.table.set(key, arr); }
+			// One shared per-seed lead for every build of the same tone, so any
+			// paired difference between two non-empty builds is exactly 0.
+			const tone = r.build.selection.length ? 1.5 : 0;
+			for (const p of r.positions) {
+				if (arr[p] !== undefined) continue;
+				const lead = tone + 0.3 * gauss(p * 7 + (tone ? 0 : 13));
+				arr[p] = { lead, win: lead > 0 ? 1 : 0, top3: lead > 0 ? 1 : 0, placing: lead > 0 ? 1 : 5, hpEmpty: 0, rushed: 0 };
+				this.races++;
+				if (r.ns === NS_SEARCH) this.searchRaces++;
+			}
+		}
+		return { jobErrors: [] };
+	}
+	slots(ns: string, _si: number, id: string): SeedSlot[] { return this.table.get(`${ns}|${id}`) ?? []; }
+	racesRun(_route?: 'foreground' | 'background'): number { return this.races; }
+	stats(ns: string, _si: number, b: BuildRefLite) { const a = this.slots(ns, 0, b.id); return a.some(s => s != null) ? statsOf(a) : null; }
+	paired(ns: string, _si: number, a: BuildRefLite, b: BuildRefLite, pick: (v: SeedValue) => number | null) {
+		return pairedOf(this.slots(ns, 0, a.id), this.slots(ns, 0, b.id), pick);
+	}
+	objective(ns: string, _si: number, b: BuildRefLite, o: ObjectiveKind, vs?: BuildRefLite) {
+		const st = this.stats(ns, 0, b);
+		if (!st) return null;
+		const gain = o === 'gainVsCurrent' && vs ? this.paired(ns, 0, b, vs, v => v.lead) : null;
+		return objectiveOf(st, o, gain);
+	}
+	dispose(): void { this.table.clear(); }
+}
+
+function tieSpace(): BuildSpace {
+	const options: OptOption[] = ['a', 'b', 'c', 'd'].map(id => ({ id, groupId: `g${id}`, cost: 100, tierIndex: 0, forced: false }));
+	return {
+		ownedByGroup: new Map(), fixedIds: [], forcedCost: 0, options,
+		byId: new Map(options.map(o => [o.id, o] as const)),
+		groups: new Map(options.map(o => [o.groupId, [o]] as [string, OptOption[]])),
+		budget: 350, warnings: [],
+	};
+}
+
+// Count mode fixes Stage G: it starts at the preset floor, grows an unresolved
+// top pair to the cap, and tops up only the recommendation's worth because its
+// search budget is spent. A run with no budget and no clock tops every row up.
+test('count mode: Stage G grows from the floor to its cap and tops up only the recommendation', async t => {
+	const space = tieSpace();
+	const cfg: EffortConfig = {
+		...TEST_CFG, restarts: 2, dMaxIters: 1, raceBudget: 5000, timeBudgetMs: Infinity,
+		gSeedsMin: 100, gSeedsCap: 1000, contribSeeds: 3000,
+	};
+	const run = async (c: EffortConfig) => {
+		const ev = new TieEval();
+		const notes: string[] = [];
+		const lefts: (number | undefined)[] = [];
+		let searchAtVerify = -1;
+		const res = await runOptimizer(ev, { space, scenarioIdx: 0, objective: 'p1', aggregation: 'mean', effort: c },
+			createController(), (p) => {
+				lefts.push(p.racesLeft);
+				if (p.stage === 'verify' && searchAtVerify < 0) searchAtVerify = ev.searchRaces;
+				if (p.note && /^verifying /.test(p.note)) notes.push(p.note);
+			});
+		const searchAfter = ev.searchRaces - searchAtVerify;
+		ev.dispose();
+		return { res, notes, lefts, searchAfter };
+	};
+	const count = await run(cfg);
+	const free = await run({ ...cfg, raceBudget: undefined });
+	t.ok(count.res.shortlist.length >= 2, `a pool with a top pair to resolve (${count.res.shortlist.length} rows)`);
+	t.deepEqual(count.notes, ['verifying 100/1000 seeds', 'verifying 600/1000 seeds', 'verifying 1000/1000 seeds'],
+		'the growth ladder starts at the preset floor and climbs to the cap');
+	t.equal(count.res.verificationSeeds, 1000, 'verification ends at the cap on an unresolved pair');
+	t.equal(count.res.run?.mode, 'count', 'the result names the mode');
+	t.equal(count.res.run?.preset, cfg.preset, 'and the preset');
+	t.notOk(count.res.stoppedEarly, 'nothing was stopped');
+	// The best build's own top-up is ensured with its drops, so it counts too.
+	const bound = (count.res.best.skillCount + 1) * cfg.contribSeeds;
+	t.ok(count.searchAfter > 0 && count.searchAfter <= bound,
+		`only the recommendation's worth was topped up (${count.searchAfter} search races after Stage G began, bound ${bound})`);
+	t.ok(free.searchAfter > bound, `a run with no budget and no clock tops every row up (${free.searchAfter} > ${bound})`);
+	const worth = count.res.best.contributions ?? [];
+	t.ok(worth.length === count.res.best.skillCount && worth.every(c => c.lead !== null),
+		`the recommendation keeps its full worth table (${worth.filter(c => c.lead !== null).length}/${count.res.best.skillCount})`);
+	// The pane's fixed-work wait reads this: a budgeted run reports the races
+	// still ahead on every event, and ends at zero.
+	t.ok(count.lefts.length > 0 && count.lefts.every(n => typeof n === 'number'), 'every count progress event carries racesLeft');
+	t.equal(count.lefts[count.lefts.length - 1], 0, 'the last event has no races ahead');
+	t.ok(count.lefts.some(n => (n ?? 0) > 0), 'and the search events have some');
+	t.ok(free.lefts.every(n => n === undefined), 'a run without a race budget reports none');
+	// Stop still cuts the tail short in count mode and labels the result.
+	const stoppedEv = new TieEval();
+	const stoppedCtrl = createController();
+	const stopped = await runOptimizer(stoppedEv, { space, scenarioIdx: 0, objective: 'p1', aggregation: 'mean', effort: cfg },
+		stoppedCtrl, (p) => { if (p.stage === 'local' || p.stage === 'incontext') stoppedCtrl.stop(); });
+	stoppedEv.dispose();
+	t.equal(stopped.stoppedEarly, true, 'a stopped count run says it was stopped early');
+	t.end();
+});
+
+// The fixed-work wait reads racesLeft from the progress event. Before Stage G
+// the tail is a guess, and count mode can only reach the verify cap, so that is
+// what the guess must charge (a floor-sized guess understated a Thorough tail
+// by 10,000 races).
+test('count mode: the wait estimate sizes the verify tail at the cap', async t => {
+	const space = tieSpace();
+	const BUDGET = 6000;
+	const cfg: EffortConfig = {
+		...TEST_CFG, restarts: 1, dMaxIters: 1, raceBudget: BUDGET, timeBudgetMs: Infinity,
+		gSeedsMin: 100, gSeedsCap: 900, contribSeeds: 1,
+	};
+	const ev = new TieEval();
+	const events: OptimizerProgress[] = [];
+	await runOptimizer(ev, { space, scenarioIdx: 0, objective: 'p1', aggregation: 'mean', effort: cfg },
+		createController(), (p) => events.push(p));
+	ev.dispose();
+	let skills = 0;
+	let checked = 0;
+	for (const p of events) {
+		if (p.stage === 'verify' || p.stage === 'done') break; // Stage G reports the exact tail
+		if (p.best) skills = p.best.build.selection.length;
+		if (p.racesLeft == null) continue;
+		const expected = Math.max(0, BUDGET - p.racesRun) + 5 * cfg.gSeedsCap + skills * cfg.contribSeeds;
+		t.equal(p.racesLeft, expected, `the tail guess at ${p.stage} charges the cap (${expected})`);
+		checked++;
+	}
+	t.ok(checked > 0, `a search event carried the guess (${checked})`);
+	t.end();
+});
+
+/** OracleEval with the batch filled in a different order and resolved on a
+ *  different clock: a slot's value is a pure function of its position, so a
+ *  count run must not notice either. */
+class VaryingEval extends OracleEval {
+	constructor(inst: Instance, private readonly variant: number) { super(inst); }
+	async ensure(reqs: Parameters<SearchEvaluator['ensure']>[0]) {
+		const ordered = reqs.map((r) => {
+			const ps = [...r.positions];
+			if (this.variant % 2) ps.reverse();
+			else {
+				const out: number[] = [];
+				for (let i = 0; i < ps.length; i += 2) out.push(ps[i]);
+				for (let i = 1; i < ps.length; i += 2) out.push(ps[i]);
+				return { ...r, positions: out };
+			}
+			return { ...r, positions: ps };
+		});
+		if (this.variant % 2) await new Promise((res) => setTimeout(res, 1));
+		else await Promise.resolve();
+		return super.ensure(ordered);
+	}
+}
+
+test('count mode: a chunk order or timing change leaves the result and races alone', async t => {
+	const inst = genInstance(9001, 10, 16);
+	const cfg: EffortConfig = {
+		...TEST_CFG, restarts: 2, dMaxIters: 1, raceBudget: 12_000, timeBudgetMs: Infinity,
+		gSeedsMin: 200, gSeedsCap: 400, contribSeeds: 100,
+	};
+	const run = async (variant: number) => {
+		const ev = new VaryingEval(inst, variant);
+		const res = await runOptimizer(ev, { space: inst.space, scenarioIdx: 0, objective: 'meanLead', aggregation: 'mean', effort: cfg },
+			createController(), () => undefined);
+		const out = { id: res.best.build.id, races: ev.racesRun(), verify: res.verificationSeeds };
+		ev.dispose();
+		return out;
+	};
+	const forward = await run(0);
+	const reversed = await run(1);
+	const interleaved = await run(2);
+	t.deepEqual(reversed, forward, 'a reversed fill order and a timer change nothing');
+	t.deepEqual(interleaved, forward, 'an interleaved fill order changes nothing');
+	t.ok(forward.races > 0, `the run raced (${forward.races})`);
+	t.end();
+});
+
+
+// No GPU or device branch may run in count mode: the pairing condition needs a
+// finite time budget, so a count config cannot reach it even when a caller
+// forces concurrentRestarts on. The same evaluator pairs under a clock, which is
+// what gives the assertion teeth.
+test('count mode never pairs restarts on the device branch', async t => {
+	const inst = genInstance(4242);
+	// The branch view is `{...ev}` plus its own ensure, which copies own
+	// properties only: an object of arrow functions survives that, a class
+	// instance's prototype methods would not.
+	const branchEval = (inner: OracleEval) => {
+		let bg = 0;
+		const ev: SearchEvaluator = {
+			seeds: (ns, si, n) => inner.seeds(ns, si, n),
+			ensure: (reqs) => inner.ensure(reqs),
+			ensureBackground: async (reqs) => { bg++; await inner.ensure(reqs); return { jobErrors: [] }; },
+			backgroundWarm: () => true,
+			abortBackground: () => undefined,
+			slots: (ns, si, id) => inner.slots(ns, si, id),
+			racesRun: (route) => inner.racesRun(route),
+			stats: (ns, si, b) => inner.stats(ns, si, b),
+			paired: (ns, si, a, b, pick) => inner.paired(ns, si, a, b, pick),
+			objective: (ns, si, b, o, vs) => inner.objective(ns, si, b, o, vs),
+			activations: (ns, si, id) => inner.activations(ns, si, id),
+			dispose: () => inner.dispose(),
+		};
+		return { ev, bg: () => bg };
+	};
+	const cfg: EffortConfig = {
+		...TEST_CFG, restarts: 3, dMaxIters: 1, climbRaces: 2000, raceBudget: 20_000, concurrentRestarts: true,
+	};
+	const bookStarts = [[inst.space.options[0].id], [inst.space.options[1].id]];
+	const countInner = new OracleEval(inst);
+	const count = branchEval(countInner);
+	await runOptimizer(count.ev, { space: inst.space, scenarioIdx: 0, objective: 'meanLead', aggregation: 'mean', effort: cfg, bookStarts },
+		createController(), () => undefined);
+	t.equal(count.bg(), 0, 'a count run never asks the device for a batch');
+	t.ok(countInner.racesRun() > 0, 'it still raced');
+	count.ev.dispose();
+	const timedCfg: EffortConfig = { ...cfg, raceBudget: undefined, timeBudgetMs: 60_000 };
+	const timed = branchEval(new OracleEval(inst));
+	await runOptimizer(timed.ev, { space: inst.space, scenarioIdx: 0, objective: 'meanLead', aggregation: 'mean', effort: timedCfg, bookStarts },
+		createController(), () => undefined);
+	t.ok(timed.bg() > 0, `a timed run does pair (${timed.bg()} background batches)`);
+	timed.ev.dispose();
+	t.equal(isCountEffort(cfg), true, 'the count config is count mode');
+	t.equal(isCountEffort(timedCfg), false, 'the timed copy is not');
 	t.end();
 });
 

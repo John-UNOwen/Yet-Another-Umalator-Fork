@@ -13,7 +13,7 @@ import { banditVsIncumbent, BanditOpts, BanditOutcome, betaOf, raceWave } from '
 import {
 	BANDIT_CHUNK_SIZE, BANDIT_MAX_ALIVE, BANDIT_RUNG_MIN_SEEDS, BANDIT_START_SEEDS, CLIMB_NMAX_FACTOR, CLIMB_PATIENCE, CLIMB_POLISH_LEVELS, CLIMB_POLISH_SHARE, CLIMB_STAGE_D_SHARE, CLIMB_TARGET_SEEDS, CLIMB_TARGET_SEEDS_MULTI, CLIMB_WIDTH_UNIT, CLIMB_WAVE,
 	CONTRIB_SEEDS, DEAD_SKILL_MIN_SEEDS,
-	EffortConfig, KAPPA, KICKS_PER_VISIT, kickLevelOf, kickSizeRange, LAMBDA_MAXIMIN, PRUNE_KAPPA, SEQ_ADOPT_Z,
+	EffortConfig, isCountEffort, KAPPA, KICKS_PER_VISIT, kickLevelOf, kickSizeRange, LAMBDA_MAXIMIN, PRUNE_KAPPA, SEQ_ADOPT_Z,
 	SURROGATE_MIN_FIT, SURROGATE_MIN_R2, SURROGATE_PAIR_CAP, SURROGATE_PAIR_MIN_COOC, SURROGATE_REFIT_EVERY,
 } from './config';
 import { BuildRefLite, calibrateNoise, objectiveOf, pairedOf, PairedDiff, SearchEvaluator, SEED_LIST_SIZE, statsOf } from './evaluator';
@@ -182,6 +182,13 @@ export interface SearchInput {
 	 *  planner sets the multi constant here, single-scenario runs leave it
 	 *  unset: a multi run resolves less per seed and keeps the finer target. */
 	climbTargetSeeds?: number;
+	/** Internal: this scenario's share of the run's race budget. The
+	 *  multi-scenario apart path splits one budget evenly, since each scenario
+	 *  verifies before the next searches. Omitted everywhere else. */
+	scenarioRaceBudget?: number;
+	/** The run seed the evaluator races, recorded on the result so a saved run
+	 *  can be reproduced. */
+	runSeed?: number;
 	objective: ObjectiveKind;
 	aggregation: AggregationKind;
 	effort: EffortConfig;
@@ -338,17 +345,24 @@ async function runSingleScenario(
 	onProgress: (p: OptimizerProgress) => void,
 ): Promise<OptimizerResult> {
 	const { space, scenarioIdx: si, objective, effort: cfg } = input;
+	/** Count mode: a fixed race budget and no clock, so nothing here may depend
+	 *  on machine speed. */
+	const countMode = isCountEffort(cfg);
 	const t0 = Date.now();
-	/** Past the preset time budget (never for Until stopped). Every ladder and
-	 *  the verify and worth tail check it, not only the loop boundaries, so a
-	 *  long wave cannot run the clock several times over. */
-	const overTime = (): boolean => Date.now() - t0 > cfg.timeBudgetMs;
+	/** Past the preset time budget (never for Until stopped or count mode). Every
+	 *  ladder and the verify and worth tail check it, not only the loop
+	 *  boundaries, so a long wave cannot run the clock several times over. */
+	const overTime = (): boolean => !countMode && Date.now() - t0 > cfg.timeBudgetMs;
 	/** Count-gated mode: one search race budget instead of the wall clock. The
 	 *  verify tail still runs after it, as Stage G does past the time budget. */
-	const budgetRaces = cfg.raceBudget ?? Infinity;
+	const budgetRaces = input.scenarioRaceBudget ?? cfg.raceBudget ?? Infinity;
 	const races0 = ev.racesRun();
 	const overBudget = (): boolean => overTime()
 		|| (Number.isFinite(budgetRaces) && ev.racesRun() - races0 >= budgetRaces);
+	/** The search's work is over, so Stage G tops up only the recommended
+	 *  build's worth. Count mode has spent its fixed budget by then, which is
+	 *  the rule a timed run uses past its limit. */
+	const searchSpent = (): boolean => countMode || overTime();
 	// A wider pool has more moves to screen before the clock binds, so the climb
 	// race budget grows with the option count. Rounding to 1,000 keeps the budget
 	// a plain number and reproduces the arms that measured the rule.
@@ -478,10 +492,13 @@ async function runSingleScenario(
 	};
 	/** Stage G's races before it starts: every shortlisted build at the seed
 	 *  floor and a drop per skill at the worth setting (drops the climb already
-	 *  raced cost less, so this leans long). A run that reaches Stage G past
-	 *  its time budget skips the worth races (`late`). */
-	const verifyRacesGuess = (late = false): number =>
-		(shortK + (vs ? 1 : 0)) * cfg.gSeedsMin + (late ? 0 : shortK * skillsGuess * contribSeeds);
+	 *  raced cost less, so this leans long). A run past its time budget skips
+	 *  the worth races (`late`), and count mode tops up only the recommended
+	 *  build (`count`) and sizes the growth at the cap: it runs the fixed ladder
+	 *  to the end, so the cap is what the tail can cost. */
+	const verifyRacesGuess = (late = false, count = false): number =>
+		(shortK + (vs ? 1 : 0)) * (count ? cfg.gSeedsCap : cfg.gSeedsMin)
+		+ (count ? skillsGuess * contribSeeds : late ? 0 : shortK * skillsGuess * contribSeeds);
 	const emit = (stage: OptimizerProgress['stage'], note?: string, best?: ScoredBuild): void => {
 		const races = ev.racesRun();
 		const planned = planOf(races);
@@ -489,6 +506,7 @@ async function runSingleScenario(
 		if (best) skillsGuess = best.build.selection.length;
 		let etaMs: number | undefined;
 		let etaCapped: boolean | undefined;
+		let racesLeft: number | undefined;
 		if (stage === 'done') etaMs = 0;
 		else if (races > 100) {
 			const msPerRace = (now - t0) / races;
@@ -500,9 +518,16 @@ async function runSingleScenario(
 				if (search.capped) etaCapped = true;
 			}
 		}
+		if (Number.isFinite(budgetRaces)) {
+			// Once Stage G runs, the search budget left is not work ahead: only
+			// the tail remains.
+			const stageG = verifyRacesLeft ? verifyRacesLeft() : verifyRacesGuess(false, countMode);
+			const searchLeft = verifyRacesLeft ? 0 : Math.max(0, budgetRaces - (races - races0));
+			racesLeft = Math.round(searchLeft + stageG);
+		}
 		onProgress({
 			stage, racesRun: races, racesPlanned: planned ?? 0, elapsedMs: now - t0,
-			etaMs, etaCapped, best, note,
+			etaMs, etaCapped, racesLeft, best, note,
 		});
 	};
 	const provisional = (b: BuildRefLite): ScoredBuild | undefined => {
@@ -604,7 +629,7 @@ async function runSingleScenario(
 		let worthLeft = (): number => reportRows * skillsGuess * contribSeeds;
 		let worthOfBest = (): number => skillsGuess * contribSeeds;
 		verifyRacesLeft = () => pool.reduce((a, b) => a + Math.max(0, n - filled(ev, NS_VERIFY, si, b)), 0)
-			+ (ctrl.stopped() ? 0 : overTime() ? worthOfBest() : worthLeft());
+			+ (ctrl.stopped() ? 0 : searchSpent() ? worthOfBest() : worthLeft());
 		for (;;) {
 			emit('verify', `verifying ${n}/${nCap} seeds`);
 			const positions = Array.from({ length: n }, (_, i) => i);
@@ -665,14 +690,9 @@ async function runSingleScenario(
 		// outnumber it). Without the setting the rows stay as they were.
 		const reference = vs && best.build.id !== vs.id ? rows.find(r => r.build.id === vs.id) : undefined;
 		if (cfg.shortlistSize != null) rows = rows.filter(r => r !== reference).slice(0, Math.max(1, cfg.shortlistSize));
-		// Per-skill worth of every reported build: the build against the same
-		// build minus one skill, on search seeds. The climb usually raced those
-		// drops already, but a long run evicts them from the cache and a
-		// runner-up may never have been a climb end. Any drop with fewer shared
-		// seeds than the setting is raced here, so every skill has a number. A
-		// stopped run skips the extra races and reports what the cache holds. Past
-		// the time budget only the recommended build is topped up: it is the table
-		// the pane opens on, and a long climb evicts most of its drops.
+		// Per-skill worth of every reported build, from races already run plus the
+		// drops the setting still owes. Past the search's work, and in count mode
+		// always, only the recommended build is topped up.
 		const worthRows = rows.filter(r => r.build.selection.length > 0);
 		const sharedSeeds = (r: ScoredBuild, id: string): number =>
 			ev.paired(NS_SEARCH, si, r.build, refOf(r.build.selection.filter((x) => x !== id)), searchPick)?.n ?? 0;
@@ -687,9 +707,9 @@ async function runSingleScenario(
 			const r = worthRows[i];
 			worthAt = i;
 			const dropOf = (id: string) => refOf(r.build.selection.filter((x) => x !== id));
-			// Past the time budget the runners-up report what the cache holds,
+			// Past the search's work the runners-up report what the cache holds,
 			// like a stopped run: most of their drops were raced by the climb.
-			if (!ctrl.stopped() && (r === best || !overTime())) {
+			if (!ctrl.stopped() && (r === best || !searchSpent())) {
 				const thin = r.build.selection.filter((id) => sharedSeeds(r, id) < contribSeeds);
 				if (thin.length) {
 					emit('verify', `measuring skill worth · build ${i + 1} of ${worthRows.length}`);
@@ -1832,8 +1852,15 @@ export async function runOptimizer(
 		throw new Error('optimizer: objective "gainVsCurrent" requires input.current (the reference build to measure gain against)');
 	}
 	const sidxs = input.scenarioIdxs && input.scenarioIdxs.length ? [...new Set(input.scenarioIdxs)] : [input.scenarioIdx];
+	// What bounded this run, recorded on every result path so a saved result
+	// names the mode, the preset and the seed that produced it.
+	const run: NonNullable<OptimizerResult['run']> = {
+		mode: isCountEffort(input.effort) ? 'count' : 'timed', preset: input.effort.preset,
+		...(input.runSeed == null ? {} : { seed: input.runSeed }),
+	};
+	const withRun = (r: OptimizerResult): OptimizerResult => ({ ...r, run });
 	if (sidxs.length <= 1) {
-		return runSingleScenario(ev, { ...input, scenarioIdx: sidxs[0] ?? 0, scenarioIdxs: undefined }, ctrl, onProgress);
+		return withRun(await runSingleScenario(ev, { ...input, scenarioIdx: sidxs[0] ?? 0, scenarioIdxs: undefined }, ctrl, onProgress));
 	}
 	// §G: a maximin/blend run searches the scenario set as ONE objective, so a
 	// compromise build that is top-5 in no single scenario can still be the
@@ -1849,7 +1876,9 @@ export async function runOptimizer(
 		// asks the adapter for exactly these builds at these positions, which
 		// fans out to exactly these slots, so this is not extra races. One
 		// scenario is enough: the clip is a width, and the combined value is
-		// never noisier than its parts, so this width is the generous one.
+		// never noisier than its parts, so this width is the generous one. It is
+		// a fixed cost before the budget starts, so a count run's schedule cannot
+		// depend on when it ran.
 		const noiseVariants = noiseVariantSelections(input.space, input.effort).map(sel => buildRef(input.space, sel));
 		const rawNoise = await calibrateNoise(ev, input.effort, sidxs[0], buildRef(input.space, []), noiseVariants);
 		const rawClipL = leadClipL(rawNoise.sigmaLead);
@@ -1874,16 +1903,22 @@ export async function runOptimizer(
 				.sort((x, y) => y.lcb - x.lcb || (x.b.id < y.b.id ? -1 : 1))[0];
 			if (own) pool.push(own.b);
 		}
-		return verifyAcross(ev, input, sidxs, [{ ...agg, noise: rawNoise }], ctrl, pool);
+		return withRun(await verifyAcross(ev, input, sidxs, [{ ...agg, noise: rawNoise }], ctrl, pool));
 	}
 	const ranIdxs: number[] = [];
 	const per: OptimizerResult[] = [];
+	// One race budget covers the whole run. The apart path splits it evenly
+	// because each scenario's Stage G runs before the next scenario searches,
+	// so any other share would starve the later scenarios.
+	const budget = input.effort.raceBudget;
+	const share = sidxs.length > 1 && typeof budget === 'number' && Number.isFinite(budget)
+		? Math.floor(budget / sidxs.length) : undefined;
 	for (const si of sidxs) {
-		per.push(await runSingleScenario(ev, { ...input, scenarioIdx: si, scenarioIdxs: undefined, climbTargetSeeds: CLIMB_TARGET_SEEDS_MULTI }, ctrl, onProgress));
+		per.push(await runSingleScenario(ev, { ...input, scenarioIdx: si, scenarioIdxs: undefined, scenarioRaceBudget: share, climbTargetSeeds: CLIMB_TARGET_SEEDS_MULTI }, ctrl, onProgress));
 		ranIdxs.push(si);
 		if (ctrl.stopped()) break; // Stop: aggregate on what finished (anytime, P5)
 	}
-	return verifyAcross(ev, input, ranIdxs, per, ctrl);
+	return withRun(await verifyAcross(ev, input, ranIdxs, per, ctrl));
 }
 
 /** Merge each scenario's shortlist and verify the pooled candidates fresh

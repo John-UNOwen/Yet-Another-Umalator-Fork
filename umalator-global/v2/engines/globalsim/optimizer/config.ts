@@ -25,9 +25,14 @@
  * keeps iterating local search and extends Stage G verification up to
  * gSeedsCap while Stop has not been pressed (P5 anytime + the user's
  * "refine for longer if the user waits" goal).
+ *
+ * Count mode (§N19) is the same three presets with a fixed number of search
+ * races instead of a clock, so the same career, preset and run seed return the
+ * same build on any machine. The count versions sit beside the timed ones and
+ * are reached through effortConfig's mode argument.
  */
 
-import type { AggregationKind, EffortPreset, ObjectiveKind } from './types';
+import type { AggregationKind, EffortMode, EffortPreset, ObjectiveKind } from './types';
 
 export interface EffortConfig {
 	preset: EffortPreset;
@@ -45,10 +50,13 @@ export interface EffortConfig {
 	 *  race budgets instead" of a round cap). The climb stops and keeps its best
 	 *  (un-certified) build once the restart's search races exceed this. */
 	climbRaces: number;
-	/** Search races for the whole run (count-gated mode). Absent on the presets,
-	 *  which are time-gated: with it the wall-clock shares fall away and the
-	 *  run stops once `racesRun` has grown by this many. Stage G verification
-	 *  still runs after it, as it does past the time budget. */
+	/** Search races for the whole run (count mode): Stage 0's noise
+	 *  calibration, screening, Stage D and the climb stop at it, and Stage G
+	 *  runs after it as it does past the time budget. One budget covers a
+	 *  multi-scenario run: the apart path splits it evenly, because each
+	 *  scenario's Stage G runs before the next scenario searches. It does not
+	 *  scale with the option count, since the measured careers' median search
+	 *  races differ by 1.035x to 1.093x against the climb budget's 2.075x. */
 	raceBudget?: number;
 	/** Stage G verification seeds: minimum per scenario, then hard cap. */
 	gSeedsMin: number;
@@ -61,8 +69,8 @@ export interface EffortConfig {
 	 *  Only time-bounded runs use it: a race budget needs sequential restarts to
 	 *  stay deterministic. */
 	concurrentRestarts?: boolean;
-	/** Wall-clock guidance in ms (Infinity for untilStopped). The pipeline
-	 *  prefers finishing a stage over hard-cancelling mid-comparison. */
+	/** Wall-clock guidance in ms (Infinity for Until stopped and count mode).
+	 *  The pipeline prefers finishing a stage over hard-cancelling mid-comparison. */
 	timeBudgetMs: number;
 	/** Stage B screening (chart-parity two-round sizes). */
 	screenRound1Seeds: number;
@@ -149,6 +157,31 @@ export const THOROUGH: EffortConfig = {
 	timeBudgetMs: 20 * 60_000, ...SCREEN_COMMON,
 };
 
+/**
+ * Count mode: the three presets with a fixed amount of search instead of a
+ * clock. Calibrated 2026-11-29 at 19 threads over 8 run seeds on two careers:
+ * raceBudget is the larger career's median search races, rounded to 1,000
+ * (Quick, Standard) or to 5,000 (Thorough), and the verify seeds are what those
+ * runs reached. Every other field, climbRaces included, stays the timed preset's.
+ */
+export const QUICK_COUNT: EffortConfig = {
+	...QUICK,
+	raceBudget: 68_000, timeBudgetMs: Infinity, gSeedsMin: 700, gSeedsCap: 800,
+	concurrentRestarts: false,
+};
+
+export const STANDARD_COUNT: EffortConfig = {
+	...STANDARD,
+	raceBudget: 276_000, timeBudgetMs: Infinity, gSeedsMin: 2000, gSeedsCap: 2000,
+	concurrentRestarts: false,
+};
+
+export const THOROUGH_COUNT: EffortConfig = {
+	...THOROUGH,
+	raceBudget: 635_000, timeBudgetMs: Infinity, gSeedsMin: 2000, gSeedsCap: 4000,
+	concurrentRestarts: false,
+};
+
 /** Until stopped: kicks per visit to one starting build before the next start
  *  gets its turn (Thorough's count). The search then loops over the peaks it
  *  reached, so every start is explored before any one of them is kicked again. */
@@ -200,7 +233,16 @@ export function customEffortConfig(c: CustomEffort): EffortConfig {
 	return { ...THOROUGH, preset: 'custom', restarts: starts, timeBudgetMs: minutes > 0 ? minutes * 60_000 : Infinity };
 }
 
-export function effortConfig(preset: EffortPreset, custom: CustomEffort = DEFAULT_CUSTOM): EffortConfig {
+export function effortConfig(preset: EffortPreset, custom: CustomEffort = DEFAULT_CUSTOM, mode: EffortMode = 'timed'): EffortConfig {
+	if (mode === 'count') {
+		// Custom and Until stopped have no count version: they keep their own run.
+		switch (preset) {
+			case 'quick': return QUICK_COUNT;
+			case 'thorough': return THOROUGH_COUNT;
+			case 'standard': return STANDARD_COUNT;
+			default: break;
+		}
+	}
 	switch (preset) {
 		case 'custom': return customEffortConfig(custom);
 		case 'quick': return QUICK;
@@ -208,6 +250,73 @@ export function effortConfig(preset: EffortPreset, custom: CustomEffort = DEFAUL
 		case 'untilStopped': return UNTIL_STOPPED;
 		case 'standard':
 		default: return STANDARD;
+	}
+}
+
+/** Count mode: a race budget and no clock. A timed preset that a caller hands a
+ *  race budget keeps its clock, so this stays false for it. */
+export function isCountEffort(cfg: EffortConfig): boolean {
+	return Number.isFinite(cfg.raceBudget ?? Infinity) && !Number.isFinite(cfg.timeBudgetMs);
+}
+
+/** localStorage key: the pane's Timed / Fixed work choice. */
+export const EFFORT_MODE_STORAGE_KEY = 'umalator_v2_optimizer_effort_mode';
+
+/** The stored mode, Timed for a missing or unrecognised value. */
+export function parseEffortMode(raw: unknown): EffortMode {
+	return raw === 'count' ? 'count' : 'timed';
+}
+
+/** The remembered mode, Timed when storage is missing, disabled or bad. */
+export function loadEffortMode(store?: Pick<Storage, 'getItem'>): EffortMode {
+	try {
+		return parseEffortMode((store ?? globalThis.localStorage)?.getItem?.(EFFORT_MODE_STORAGE_KEY));
+	} catch {
+		return 'timed';
+	}
+}
+
+/** Remember the mode for this browser. Best-effort like the opening book. */
+export function saveEffortMode(mode: EffortMode, store?: Pick<Storage, 'setItem'>): void {
+	try {
+		(store ?? globalThis.localStorage)?.setItem?.(EFFORT_MODE_STORAGE_KEY, mode);
+	} catch {
+		/* storage disabled: the choice lasts for this session */
+	}
+}
+
+/** localStorage key: the pane's races per skill worth (contribSeeds). */
+export const WORTH_RACES_STORAGE_KEY = 'umalator_v2_optimizer_worth_races';
+
+/** Races each worth number rests on when the user has not picked a count. */
+export const DEFAULT_WORTH_RACES = 500;
+
+/** A stored worth count, or DEFAULT_WORTH_RACES when it is missing, not a number or
+ *  outside TUNING_LIMITS. The default is clamped too, so a moved limit cannot leave
+ *  the pane on a value it would refuse to accept. */
+export function parseWorthRaces(raw: unknown): number {
+	const text = typeof raw === 'string' ? raw.trim() : '';
+	const n = text === '' ? NaN : Number(text);
+	const lim = TUNING_LIMITS.contribSeeds;
+	return Number.isFinite(n) && n >= lim.min && n <= lim.max ? n : clampTo(DEFAULT_WORTH_RACES, lim);
+}
+
+/** The remembered worth count, DEFAULT_WORTH_RACES when storage is missing,
+ *  disabled or holds something unreadable. */
+export function loadWorthRaces(store?: Pick<Storage, 'getItem'>): number {
+	try {
+		return parseWorthRaces((store ?? globalThis.localStorage)?.getItem?.(WORTH_RACES_STORAGE_KEY));
+	} catch {
+		return parseWorthRaces(null);
+	}
+}
+
+/** Remember the worth count for this browser. Best-effort like the opening book. */
+export function saveWorthRaces(n: number, store?: Pick<Storage, 'setItem'>): void {
+	try {
+		if (Number.isFinite(n)) (store ?? globalThis.localStorage)?.setItem?.(WORTH_RACES_STORAGE_KEY, String(n));
+	} catch {
+		/* storage disabled: the choice lasts for this session */
 	}
 }
 
@@ -430,7 +539,8 @@ export const CONTRIB_SEEDS = 200;
 /** localStorage key: opening book (Stage A). */
 export const BOOK_STORAGE_KEY = 'umalator_v2_optimizer_book';
 
-/** Defaults the pane pre-selects (plan: default objective P(1st), mean aggregation). */
-export const DEFAULT_OBJECTIVE: ObjectiveKind = 'p1';
+/** Defaults the pane pre-selects. Margin vs winner is the goal every measured
+ *  A/B in the plan uses, so a new run starts on the same one. */
+export const DEFAULT_OBJECTIVE: ObjectiveKind = 'meanLead';
 export const DEFAULT_AGGREGATION: AggregationKind = 'mean';
 export const DEFAULT_EFFORT: EffortPreset = 'standard';

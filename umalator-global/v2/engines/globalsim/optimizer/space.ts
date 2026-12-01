@@ -111,8 +111,15 @@ export function buildSpace(input: SpaceInput): BuildSpace {
 	const options: OptOption[] = [];
 	const seen = new Set<string>([...ownedIds, ...fixedIds]);
 
-	for (const rawId of input.purchasable) {
-		const id = String(rawId);
+	// The option order is part of the search's inputs: the surrogate's training
+	// rows are harvested in this order and its ridge fit is floating-point
+	// sensitive to it, so a run's answer would otherwise inherit how the caller
+	// assembled its list. The pane's Set does exactly that: a career import
+	// re-allows a skill the default uma's pool had dropped (an Oikomi-only skill
+	// under the default Senkou) and appends it at the end, and the Off/Allow
+	// toggle appends too. Sorted ids make the space a function of the set alone.
+	const purchasable = [...input.purchasable].map(id => String(id)).sort();
+	for (const id of purchasable) {
 		if (seen.has(id)) continue; // learned or fixed twice
 		const gid = metaOf[id]?.groupId;
 		if (!gid) { warnings.push(`skill ${id}: no groupId in skill_meta (skipped)`); continue; }

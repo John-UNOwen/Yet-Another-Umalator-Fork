@@ -12,6 +12,7 @@
  */
 
 import { BOOK_STORAGE_KEY } from './config';
+import type { EffortMode, EffortPreset } from './types';
 import { BuildSpace } from './space';
 
 export interface BookEntry {
@@ -21,6 +22,11 @@ export interface BookEntry {
 	value?: number;
 	/** When saved (ms epoch). */
 	savedAt?: number;
+	/** The run that found this build: its effort mode, preset and run seed, so
+	 *  a saved build can be reproduced. */
+	mode?: EffortMode;
+	preset?: EffortPreset;
+	seed?: number;
 }
 
 /** The coarse fingerprint a book is shared across. Distance is bucketed so a

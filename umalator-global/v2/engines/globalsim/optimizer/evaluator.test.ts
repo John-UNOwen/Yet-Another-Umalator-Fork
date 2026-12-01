@@ -537,6 +537,136 @@ test('a seed that keeps failing becomes err after the attempt cap', async t => {
 	evF.dispose();
 	t.end();
 });
+
+/** The real worker, with the geometry fetch of the first `times` prepares
+ *  failing and then working: one chunk lost, the same hole a dead worker
+ *  leaves. */
+function failFirstFactory(times: number): { factory: WorkerFactory; failures: () => number } {
+	let left = times;
+	let failures = 0;
+	return {
+		factory: () => {
+			let closed = false;
+			const listeners: Array<(e: { data: any }) => void> = [];
+			const core = createGlobalsimWorkerCore({
+				postMessage: (m: any) => queueMicrotask(() => { if (!closed) for (const cb of listeners) cb({ data: m }); }),
+				loadWasm: loadPkgFresh,
+				fetchText: (url: string) => {
+					if (left > 0) { left--; failures++; return Promise.reject(new Error('chunk lost')); }
+					return fs.promises.readFile(path.join(geomDir, path.basename(url)), 'utf8');
+				},
+			});
+			return {
+				postMessage: (m: any) => queueMicrotask(() => { if (!closed) core.onMessage(m); }),
+				addEventListener: (type: string, cb: any) => { if (type === 'message') listeners.push(cb); },
+				terminate: () => { closed = true; },
+			};
+		},
+		failures: () => failures,
+	};
+}
+
+test('count-mode batches come back complete when a chunk is lost once', async t => {
+	const req = [{ ns: NS_SEARCH, scenarioIdx: 0, build: base, positions }];
+	// The old contract: a failed job leaves holes for the next ensure pass.
+	// Two failures: the pool requeues a lost chunk once, so one is not a hole.
+	const old = failFirstFactory(2);
+	const evHoles = createEvaluator({ workerFactory: old.factory, threads: 2, space, baseHorse: horse, scenarios, baseSeed: BASE_SEED, skillData: mergedTable });
+	const r1 = await evHoles.ensure(req);
+	t.ok(r1.jobErrors.length > 0, 'the lost chunk is a job error');
+	const holed = evHoles.slots(NS_SEARCH, 0, base.id);
+	t.ok(holed.some(s => s == null), 'a timed run keeps the holes for its next pass');
+	t.equal(evHoles.racesRun(), holed.filter(s => s != null && s !== 'err').length, 'and counts only what came back');
+	evHoles.dispose();
+
+	// Count mode: the same loss is refilled inside the one ensure call, so the
+	// ladder that reads the batch sees every seed.
+	const fresh = failFirstFactory(2);
+	const evFull = createEvaluator({
+		workerFactory: fresh.factory, threads: 2, space, baseHorse: horse, scenarios, baseSeed: BASE_SEED, skillData: mergedTable,
+		completeBatches: true,
+	});
+	const r2 = await evFull.ensure(req);
+	t.ok(r2.jobErrors.length > 0, 'the loss is still reported');
+	const filled = evFull.slots(NS_SEARCH, 0, base.id);
+	t.ok(filled.length === SEEDS && filled.every(s => s != null && s !== 'err'), 'every requested seed is measured');
+	t.equal(evFull.racesRun(), SEEDS, 'and no seed is raced twice');
+	t.ok(fresh.failures() >= 1, 'the failure happened');
+	evFull.dispose();
+	t.end();
+});
+
+// ── per-batch job ids ───────────────────────────────────────────────────────
+
+/** A worker that answers prepares and leaves runs for the test to answer, so a
+ *  stale chunk from an earlier batch can be injected by its job id. */
+function scriptedFactory(): { factory: WorkerFactory; runs: any[]; fire: (m: any) => void } {
+	const runs: any[] = [];
+	let fire: (m: any) => void = () => { /* no worker yet */ };
+	const factory: WorkerFactory = () => {
+		const listeners: Array<(e: { data: any }) => void> = [];
+		const send = (m: any) => queueMicrotask(() => { for (const cb of listeners) cb({ data: m }); });
+		fire = (m: any) => { for (const cb of listeners) cb({ data: m }); };
+		return {
+			postMessage: (m: any) => {
+				if (m && m.type === 'prepare') send({ type: 'prepared', id: m.id, ok: true, held: [m.setupKey], multi: false, pipelined: false });
+				else if (m && m.type === 'run') runs.push(m);
+			},
+			addEventListener: (type: string, cb: any) => { if (type === 'message') listeners.push(cb); },
+			terminate: () => { /* dispose ends the script */ },
+		};
+	};
+	return { factory, runs, fire: (m: any) => fire(m) };
+}
+
+async function until(cond: () => boolean, what: string): Promise<void> {
+	for (let i = 0; i < 5000; i++) {
+		if (cond()) return;
+		await new Promise(r => setTimeout(r, 1));
+	}
+	throw new Error(`timed out waiting for ${what}`);
+}
+
+// A reply can outlive its batch. If a later batch rebuilds the same variant,
+// gate and chunk offset, the ids must still differ, so the pool drops the stale
+// reply instead of crediting its records to the new job.
+test('a stale chunk from an earlier batch is dropped, not credited to the next batch', async t => {
+	const fake = scriptedFactory();
+	const evS = createEvaluator({ workerFactory: fake.factory, threads: 1, space, baseHorse: horse, scenarios, baseSeed: BASE_SEED });
+	const req = [{ ns: NS_SEARCH, scenarioIdx: 0, build: base, positions: [0, 1, 2, 3, 4] }];
+	const slots = () => evS.slots(NS_SEARCH, 0, base.id);
+
+	// Batch 1 loses its only chunk without a dead handle: every position stays a hole.
+	const p1 = evS.ensure(req);
+	await until(() => fake.runs.length === 1, 'the first run message');
+	const first = fake.runs[0];
+	fake.fire({ type: 'chunk', jobId: first.jobId, mode: 'compact', ok: false, dead: false, error: 'lost chunk' });
+	const r1 = await p1;
+	t.equal(r1.jobErrors.length, 1, 'the first batch reports the lost chunk');
+	t.ok(slots().every(v => v === null), 'the first batch measured nothing');
+
+	// Batch 2 asks for the same positions, so the same variant/gate/chunk is rebuilt.
+	const p2 = evS.ensure(req);
+	await until(() => fake.runs.length === 2, 'the second run message');
+	const second = fake.runs[1];
+	t.notEqual(second.jobId, first.jobId, 'the later batch carries a different job id');
+	const seeds = second.seeds as number[];
+
+	// The late duplicate of batch 1 arrives while batch 2's chunk is in flight.
+	fake.fire({ type: 'chunk', jobId: first.jobId, mode: 'compact', ok: true, records: seeds.map(seed => ({ seed, finishOrder: 0 })) });
+	t.ok(slots().every(v => v === null), 'the stale reply is dropped: no slot is credited');
+	fake.fire({ type: 'chunk', jobId: second.jobId, mode: 'compact', ok: true, records: seeds.map(seed => ({ seed, finishOrder: 4 })) });
+	const r2 = await p2;
+	t.deepEqual(r2.jobErrors, [], 'the retried batch is clean');
+	const values = slots();
+	t.ok(values.length === seeds.length && values.every(v => v != null && v !== 'err' && v.win === 0 && v.placing === 5),
+		'the slots hold the current batch records, not the stale winner');
+	t.equal(evS.racesRun(), seeds.length, 'records equal races');
+	t.equal(evS.poolTiming().records, seeds.length, 'only the current batch reply reached the ledger');
+	evS.dispose();
+	t.end();
+});
+
 // ── device-lane foreground shape ────────────────────────────────────────────
 
 /** Worker factory that records the run messages each worker receives. */

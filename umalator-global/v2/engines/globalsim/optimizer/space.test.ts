@@ -166,6 +166,23 @@ test('locks: locked skills are SIMULATED (fixedIds), lock their whole group', t 
 	return t.end();
 });
 
+test('buildSpace: option order is canonical, not the caller list order', t => {
+	const { a, b } = pickTwoGroups();
+	const { low, high } = pickChain();
+	const ids = [...new Set([a, b, low, high])];
+	t.ok(ids.length >= 3, `picked ${ids.length} distinct options`);
+	const mk = (purchasable: string[]) => buildSpace({ purchasable, ownedByGroup: new Map(), fixedIds: [], hints: new Map(), budget: 100000 });
+	const forward = mk(ids);
+	// A pane-shaped history: the last picked skill is re-allowed after a drop.
+	const rotated = mk([...ids.slice(1), ids[0]]);
+	t.equal(forward.error, undefined, 'space built');
+	t.deepEqual(forward.options.map(o => o.id), rotated.options.map(o => o.id), 'option order does not follow the caller list');
+	t.deepEqual(forward.options.map(o => o.id), [...ids].sort(), 'options ascend by id');
+	t.deepEqual([...rotated.groups.keys()], [...forward.groups.keys()], 'group order follows the options');
+	t.deepEqual(rotated.options.map(o => o.cost), forward.options.map(o => o.cost), 'costs unchanged by the order');
+	return t.end();
+});
+
 test('identity / cost / feasibility invariants', t => {
 	const { a, b } = pickTwoGroups();
 	const space = buildSpace({ purchasable: [a, b], ownedByGroup: new Map(), fixedIds: [], hints: new Map(), budget: 10000 });
