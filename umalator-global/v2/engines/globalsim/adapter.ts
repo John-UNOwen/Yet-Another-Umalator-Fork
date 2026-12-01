@@ -125,6 +125,9 @@ export interface GlobalSimRunner {
 	mood: number;
 	gateIndex: number;
 	skills: GlobalSimSkillEntry[];
+	/** Scaling inputs of the fan- and win-scaled scenario skills (CAREER_FANS, CAREER_WINS). */
+	fans: number;
+	careerWins: number;
 }
 
 /** The merged race request (profile keys + race keys), ready for PreparedRace.
@@ -246,12 +249,24 @@ export function canonicalSkillOrder(ids: readonly string[]): string[] {
 }
 
 /**
- * Trainable skills are modelled at the level they would be bought at. HorseState
- * stores a level only for the unique skill, and the engine scales an effect by
- * level with a different table per category, so measuring at level 1 understates
- * every skill and shifts rankings between effect categories.
+ * The level every skill other than the unique races at. The game only levels the
+ * unique skill (by stars); bought and inherited skills have no level, which is the
+ * engine's level 1 (multiplier 1.00 in every effect category).
  */
-export const MEASURED_SKILL_LEVEL = 3;
+export const MEASURED_SKILL_LEVEL = 1;
+
+/**
+ * A finished career's fan count and win count. A few scenario skills scale by them
+ * instead of by level: valueUsage 12 by fans (I Wanna Win with You, On the Way to
+ * Our Dream) and 10 by career wins (Radiant Star, Glittering Star), each from ×0.8
+ * to ×1.2 (race_solver_builder.rs, tiers at 20k/50k/100k/160k fans and 6/14/18/25
+ * wins). HorseState records neither, and the engine reads a missing one as 0, the
+ * ×0.8 floor. Both sit in the top tier, the ×1.2 skill_data.json has always assumed
+ * for these skills. Nothing else in the engine reads them. The third tiered kind,
+ * Burning/Ignited Spirit's team stat total, is pinned to its top tier in skills.ts.
+ */
+export const CAREER_FANS = 160000;
+export const CAREER_WINS = 25;
 
 /** Highest unique skill level the app offers (the unique chip's max, storage.ts and career import clamp). */
 export const MAX_UNIQUE_LV = 6;
@@ -347,6 +362,8 @@ export function toGlobalSimRunner(
 			mood,
 			gateIndex,
 			skills: skillEntries,
+			fans: CAREER_FANS,
+			careerWins: CAREER_WINS,
 		},
 	};
 }

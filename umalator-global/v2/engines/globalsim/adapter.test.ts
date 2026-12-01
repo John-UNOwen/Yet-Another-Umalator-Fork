@@ -152,16 +152,18 @@ test('unique skill resolved with uniqueLv + isUnique; trainable skills at MEASUR
 	if (res.ok === false) return t.end();
 	const expected = [
 		{ skillId: '100221', level: 2, isUnique: true },   // unique group 10022 sorts first, uniqueLv wins
-		{ skillId: '201251', level: 3, isUnique: false },  // group 20125, MEASURED_SKILL_LEVEL
-		{ skillId: '202171', level: 3, isUnique: false },  // group 20217, MEASURED_SKILL_LEVEL
+		{ skillId: '201251', level: 1, isUnique: false },  // group 20125, MEASURED_SKILL_LEVEL
+		{ skillId: '202171', level: 1, isUnique: false },  // group 20217, MEASURED_SKILL_LEVEL
 	];
 	t.deepEqual(res.value.skills, expected, 'unique level + canonical groupId order');
+	t.equal(res.value.fans, 160000, 'fans in the top tier of the fan-scaled scenario skills');
+	t.equal(res.value.careerWins, 25, 'career wins in the top tier of the win-scaled scenario skills');
 
 	// Same outfit at 2 stars: no unique skill, so every entry is trainable.
 	const h2 = h.set('starCount', 2 as const);
 	const res2 = toGlobalSimRunner(h2, 0);
 	t.ok(res2.ok);
-	if (res2.ok === true) t.deepEqual(res2.value.skills.map(s => s.level), [3, 3, 3], 'no unique → all trainable');
+	if (res2.ok === true) t.deepEqual(res2.value.skills.map(s => s.level), [1, 1, 1], 'no unique → all trainable');
 	t.end();
 });
 

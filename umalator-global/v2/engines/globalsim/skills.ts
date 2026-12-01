@@ -31,10 +31,34 @@ const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 
 let pending: Promise<SkillTable | null> | null = null;
 
+/** The engine's top tier factor for its stat-, win- and fan-scaled skills (race_solver_builder.rs). */
+export const TOP_TIER_FACTOR = 1.2000000476837158;
+
+/**
+ * Burning Spirit and Ignited Spirit (valueUsage 3-7) scale with their Aoharu team's total
+ * of one stat, ×0.8 to ×1.2. The engine sums that total from the runners sharing a teamId
+ * and has no request field for it, so the app races these skills in their top tier: the
+ * effect becomes a plain one (valueUsage 1) at ×1.2. Fans and career wins, which the other
+ * tiered skills read, are request fields instead (CAREER_FANS, CAREER_WINS in adapter.ts).
+ */
+export function pinTeamStatSkills(table: Record<string, any>): Record<string, any> {
+	for (const def of Object.values(table)) {
+		for (const alt of def?.alternatives ?? []) {
+			for (const ef of alt?.effects ?? []) {
+				if (ef.valueUsage >= 3 && ef.valueUsage <= 7) {
+					ef.valueUsage = 1;
+					ef.modifier *= TOP_TIER_FACTOR;
+				}
+			}
+		}
+	}
+	return table;
+}
+
 async function fetchTableOnce(): Promise<SkillTable> {
 	const r = await fetch(`${BASE_PATH}/globalsim/skills.json`);
 	if (!r.ok) throw new Error(`HTTP ${r.status}`);
-	const table = (await r.json()) as Record<string, unknown>;
+	const table = pinTeamStatSkills((await r.json()) as Record<string, unknown>);
 	return { ids: new Set(Object.keys(table)), defs: table };
 }
 

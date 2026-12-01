@@ -154,3 +154,19 @@ test('skill table fetch retries transient failures with capped backoff', async (
 	}
 	t.end();
 });
+
+test('team-stat skills are pinned to their top tier, other effects untouched', async (t) => {
+	const { pinTeamStatSkills, TOP_TIER_FACTOR } = await import('./skills');
+	const table: Record<string, any> = {
+		'210011': { alternatives: [{ effects: [{ type: 27, valueUsage: 3, modifier: 3500 }] }] },
+		'210052': { alternatives: [{ effects: [{ type: 27, valueUsage: 7, modifier: 1500 }] }] },
+		'210071': { alternatives: [{ effects: [{ type: 27, valueUsage: 12, modifier: 3500 }] }] },
+		'201251': { alternatives: [{ effects: [{ type: 27, valueUsage: 1, modifier: 2500 }] }] },
+	};
+	pinTeamStatSkills(table);
+	t.deepEqual(table['210011'].alternatives[0].effects[0], { type: 27, valueUsage: 1, modifier: 3500 * TOP_TIER_FACTOR }, 'usage 3 becomes a plain effect at ×1.2');
+	t.deepEqual(table['210052'].alternatives[0].effects[0], { type: 27, valueUsage: 1, modifier: 1500 * TOP_TIER_FACTOR }, 'usage 7 too');
+	t.deepEqual(table['210071'].alternatives[0].effects[0], { type: 27, valueUsage: 12, modifier: 3500 }, 'fan-scaled skill left to the request');
+	t.deepEqual(table['201251'].alternatives[0].effects[0], { type: 27, valueUsage: 1, modifier: 2500 }, 'ordinary skill untouched');
+	t.end();
+});
