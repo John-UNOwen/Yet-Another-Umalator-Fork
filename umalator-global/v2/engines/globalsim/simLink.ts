@@ -19,8 +19,11 @@
  *                        ack=1 (set only after full dispatch), so an
  *                        aborted/dropped response is redelivered — results
  *                        windows are never lost.
- *   worker crash       → child exit pushes {type:'__died'} OR transport loss →
- *                        ONE 'error' event per worker (pool then recreates)
+ *   worker crash       → child exit pushes {type:'__died'}, and that message
+ *                        alone declares a session dead. A failed request is
+ *                        retried first (a poll for about 3 s, a message once):
+ *                        only a server that stays unreachable surfaces as ONE
+ *                        'error' event per worker, and the error names why.
  *   terminate()        → unwatch + DELETE (child killed server-side)
  */
 
@@ -178,6 +181,35 @@ function simHdrs(token: string): Record<string, string> {
 	return h;
 }
 
+/** Retry delays for a failed multiplex poll, in order. Five retries is about
+ *  three seconds of transport trouble before the sessions are given up. */
+const POLL_RETRY_DELAYS_MS = [100, 250, 500, 1000, 2000];
+/** Delay before re-sending a message whose request failed on the wire. */
+const POST_RETRY_MS = 100;
+
+/** A fetch rejection as one line. undici reports the socket error in `cause`,
+ *  and chrome's TypeError only carries it there too. */
+function transportReason(e: any): string {
+	const parts: string[] = [];
+	if (typeof e?.name === 'string' && e.name !== 'Error') parts.push(e.name);
+	if (typeof e?.message === 'string' && e.message) parts.push(e.message);
+	const cause = e?.cause;
+	if (cause && typeof cause === 'object') {
+		const code = typeof cause.code === 'string' ? cause.code : '';
+		const message = typeof cause.message === 'string' ? cause.message : '';
+		if (code || message) parts.push([code, message].filter(Boolean).join(' '));
+	}
+	return parts.join(': ') || 'transport error';
+}
+
+/** setTimeout as a promise, unref'd so a retry wait never holds node open. */
+function delayMs(ms: number): Promise<void> {
+	return new Promise<void>((resolve) => {
+		const t = setTimeout(resolve, ms);
+		(t as { unref?: () => void }).unref?.();
+	});
+}
+
 /** One long-poll feed for every session against one base+token (≤6-socket cap). */
 class SimMux {
 	private static instances = new Map<string, SimMux>();
@@ -196,6 +228,8 @@ class SimMux {
 	// poll's ack=1 let the server drop that window. A response lost to an
 	// abort/drop leaves this false, so the server redelivers the window.
 	private ackNext = false;
+	/** Polls that failed in a row. A completed poll resets it. */
+	private pollFailures = 0;
 
 	private constructor(private readonly base: string, private readonly token: string) {}
 
@@ -223,13 +257,20 @@ class SimMux {
 			try {
 				const ids = [...this.handlers.keys()].join(',');
 				const res = await fetch(`${this.base}/multiplex?ids=${encodeURIComponent(ids)}${ack ? '&ack=1' : ''}`, simInit(this.base, { headers: simHdrs(this.token), signal: ac.signal }));
-				if (!res.ok) { this.failAll(`http ${res.status}`); return; }
+				if (!res.ok) {
+					if (await this.retryPoll(`http ${res.status}`)) continue;
+					this.failAll(`http ${res.status}`);
+					return;
+				}
 				got = (await res.json() as any).msgs ?? [];
 			} catch (e: any) {
 				if (e?.name === 'AbortError') continue;   // id set changed → immediate re-GET (the unacked window is redelivered)
-				this.failAll(String(e?.message || e));
+				const reason = transportReason(e);
+				if (await this.retryPoll(reason)) continue;
+				this.failAll(reason);
 				return;
 			}
+			this.pollFailures = 0;
 			for (const { s, m } of got) {
 				const h = this.handlers.get(s);
 				if (m && m.type === '__died') this.handlers.delete(s);
@@ -240,12 +281,28 @@ class SimMux {
 		this.running = false;
 	}
 
-	/** Transport death: every watched session behaves like a dead worker. */
-	private failAll(_reason: string): void {
+	/** Wait out a failed poll. A dropped socket is not a dead session: the
+	 *  server reports a dead child on this same feed, and the retry carries no
+	 *  ack, so the unacked window is redelivered. False once the budget is
+	 *  spent. */
+	private async retryPoll(_reason: string): Promise<boolean> {
+		const delay = POLL_RETRY_DELAYS_MS[this.pollFailures];
+		if (delay === undefined) return false;
+		this.pollFailures++;
+		await delayMs(delay);
+		return true;
+	}
+
+	/** The transport stayed down through every retry: no session can be
+	 *  watched. Callers treat this like a dead worker, so the error names the
+	 *  transport failure instead of a bare "died". */
+	private failAll(reason: string): void {
 		const hs = [...this.handlers.values()];
 		this.handlers.clear();
 		this.running = false;
-		for (const h of hs) { try { h({ type: '__died' }); } catch { /* caller */ } }
+		this.pollFailures = 0;
+		const why = `sim server multiplex poll failed: ${reason}`;
+		for (const h of hs) { try { h({ type: '__died', reason: why }); } catch { /* caller */ } }
 	}
 }
 
@@ -266,6 +323,9 @@ export class SimWorker implements WorkerLike {
 	private closed = false;
 	private failed = false;
 	private readonly sendAc = new AbortController();
+	/** Message sequence for this session. A retried POST repeats its number and
+	 *  the server drops the repeat, so a lost response cannot race a chunk twice. */
+	private sendSeq = 0;
 	private readonly mux: SimMux;
 
 	/** engine pins the session's backend (pool gpuFallback rerun lane uses 'native');
@@ -279,7 +339,7 @@ export class SimWorker implements WorkerLike {
 		this.ready = this.opening.then(() => undefined, () => undefined);
 		void this.opening.then(
 			(sid) => this.mux.watch(sid, (m) => this.deliver(m)),
-			(e: any) => this.fail(`sim server unreachable: ${String(e?.message || e)}`),
+			(e: any) => this.fail(`sim server unreachable: ${transportReason(e)}`),
 		);
 	}
 
@@ -302,7 +362,12 @@ export class SimWorker implements WorkerLike {
 
 	private deliver(m: any): void {
 		if (this.closed) return;
-		if (m && m.type === '__died') { this.fail('sim worker died'); return; }
+		if (m && m.type === '__died') {
+			// The server says this session is gone. A poll's own transport
+			// failure carries a reason instead of arriving here.
+			this.fail(typeof m.reason === 'string' && m.reason ? m.reason : 'sim worker died');
+			return;
+		}
 		for (const cb of this.msgCbs) { try { cb({ data: m }); } catch { /* caller */ } }
 	}
 
@@ -318,15 +383,32 @@ export class SimWorker implements WorkerLike {
 			catch { /* opening's rejection already failed this worker */ return; }
 			while (this.queue.length > 0 && !this.closed) {
 				const m = this.queue.shift();
+				const seq = ++this.sendSeq;
 				try {
-					const res = await fetch(`${this.base}/session/${id}/msg`, simInit(this.base, { method: 'POST', headers: simHdrs(this.token), body: JSON.stringify(m), signal: this.sendAc.signal }));
+					const res = await this.sendMsg(id, m, seq);
 					if (!res.ok && res.status !== 410) { this.fail(`sim server msg failed: http ${res.status}`); return; }
-				} catch {
+				} catch (e: any) {
 					if (this.closed) return;
-					this.fail('sim server unreachable');
+					this.fail(`sim server unreachable: ${transportReason(e)}`);
 					return;
 				}
 			}
+		});
+	}
+
+	/** One message POST, retried once when the transport fails. The retry repeats
+	 *  the message number and the server drops the repeat, so a lost response
+	 *  cannot race the same run twice. A message whose first copy never arrived
+	 *  is still delivered, because its number is the next one. */
+	private sendMsg(id: string, m: unknown, seq: number): Promise<Response> {
+		const send = (): Promise<Response> => fetch(`${this.base}/session/${id}/msg?seq=${seq}`, simInit(this.base, {
+			method: 'POST', headers: simHdrs(this.token), body: JSON.stringify(m), signal: this.sendAc.signal,
+		}));
+		return send().catch(async (e: any) => {
+			if (this.closed || e?.name === 'AbortError') throw e;
+			await delayMs(POST_RETRY_MS);
+			if (this.closed) throw e;
+			return send();
 		});
 	}
 

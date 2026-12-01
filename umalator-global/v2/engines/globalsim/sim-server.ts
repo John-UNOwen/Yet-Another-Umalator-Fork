@@ -201,6 +201,9 @@ interface Session {
 	sent: number;
 	waiter: Waiter | null;
 	lastSeen: number;
+	/** Highest message sequence accepted from the client. A retried POST repeats
+	 *  its number, so the repeat is dropped instead of racing the chunk twice. */
+	msgSeq: number;
 	dead: boolean;
 	/** Run messages this session has received (one facade launch per message
 	 *  on the gpu backend). Logged so a chart run's lane use is visible. */
@@ -303,6 +306,15 @@ export function pickRotationBackend(
 	const cpus = backends.filter(b => b !== 'gpu');
 	if (cpus.length === 0) return { backend: 'wasm', turn };
 	return { backend: cpus[turn % cpus.length], turn: turn + 1 };
+}
+
+/**
+ * True when a message POST repeats a sequence the session already accepted.
+ * The client's send chain is strictly sequential per session, so one high-water
+ * mark is enough: a retry can only repeat the last number it sent.
+ */
+export function isRepeatMsgSeq(lastSeq: number, seq: number): boolean {
+	return Number.isInteger(seq) && seq > 0 && seq <= lastSeq;
 }
 
 function masterMain(): void {
@@ -442,7 +454,7 @@ function masterMain(): void {
 			console.error('fork failed:', e?.message || e);
 			return null;
 		}
-		const s: Session = { id, child, backend, out: [], sent: 0, waiter: null, lastSeen: Date.now(), dead: false };
+		const s: Session = { id, child, backend, out: [], sent: 0, waiter: null, lastSeen: Date.now(), msgSeq: 0, dead: false };
 		child.on('message', (env: any) => { s.out.push(env && env.m ? env.m : env); flush(s); });
 		child.on('exit', () => {
 			if (!s.dead) {
@@ -527,6 +539,10 @@ function masterMain(): void {
 			}
 			if (p === '/multiplex' && req.method === 'GET') {
 				const idset = new Set((url.searchParams.get('ids') ?? '').split(',').filter(x => /^\d+$/.test(x)));
+				// A poll is contact: the client is watching these sessions, so a
+				// quiet lane must not be reaped mid-run by the idle GC.
+				const polledAt = Date.now();
+				for (const id of idset) { const s = sessions.get(id); if (s) s.lastSeen = polledAt; }
 				// ack=1 → the client dispatched the previous response in full:
 				// commit its in-flight window before snapshotting the next one.
 				const acked = url.searchParams.get('ack') === '1';
@@ -559,6 +575,14 @@ function masterMain(): void {
 					const body = await readBody(req);
 					let msg: unknown;
 					try { msg = JSON.parse(body); } catch { json(res, 400, { error: 'invalid JSON' }); return; }
+					// A retried POST repeats its sequence number: the first copy was
+					// already forwarded, so answering the repeat is a no-op. Without
+					// this a lost response would race the same chunk a second time.
+					const seq = Number(url.searchParams.get('seq'));
+					if (Number.isInteger(seq) && seq > 0) {
+						if (isRepeatMsgSeq(s.msgSeq, seq)) { json(res, 202, { ok: true, duplicate: true }); return; }
+						s.msgSeq = seq;
+					}
 					if (s.backend === 'gpu' && (msg as any)?.type === 'run') {
 						s.gpuLaunches = (s.gpuLaunches ?? 0) + 1;
 						console.log(`[sim-server] gpu launch ${s.gpuLaunches} on session ${s.id}`);
@@ -613,6 +637,10 @@ function masterMain(): void {
 		}
 	}, 30_000).unref();
 
+	// The client decides when a connection is done. A keep-alive close here can
+	// cross a client about to reuse the socket, which loses that request, and a
+	// held /multiplex poll outlives the default 5 s.
+	server.keepAliveTimeout = 0;
 	server.listen(port, host, () => {
 		const real = (server.address() as any).port;
 		console.log(`sim-server listening on http://${host}:${real} (cores: ${os.cpus().length}${token ? ', token required' : ''}${lan ? ', LAN BIND — keep the token set!' : ''})`);

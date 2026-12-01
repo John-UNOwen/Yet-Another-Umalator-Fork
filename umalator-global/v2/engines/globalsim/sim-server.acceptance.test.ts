@@ -6,7 +6,12 @@
  *      bit-identical to the same run through the in-process bridge factory —
  *      the whole point of the server reusing workerCore,
  *  (c) a dead server-side child surfaces to the pool as a worker 'error'
- *      (via the __died control message) — proven against a fake transport.
+ *      (via the __died control message), proven against a fake transport,
+ *  (d) a transport failure is not a dead session: a dropped mux poll is
+ *      retried and a dropped message POST is re-sent, while a poll that stays
+ *      down reports its reason once,
+ *  (e) a POST whose response is lost is delivered once: the retry repeats its
+ *      message number and the server drops the repeat.
  *
  * The master is spawned as a real child process on an ephemeral port
  * (port=0 → the listening line reports it) and killed by PID at the end.
@@ -31,6 +36,7 @@ import { runGlobalsimCompare } from './compare';
 import type { WorkerFactory } from './pool';
 import { createGlobalsimWorkerCore, WasmApi } from './workerCore';
 import { SimWorker, pingSimServer } from './simLink';
+import { isRepeatMsgSeq } from './sim-server';
 
 const REPO = path.resolve(__dirname, '..', '..', '..', '..');
 const SERVER = path.join(__dirname, 'sim-server.ts');
@@ -146,6 +152,219 @@ test('compare through the sim server is bit-identical to the in-process bridge',
 		const sortCopy = (xs: number[]) => [...xs].sort((x, y) => x - y);
 		assert.deepEqual(sortCopy(viaServer.results), sortCopy(viaBridge.results));
 		assert.deepEqual(a.methodCounts, b.methodCounts);
+	} finally { stop(proc); }
+});
+
+const readBody = (req: http.IncomingMessage): Promise<string> =>
+	new Promise<string>((r) => { let s = ''; req.on('data', (c) => s += c); req.on('end', () => r(s)); });
+
+const waitFor = async (what: string, pred: () => boolean, ms = 5000): Promise<void> => {
+	const until = Date.now() + ms;
+	while (!pred()) {
+		if (Date.now() > until) throw new Error(`timed out waiting for ${what}`);
+		await new Promise((r) => setTimeout(r, 10));
+	}
+};
+
+/**
+ * A fake master whose mux socket and message POSTs can be broken on cue, the
+ * way a lost keep-alive connection breaks them on a loaded machine. One
+ * session per POST /session, replies queued until a poll arrives, and the same
+ * message-sequence rule the real server applies.
+ */
+function fakeMaster() {
+	let sessions = 0;
+	let posts = 0;
+	let polls = 0;
+	let accepted = 0;     // message POSTs forwarded, i.e. replies queued
+	let failPolls = 0;    // answer this many /multiplex with 500
+	let dropPosts = 0;    // drop this many message POSTs before accepting them
+	let dropResponses = 0; // accept and forward, then drop the response
+	const lastSeq = new Map<string, number>();
+	const queues = new Map<string, any[]>();
+	const held: Array<{ ids: string[]; res: http.ServerResponse }> = [];
+
+	/** Take the ids' queued messages, as the real server's ack window does. */
+	const take = (ids: string[]): any[] => {
+		const out: any[] = [];
+		for (const id of ids) {
+			for (const m of queues.get(id) ?? []) out.push({ s: id, m });
+			queues.set(id, []);
+		}
+		return out;
+	};
+	const flushHeld = (): void => {
+		for (let i = 0; i < held.length; i++) {
+			const h = held[i];
+			const out = take(h.ids);
+			if (!out.length) continue;
+			held.splice(i, 1); i--;
+			h.res.end(JSON.stringify({ msgs: out }));
+		}
+	};
+	const queue = (sid: string, m: any): void => {
+		const q = queues.get(sid);
+		if (!q) return;
+		q.push(m);
+		flushHeld();
+	};
+	const server = http.createServer(async (req, res) => {
+		const p = (req.url ?? '').split('?')[0].replace(/\/+$/, '');
+		if (p === '/session' && req.method === 'POST') {
+			sessions++;
+			queues.set(String(sessions), []);
+			lastSeq.set(String(sessions), 0);
+			res.end(JSON.stringify({ sessionId: String(sessions) })); return;
+		}
+		const msg = /^\/session\/(\d+)\/msg$/.exec(p);
+		if (msg && req.method === 'POST') {
+			posts++;
+			if (dropPosts > 0) { dropPosts--; req.socket.destroy(); return; }
+			const seq = Number(new URL(req.url ?? '/', 'http://x').searchParams.get('seq'));
+			if (Number.isInteger(seq) && seq > 0) {
+				if (isRepeatMsgSeq(lastSeq.get(msg[1]) ?? 0, seq)) { res.statusCode = 202; res.end('{"duplicate":true}'); return; }
+				lastSeq.set(msg[1], seq);
+			}
+			const body = await readBody(req);
+			const m = JSON.parse(body);
+			accepted++;
+			if (m.type === 'prepare') queue(msg[1], { type: 'prepared', id: m.id, setupKey: m.setupKey, ok: true });
+			if (m.type === 'run') {
+				queue(msg[1], {
+					type: 'chunk', jobId: m.jobId, mode: m.mode, ok: true,
+					records: m.seeds.map((seed: number) => ({ seed, finishTimeRaw: 10, finishOrder: 0 })),
+				});
+			}
+			if (dropResponses > 0) { dropResponses--; req.socket.destroy(); return; }
+			res.statusCode = 202; res.end('{}'); return;
+		}
+		if (p === '/multiplex') {
+			polls++;
+			if (failPolls > 0) { failPolls--; res.statusCode = 500; res.end('{}'); return; }
+			const ids = new URL(req.url ?? '/', 'http://x').searchParams.get('ids')?.split(',').filter(Boolean) ?? [];
+			const out = take(ids);
+			if (out.length) { res.end(JSON.stringify({ msgs: out })); return; }
+			held.push({ ids, res }); return;
+		}
+		if (/^\/session\/\d+$/.test(p) && req.method === 'DELETE') { res.statusCode = 202; res.end('{}'); return; }
+		res.statusCode = 404; res.end('{}');
+	});
+	return {
+		server,
+		url: async (): Promise<string> => {
+			await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+			return `http://127.0.0.1:${(server.address() as any).port}`;
+		},
+		queue,
+		/** Break the socket of the poll the server is holding, as a server that
+		 *  closes an idle connection does. */
+		dropHeldPoll(): void { const h = held.shift(); if (h) h.res.destroy(); },
+		setFailPolls(n: number): void { failPolls = n; },
+		setDropPosts(n: number): void { dropPosts = n; },
+		setDropResponses(n: number): void { dropResponses = n; },
+		status: () => ({ sessions, posts, accepted, polls, held: held.length }),
+		close: () => new Promise<void>((r) => { for (const h of held.splice(0)) h.res.destroy(); server.closeAllConnections(); server.close(() => r()); }),
+	};
+}
+
+test('a dropped multiplex poll is retried, so the sessions stay alive', async () => {
+	const master = fakeMaster();
+	const url = await master.url();
+	const w = new SimWorker(url);
+	const errors: unknown[] = [];
+	const got: any[] = [];
+	w.addEventListener('error', (e) => errors.push(e));
+	w.addEventListener('message', (e) => got.push(e.data));
+	try {
+		await w.ready;
+		await waitFor('a held poll', () => master.status().held === 1);
+		master.dropHeldPoll();
+		master.queue('1', { type: 'chunk', jobId: 'j1', mode: 'compact', ok: true, records: [{ seed: 1 }] });
+		await waitFor('the chunk after the retry', () => got.length === 1);
+		assert.deepEqual(errors, [], 'a transport hiccup is not a dead session');
+		assert.equal(got[0].jobId, 'j1');
+		assert.ok(master.status().polls >= 2, 'the poll was re-established');
+	} finally { w.terminate(); await master.close(); }
+});
+
+test('a poll that stays down reports the transport reason once', async () => {
+	const master = fakeMaster();
+	const url = await master.url();
+	master.setFailPolls(Number.MAX_SAFE_INTEGER);
+	const w = new SimWorker(url);
+	const errors: unknown[] = [];
+	w.addEventListener('error', (e) => errors.push(e));
+	try {
+		await w.ready;
+		await waitFor('the poll to give up', () => errors.length > 0, 10_000);
+		assert.equal(errors.length, 1, 'one error per worker');
+		const reason = String(errors[0]);
+		assert.match(reason, /multiplex poll failed/);
+		assert.match(reason, /http 500/);
+		assert.ok(master.status().polls >= 6, `expected the retries to be spent, saw ${master.status().polls} polls`);
+	} finally { w.terminate(); await master.close(); }
+});
+
+test('a message POST whose socket drops is retried, not reported dead', async () => {
+	const master = fakeMaster();
+	const url = await master.url();
+	const w = new SimWorker(url);
+	const errors: unknown[] = [];
+	const got: any[] = [];
+	w.addEventListener('error', (e) => errors.push(e));
+	w.addEventListener('message', (e) => got.push(e.data));
+	try {
+		await w.ready;
+		master.setDropPosts(1);
+		w.postMessage({ type: 'prepare', id: 'j1', setupKey: 's1', request: {} });
+		await waitFor('the prepared reply', () => got.some((m) => m.type === 'prepared'));
+		assert.deepEqual(errors, [], 'a lost message socket is not a dead session');
+		assert.equal(master.status().sessions, 1, 'the session was not reopened');
+		assert.equal(master.status().posts, 2, 'the message was sent twice');
+	} finally { w.terminate(); await master.close(); }
+});
+
+test('a message POST whose response is lost is delivered once', async () => {
+	const master = fakeMaster();
+	const url = await master.url();
+	const w = new SimWorker(url);
+	const errors: unknown[] = [];
+	const got: any[] = [];
+	w.addEventListener('error', (e) => errors.push(e));
+	w.addEventListener('message', (e) => got.push(e.data));
+	try {
+		await w.ready;
+		// The prepare reaches the server and its reply is queued, then the
+		// response socket dies: the client cannot tell whether it was accepted.
+		master.setDropResponses(1);
+		w.postMessage({ type: 'prepare', id: 'j1', setupKey: 's1', request: {} });
+		w.postMessage({ type: 'run', jobId: 'j1', seeds: [1, 2, 3], mode: 'compact' });
+		await waitFor('the chunk', () => got.some((m) => m.type === 'chunk'));
+		await new Promise((r) => setTimeout(r, 250));   // room for a duplicate
+		assert.deepEqual(errors, [], 'a lost response is not a dead session');
+		assert.equal(master.status().posts, 3, 'the prepare was sent twice');
+		assert.equal(master.status().accepted, 2, 'the repeat was dropped, not raced again');
+		assert.equal(got.filter((m) => m.type === 'prepared').length, 1, 'one prepared reply');
+		assert.equal(got.filter((m) => m.type === 'chunk').length, 1, 'one chunk reply');
+	} finally { w.terminate(); await master.close(); }
+});
+
+test('the server drops a repeated message sequence', async () => {
+	const { proc, url } = await spawnMaster([]);
+	try {
+		const open = await fetch(`${url}/session`, { method: 'POST', body: '{}' });
+		const { sessionId } = await open.json() as any;
+		const post = (seq: number) => fetch(`${url}/session/${sessionId}/msg?seq=${seq}`, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ type: 'skillData', skillData: mergedTable }),
+		});
+		const first = await (await post(1)).json() as any;
+		const repeat = await (await post(1)).json() as any;
+		const next = await (await post(2)).json() as any;
+		assert.equal(first.duplicate, undefined, 'the first message is accepted');
+		assert.equal(repeat.duplicate, true, 'the repeat is answered without forwarding');
+		assert.equal(next.duplicate, undefined, 'the next message is accepted');
 	} finally { stop(proc); }
 });
 
