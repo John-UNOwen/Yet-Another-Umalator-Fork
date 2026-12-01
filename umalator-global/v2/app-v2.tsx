@@ -80,6 +80,7 @@ import { loadGlobalsimSkillTable } from "./engines/globalsim/skills";
 import { loadGlobalsimCourseIds } from "./engines/globalsim/courses";
 import { runGlobalsimCompare } from "./engines/globalsim/compare";
 import { runGlobalsimSkillChart, withSkillSwappedIn } from "./engines/globalsim/chart";
+import { isEvolvedSkill } from "./evolved-skills";
 import { useUpdateCheck, UpdateBanner } from "./update-check";
 
 // Races behind one skill row's track view: enough for stable min/max/median
@@ -123,7 +124,9 @@ import { RaceImportModal, RaceTeamChoice } from "./race-import-modal";
 import {
   TeamPreset, loadTeamPresets, saveTeamPresets, isTeamId, teamFieldId, teamToMobPreset,
   parseTeamData, sameRunners, newTeamId, uniqueName, isBuiltinField, fieldGate, TEAM_STORAGE_KEY,
+  activeTeamTags, teamTagsProblem, mobRunnerToUma,
 } from "./team-presets";
+import type { CompareRoster } from "./compare-details";
 import { MobileNav, MobileView } from "./mobile-nav";
 import {
   loadSession,
@@ -465,10 +468,17 @@ function App() {
   // Collapsible "Advanced" strip in the header (threads / sim server / notices).
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [globalsimGate, setGlobalsimGate] = useState<number | "auto">(savedField.gate ?? "auto");
-  // Compare field layout: 'mob' isolates each build against 8 mobs; 'h2h'
-  // races both umas together against 7 mobs (mirrored gate pairs). Compare
-  // only — the skill chart always uses the mob layout.
-  const [globalsimLayout, setGlobalsimLayout] = useState<"mob" | "h2h">(savedField.layout ?? "mob");
+  // Compare field layout: 'team' races the field as 3 teams of 3; 'mob'
+  // isolates each build against 8 mobs; 'h2h' races both umas together
+  // against 7 mobs (mirrored gate pairs). Compare only: the skill chart and
+  // the optimizer always use the mob layout.
+  const [globalsimLayout, setGlobalsimLayout] = useState<"team" | "mob" | "h2h">(savedField.layout ?? "mob");
+  // Team layout: the field's teams (the grid rows with a random gate, the
+  // field's own tags with a fixed one) and why they can't race, if so.
+  const teamTags = useMemo(() => activeTeamTags(activeTeam, globalsimGate !== "auto"), [activeTeam, globalsimGate]);
+  const teamProblem = useMemo(() => teamTagsProblem(teamTags), [teamTags]);
+  // Who raced the Compare on screen, for the results' runner details.
+  const [compareRoster, setCompareRoster] = useState<CompareRoster | null>(null);
   // Paired random streams (engine pairedRandomStreams): both sides draw from
   // position/skill-keyed streams, so a one-skill delta keeps its draws and the
   // paired σ(lead) drops ~10×. Compare-only toggle; OFF = retail (official
@@ -816,6 +826,7 @@ function App() {
                 id: newTeamId(saved.map((t) => t.id)),
                 name: uniqueName(`${shared.name} (shared)`, saved.map((t) => t.name)),
                 runners: shared.runners,
+                ...(shared.teams ? { teams: shared.teams } : {}),
               };
               saved.push(team);
               reportTeamSave(saveTeamPresets(saved));
@@ -947,7 +958,9 @@ function App() {
       skillHints: Object.fromEntries([...skillHints].filter(([, v]) => v > 0)),
       mode,
       // A user field exists only in this browser, so the link carries it.
-      field: activeTeam ? { ...fieldSettings, team: { name: activeTeam.name, runners: activeTeam.runners } } : fieldSettings,
+      field: activeTeam
+        ? { ...fieldSettings, team: { name: activeTeam.name, runners: activeTeam.runners, ...(activeTeam.teams ? { teams: activeTeam.teams } : {}) } }
+        : fieldSettings,
     });
     if (!copied && url) window.prompt("Copy this link:", url);
     if (shareNoticeTimer.current !== null) window.clearTimeout(shareNoticeTimer.current);
@@ -1185,6 +1198,12 @@ function App() {
     hideNotInGame,
     globalsimSkillIds,
   ]);
+  // The optimizer spends SP, and an evolution is never bought: the chart's
+  // evolved rows stay out of its candidates.
+  const optimizerCandidates = useMemo(
+    () => skillPool.kept.filter((id) => !isEvolvedSkill(id)),
+    [skillPool],
+  );
 
   // Run skill chart via 4 workers
   // GlobalSim chart (Phase 5): AbortController per run — starting a new run
@@ -1396,6 +1415,10 @@ function App() {
       setGlobalsimError(`The field "${activeTeam.name}" can't run: ${activeField.errors.join(" ")} Fix it in Team, or pick another field.`);
       return;
     }
+    if (mode === "compare" && globalsimLayout === "team" && teamProblem) {
+      setGlobalsimError(`Team mode can't run: ${teamProblem} Set the teams in Edit teams.`);
+      return;
+    }
     // A run is when an old page meets a newer engine, so look for a deploy now.
     update.check();
     if (mode === "optimizer") {
@@ -1417,6 +1440,14 @@ function App() {
       setCompareRunning(true);
       track("compare-run");
       setResults(null);
+      // The runners as they race, so the results name and show them even
+      // after the field or the builds change.
+      setCompareRoster({
+        uma1,
+        uma2,
+        runners: activeTeam ? activeTeam.runners : (activeMobPreset.runners as any[]).map(mobRunnerToUma),
+        layout: globalsimLayout,
+      });
 
       const course = courseData[courseId];
       if (!course) {
@@ -1479,6 +1510,7 @@ function App() {
             mobPreset: activeMobPreset,
             fixedGate: globalsimGate === "auto" ? undefined : globalsimGate,
             fieldLayout: globalsimLayout,
+            teams: globalsimLayout === "team" ? teamTags : undefined,
             // Off = retail (official parity); on = paired draws (lower noise).
             paired: globalsimPaired,
             seedBase: runSeed,
@@ -1540,6 +1572,8 @@ function App() {
     globalsimThreads,
     simServerOnline,
     globalsimWorkerFactory,
+    teamTags,
+    teamProblem,
   ]);
 
   // Get current snapshot based on displayRun selection
@@ -2285,6 +2319,7 @@ function App() {
                   }}
                   droppedSkills={activeTeam ? activeField.dropped : 0}
                   teamErrors={activeTeam ? activeField.errors : []}
+                  teamProblem={globalsimLayout === "team" ? teamProblem : null}
                   saveError={teamSaveError}
                   course={courseData[courseId]}
                   courseDistance={(courseData as Record<string, { distance: number }>)[courseId]?.distance}
@@ -2518,6 +2553,7 @@ function App() {
                     onRunSimulation={handleRunSimulation}
                     displayRun={displayRun}
                     onDisplayRunChange={setDisplayRun}
+                    roster={compareRoster}
                   />
                 ) : null}
 
@@ -2532,7 +2568,7 @@ function App() {
                     cpuFactory={globalsimWorkerFactory}
                     gpuBranchFactory={globalsimGpuFactory}
                     uma={uma1}
-                    candidates={skillPool.kept}
+                    candidates={optimizerCandidates}
                     excluded={skillPool.out}
                     skillData={globalsimSkillTable}
                     course={courseData[courseId]}

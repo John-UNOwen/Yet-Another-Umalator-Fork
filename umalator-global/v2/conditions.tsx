@@ -43,9 +43,9 @@ interface CompactConditionsProps {
 		presets: { value: string; label: string }[];
 		/** Opens the team editor (make, edit and delete fields). */
 		onConfigureTeam?: () => void;
-		/** Compare field layout (head-to-head opt-in); shown only in Compare mode. */
-		layout?: 'mob' | 'h2h';
-		setLayout?: (v: 'mob' | 'h2h') => void;
+		/** Compare field layout (team 3v3v3, mob field or head-to-head); shown only in Compare mode. */
+		layout?: FieldLayout;
+		setLayout?: (v: FieldLayout) => void;
 		showLayout?: boolean;
 		/** Paired random streams (engine pairedRandomStreams); shown only in
 		 *  Compare mode. Off = retail (official parity), on = lower-noise deltas. */
@@ -54,6 +54,17 @@ interface CompactConditionsProps {
 		showPaired?: boolean;
 	};
 }
+
+/** Compare's field layouts: 3 teams of 3, each build alone against 8 mobs, or both builds in one race. */
+export type FieldLayout = 'team' | 'mob' | 'h2h';
+
+export const LAYOUT_OPTIONS: { value: FieldLayout; label: string }[] = [
+	{ value: 'team', label: 'Team' },
+	{ value: 'mob', label: 'Mob field' },
+	{ value: 'h2h', label: 'Head-to-head' },
+];
+
+export const LAYOUT_HELP = 'Team: the field as 3 teams of 3 (you and 2 teammates against 2 rival teams); each build races its own race and the results show each team\'s win rate. Mob field: each build races alone against 8 mobs, so margins isolate the builds. Head-to-head: both umas share one race against 7 mobs (mirrored gate pairs, both races averaged), so debuffs, blocking and duels between your builds count, at 2 races per seed.';
 
 export const GATE_OPTIONS = [
 	{ value: 'auto', label: 'Gate: Auto (per seed)' },
@@ -180,24 +191,17 @@ export function GlobalsimFieldControls({
 				className="v2-field-gate-select"
 			/>
 			{globalsimField.showLayout && globalsimField.layout && globalsimField.setLayout && (
-				<div
-					class="v2-mode-toggle v2-field-layout-toggle"
-					title="Mob field: each build races alone against 8 mobs, so margins isolate the builds. Head-to-head: both umas share one race against 7 mobs (mirrored gate pairs, both races averaged), so debuffs, blocking and duels between your builds count — at 2 races per seed."
-				>
-					<button
-						type="button"
-						class={globalsimField.layout === 'mob' ? 'active' : ''}
-						onClick={() => globalsimField.setLayout('mob')}
-					>
-						Mob field
-					</button>
-					<button
-						type="button"
-						class={globalsimField.layout === 'h2h' ? 'active' : ''}
-						onClick={() => globalsimField.setLayout('h2h')}
-					>
-						Head-to-head
-					</button>
+				<div class="v2-mode-toggle v2-field-layout-toggle" role="group" aria-label="Layout" title={LAYOUT_HELP}>
+					{LAYOUT_OPTIONS.map((o) => (
+						<button
+							type="button"
+							key={o.value}
+							class={globalsimField.layout === o.value ? 'active' : ''}
+							onClick={() => globalsimField.setLayout!(o.value)}
+						>
+							{o.label}
+						</button>
+					))}
 				</div>
 			)}
 			{globalsimField.showPaired && globalsimField.setPaired && (

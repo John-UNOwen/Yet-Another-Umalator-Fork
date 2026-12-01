@@ -212,6 +212,51 @@ function generateCareerCardSkills() {
 
 generateCareerCardSkills();
 
+// Evolved skills: master.mdb's skill_upgrade_description names each one's outfit
+// (card_id) and the awakening level it belongs to (rank). It never names the skill
+// it evolves from; that is the outfit's own awakening skill at the same rank (the
+// available_skill_set row with need_rank = rank), which on the 2026-12-01 data is
+// exactly one gold skill for every evolved skill, with the same display order.
+// The app offers an evolved skill only to its outfit.
+function generateEvolvedSkills() {
+	const outPath = path.join(dirname, 'evolved-skills.json');
+	const masterDb = path.join(root, 'docs', 'master.mdb');
+
+	if (!fs.existsSync(masterDb)) {
+		const exists = fs.existsSync(outPath);
+		console.log(
+			`evolved-skills.json: master.mdb not present, ${exists
+				? 'leaving the committed file alone'
+				: 'no committed file either, writing empty list'}`
+		);
+		if (!exists) {
+			fs.writeFileSync(outPath, JSON.stringify({}));
+		}
+		return;
+	}
+
+	try {
+		const rows = queryDb(masterDb,
+			`SELECT d.skill_id AS skill, d.card_id AS card, d.rank AS rank, a.skill_id AS base
+			 FROM skill_upgrade_description d
+			 JOIN card_data cd ON cd.id = d.card_id
+			 LEFT JOIN available_skill_set a ON a.available_skill_set_id = cd.available_skill_set_id AND a.need_rank = d.rank
+			 ORDER BY d.skill_id`);
+		const out = {};
+		for (const r of rows) {
+			const id = String(r.skill);
+			if (id in out) throw new Error(`evolved skill ${id} matches more than one awakening skill at rank ${r.rank}`);
+			out[id] = { outfit: String(r.card), base: r.base == null ? null : String(r.base), rank: Number(r.rank) };
+		}
+		fs.writeFileSync(outPath, JSON.stringify(out, null, '\t') + '\n');
+		console.log(`evolved-skills.json (master.mdb): ${Object.keys(out).length} skills`);
+	} catch (e) {
+		console.warn(`Failed to regenerate evolved-skills.json: ${e.message}. Leaving existing file in place.`);
+	}
+}
+
+generateEvolvedSkills();
+
 // Sync character/outfit names in umas.json from Global master.mdb.
 // Outfits/charas not yet in the Global DB keep their existing (JP) strings;
 // once they release on Global, the localized epithet replaces the JP one on

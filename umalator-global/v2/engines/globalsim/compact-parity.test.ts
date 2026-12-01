@@ -58,7 +58,7 @@ async function loadPkgFresh(stripCompact: boolean): Promise<WasmApi> {
 		register_geometry: (courseId: number, jsonText: string) => mod.register_geometry(courseId, jsonText),
 		PreparedRace: stripCompact
 			? class extends PreparedRace {
-				constructor(json: string) { super(json); (this as any).run_compact = undefined; }
+				constructor(json: string) { super(json); (this as any).run_compact = undefined; (this as any).run_compact_field = undefined; }
 			}
 			: PreparedRace,
 	};
@@ -207,6 +207,27 @@ test('trackSkillId: activation counts match, and the skill really activates', as
 	// skill (one source of truth, not two counting rules).
 	const mapTotal = viaWasm.reduce((n, r) => n + (r.skillActivations?.['200011'] ?? 0), 0);
 	t.equal(mapTotal, total, 'skillActivations["200011"] totals the tracked activations');
+	t.end();
+});
+
+// ── field records: every runner's place and activations ─────────────────────
+
+test('field records: wasm run_compact_field deepStrictEquals the JS fallback', async t => {
+	const h = horseWithSkills(['100011', '100031', '200011', '100051']);
+	const built = buildCompareJobs(compareInput(h, h), Array.from({ length: N }, (_, i) => BASE_SEED + i), 'compact');
+	const job = built.jobs[0];
+	const request = { ...(job.request as any), fieldRecord: true };
+	const viaWasm = await runCore(request, job.seeds, undefined, undefined, false);
+	const viaJs = await runCore(request, job.seeds, undefined, undefined, true);
+	t.deepEqual(viaWasm, viaJs, 'field records bit-identical (wasm vs JS extraction)');
+	const plain = await runCore(job.request, job.seeds, undefined, undefined, false);
+	t.deepEqual(viaWasm.map(({ field, ...rest }) => rest), plain, 'the field flag adds the block and changes nothing else');
+	t.ok(viaWasm.every(r => Array.isArray(r.field) && r.field.length === 9), 'one field entry per runner');
+	t.ok(viaWasm.every(r => r.field!.map(f => f.finishOrder).sort((a, b) => a! - b!).join() === '0,1,2,3,4,5,6,7,8'), 'finish orders are a permutation of 0-8');
+	const pi = (job.request as any).playerHorseIndex as number;
+	t.ok(viaWasm.every(r => r.field![pi].finishOrder === r.finishOrder), "the player's entry matches its own finishOrder");
+	t.ok(viaWasm.every(r => JSON.stringify(r.field![pi].skillActivations) === JSON.stringify(r.skillActivations)), "the player's entry matches its own skillActivations");
+	t.ok(viaWasm.some(r => r.field!.some((f, i) => i !== pi && Object.keys(f.skillActivations).length > 0)), 'mob runners record activations too');
 	t.end();
 });
 

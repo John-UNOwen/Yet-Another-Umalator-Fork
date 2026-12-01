@@ -42,8 +42,47 @@ const canonText = (v) => JSON.stringify(canon(v));
 
 // isGeneralSkill per the validated v70 table: unique skills (IDs starting with
 // 1) and support-card skills (3…) are false; regulars (2…) and inherited
-// uniques (9…) are true. priority is 0 for every v70 entry.
-const isGeneralRule = (id) => !(id[0] === '1' || id[0] === '3');
+// uniques (9…) are true. Evolved skills (rarity 6) carry an outfit's 1… id but
+// are general skills in the mdb. priority is 0 for every v70 entry.
+const isGeneralRule = (id, rarity) => rarity === 6 || !(id[0] === '1' || id[0] === '3');
+
+// make_skill_data.pl's patch_modifier(): skill_data.json stores these scenario
+// skills at 1.2×, while the engine tables (v70 and the supplement) keep the
+// mdb's raw magnitude.
+const isScenarioX12 = (id) => Number(id) >= 210011 && Number(id) <= 210291;
+
+// The supplement is in the engine's format (tools/globalsim-supplement.mjs).
+// This is the part of it that skill_data.json also records, renamed to the
+// app's keys, so the two can be compared.
+const appView = (id, def) => ({
+  rarity: def.rarity,
+  tags: def.tags ?? [],
+  wisdomCheck: def.wisdomCheck,
+  alternatives: def.alternatives.map((a) => ({
+    condition: a.condition,
+    precondition: a.precondition ?? '',
+    baseDuration: a.baseDuration,
+    durationScaling: a.durationUsage ?? 1,
+    effects: a.effects.map((e) => ({
+      type: e.type,
+      target: e.target,
+      scaling: e.valueUsage ?? 1,
+      modifier: isScenarioX12(id) ? Number((e.modifier * 1.2).toFixed(6)) : e.modifier,
+    })),
+  })),
+});
+const appSkill = (def) => ({
+  rarity: def.rarity,
+  tags: def.tags ?? [],
+  wisdomCheck: def.wisdomCheck,
+  alternatives: def.alternatives.map((a) => ({
+    condition: a.condition,
+    precondition: a.precondition ?? '',
+    baseDuration: a.baseDuration,
+    durationScaling: a.durationScaling ?? 1,
+    effects: a.effects.map((e) => ({ type: e.type, target: e.target, scaling: e.scaling ?? 1, modifier: Number(Number(e.modifier).toFixed(6)) })),
+  })),
+});
 
 const errors = [];
 const warnings = [];
@@ -55,12 +94,20 @@ for (const [id, def] of Object.entries(supplement)) {
   if (!Array.isArray(def.alternatives) || def.alternatives.length === 0) errors.push(`supplement ${id}: needs a non-empty alternatives array`);
   if (typeof def.rarity !== 'number') errors.push(`supplement ${id}: rarity must be a number`);
   if (def.isGeneralSkill !== true && def.isGeneralSkill !== false) errors.push(`supplement ${id}: isGeneralSkill must be explicit (the legacy default of true flips semantics for 1…/3… ids)`);
-  else if (def.isGeneralSkill !== isGeneralRule(id)) warnings.push(`supplement ${id}: isGeneralSkill=${def.isGeneralSkill} deviates from the v70 pattern (${isGeneralRule(id)}) — check the official master flag`);
+  else if (def.isGeneralSkill !== isGeneralRule(id, def.rarity)) warnings.push(`supplement ${id}: isGeneralSkill=${def.isGeneralSkill} deviates from the v70 pattern (${isGeneralRule(id, def.rarity)}) — check the official master flag`);
   if (def.priority !== 0 && def.priority !== 1) errors.push(`supplement ${id}: priority must be 0 or 1 (v70 uses only 0)`);
+  for (const a of def.alternatives ?? []) {
+    if (typeof a.cooldown !== 'number' || typeof a.durationUsage !== 'number') errors.push(`supplement ${id}: each alternative needs cooldown and durationUsage (the engine's format, not the app's)`);
+    for (const e of a.effects ?? []) {
+      if (typeof e.valueUsage !== 'number' || !Array.isArray(e.levelModifiers)) errors.push(`supplement ${id}: each effect needs valueUsage and levelModifiers (the engine's format, not the app's)`);
+    }
+  }
   if (!(id in umaSkills)) errors.push(`supplement ${id}: not in umalator-global/skill_data.json — batches must match current uma-tools data`);
-  else {
-    const { isGeneralSkill: g, priority: p, ...rest } = def;
-    if (canonText(rest) !== canonText(umaSkills[id])) errors.push(`supplement ${id}: definition differs from umalator-global/skill_data.json — port from uma-tools, then only add priority/isGeneralSkill`);
+  // Tags are compared only where skill_data.json records them: its JP-imported
+  // entries have none, and the supplement keeps the mdb's (the engine counts
+  // green skills by tag).
+  else if (Array.isArray(def.alternatives) && canonText({ ...appView(id, def), ...('tags' in umaSkills[id] ? {} : { tags: [] }) }) !== canonText(appSkill(umaSkills[id]))) {
+    errors.push(`supplement ${id}: definition differs from umalator-global/skill_data.json — regenerate it with \`npm run globalsim:supplement\``);
   }
 }
 

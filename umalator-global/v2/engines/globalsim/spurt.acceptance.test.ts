@@ -36,7 +36,9 @@ const repoRoot = path.resolve(__dirname, '../../../../');
 const pkgDir = path.join(repoRoot, 'globalsim-wasm', 'pkg');
 const geomDir = path.join(repoRoot, 'vendor', 'GlobalSim', 'data', 'course_geometry');
 const courseIds: string[] = Object.keys(require(path.join(repoRoot, 'vendor/GlobalSim/data/course_data.json')));
-const mobPreset = parseMobPresets(require('./mob-presets.json')).presets['default'];
+// The skill-free field: the heal cases need the field as it races without skills
+// (the skilled default leaves the Sasi case ahead of half the field at the final corner).
+const mobPreset = parseMobPresets(require('./mob-presets.json')).presets['bare'];
 const mergedTable = require(path.join(repoRoot, 'globalsim/skills.json'));
 const knownSkillIds = new Set<string>(Object.keys(mergedTable));
 

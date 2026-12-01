@@ -32,17 +32,24 @@ const worker = path.join(sim, 'target', 'release', `race_engine_rs_v2${EXE}`);
 const mergedTable = path.join(repoRoot, 'globalsim', 'skills.merged.json');
 const supplementPath = path.join(repoRoot, 'globalsim', 'skills-supplement.json');
 
-const STYLES = ['Nige', 'Sasi', 'Oikomi'];
-const COURSES = [10504, 10207]; // turf 2000 m + dirt 1700 m (ground_type==2 skills)
+const STYLES = ['Nige', 'Senkou', 'Sasi', 'Oikomi'];
+// turf 2000 m, dirt 1700 m (ground_type==2 skills), turf 1200 m (sprint skills), Kyoto turf 3000 m (long skills)
+const COURSES = [10504, 10207, 10101, 10810];
 const SEEDS_PER_SITUATION = 4;
 
 // Skills the smoke situations cannot stage (engine prepare parses their
 // conditions cleanly — unknown conditions fail loudly as reply errors):
 //   110271/910271 want an uphill (slope region) during phase 1 while within
 //     10 m of the leader; no smoke course has that window.
-//   110671/910671 want order_rate 40–80 % at 40–50 % race distance; the
-//     example field's runner 0 is never mid-pack in that window.
-const EXPECTED_NEVER = ['110271', '110671', '910271', '910671']; // supplement id order
+//   101702211 wants autumn (season==3); the example race is not in autumn.
+//   102101211, 103401111 want 3 skills activated in the middle phase
+//     (activate_count_middle>=3); runner 0 carries only the tested skill.
+//   104101211 wants a 3-length lead in a sprint's middle phase.
+//   104301211 wants soft or heavy dirt (ground_condition 3/4); the example is firm.
+//   105601211 wants gate 7 (post_number==7); runner 0 starts in gate 1.
+//   107401211 wants order_rate 40–80 % early in a long race; runner 0 never
+//     sits mid-pack there.
+const EXPECTED_NEVER = ['110271', '910271', '101702211', '102101211', '103401111', '104101211', '104301211', '105601211', '107401211']; // supplement id order
 
 test('supplement entries prepare and activate in the engine', (t) => {
 	if (!fs.existsSync(worker) || !fs.existsSync(mergedTable)) {

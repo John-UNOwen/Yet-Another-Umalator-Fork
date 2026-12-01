@@ -906,6 +906,7 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 					onChange={skills => onChange({ skills })}
 					courseDistance={courseDistance}
 					strategy={state.strategy}
+					outfitId={state.outfitId || undefined}
 					hideNotInGame={hideNotInGame}
 					globalsimSkillIds={globalsimSkillIds}
 					wideLayout={wideSkills}

@@ -19,6 +19,7 @@ import { levelScalingCoef } from '../../components/skillLevelScaling';
 
 // Import data - use Global versions
 import skilldata from '../skill_data.json';
+import { skillFitsOutfit } from './evolved-skills';
 import skillmeta from '../skill_meta.json';
 import skillnames from '../skillnames.json';
 import { skillDisplayName } from './skill-name';
@@ -699,9 +700,11 @@ interface SkillPickerModalProps {
 	hideNotInGame: boolean;
 	/** GlobalSim mode: active skill table — skills outside it are hidden (decision D5). */
 	globalsimSkillIds?: ReadonlySet<string> | null;
+	/** The uma's outfit: only its own evolved skills are offered. */
+	outfitId?: string;
 }
 
-export function SkillPickerModal({ isOpen, onClose, onSelect, selectedSkills, hideNotInGame, globalsimSkillIds }: SkillPickerModalProps) {
+export function SkillPickerModal({ isOpen, onClose, onSelect, selectedSkills, hideNotInGame, globalsimSkillIds, outfitId }: SkillPickerModalProps) {
 	const [searchQuery, setSearchQuery] = useState('');
 	const inputRef = useRef<HTMLInputElement>(null);
 	const [showUnreleased, setShowUnreleased] = useState(false);
@@ -797,11 +800,14 @@ export function SkillPickerModal({ isOpen, onClose, onSelect, selectedSkills, hi
 			// GlobalSim mode: skills outside the active table are hidden outright (D5).
 			if (globalsimSkillIds && !globalsimSkillIds.has(id)) return false;
 
+			// Evolved skills belong to one outfit.
+			if (!skillFitsOutfit(id, outfitId)) return false;
+
 			return true;
 		});
 		// Apply sorting
 		return filtered.sort(getSortComparator(sortOption));
-	}, [searchQuery, activeFilters, activeIconTypes, sortOption, hideNotInGame, showUnreleased, globalsimSkillIds]);
+	}, [searchQuery, activeFilters, activeIconTypes, sortOption, hideNotInGame, showUnreleased, globalsimSkillIds, outfitId]);
 
 	const handleKeyDown = useCallback((e: KeyboardEvent) => {
 		const len = filteredSkills.length;
@@ -1067,6 +1073,8 @@ interface SkillsSectionProps {
 	onUniqueLvChange?: (lv: number) => void;
 	starCount?: number;
 	strategy?: string;
+	/** The uma's outfit, which decides the evolved skills the picker offers. */
+	outfitId?: string;
 }
 
 // Mid-leg "◎" skill IDs by running style and distance bucket
@@ -1099,7 +1107,7 @@ function skillOrder(a: string, b: string): number {
 	return a < b ? -1 : a > b ? 1 : 0;
 }
 
-export function SkillsSection({ skills, onChange, courseDistance, forcedSkillPositions, onForcedPositionChange, hideNotInGame, globalsimSkillIds, wideLayout, uniqueSkillId, uniqueLv, onUniqueLvChange, starCount, strategy }: SkillsSectionProps) {
+export function SkillsSection({ skills, onChange, courseDistance, forcedSkillPositions, onForcedPositionChange, hideNotInGame, globalsimSkillIds, wideLayout, uniqueSkillId, uniqueLv, onUniqueLvChange, starCount, strategy, outfitId }: SkillsSectionProps) {
 	const [isPickerOpen, setIsPickerOpen] = useState(false);
 
 	const handleAddSkill = useCallback((skillId: string) => {
@@ -1218,6 +1226,7 @@ export function SkillsSection({ skills, onChange, courseDistance, forcedSkillPos
 				selectedSkills={skills}
 				hideNotInGame={hideNotInGame}
 				globalsimSkillIds={globalsimSkillIds}
+				outfitId={outfitId}
 			/>
 		</div>
 	);

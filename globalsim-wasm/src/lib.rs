@@ -126,6 +126,38 @@ impl PreparedRace {
         }
     }
 
+    /// `run_compact` plus a `field` array: every runner's `finishOrder` and
+    /// `skillActivations` map, in the request's horse order. Team-mode compare
+    /// reads it for the team win rates and each runner's places and skill
+    /// activations. Byte parity with the JS extractCompact fallback (asked with
+    /// the same field option) is pinned by compact-parity.test.ts.
+    /// Panic semantics match `run_compact`.
+    pub fn run_compact_field(&mut self, seed: i32, track_skill_id: &str, second_player_index: i32, distance: f64) -> Result<String, String> {
+        let i64_seed = i64::from(seed);
+        let race = self.race.as_mut().ok_or_else(|| "handle is dead; create a new one".to_string())?;
+        let meta = &mut self.meta;
+        let packet = &mut self.packet;
+        let result = catch_unwind(AssertUnwindSafe(|| -> Result<String, String> {
+            meta.clear();
+            packet.clear();
+            let simulation = race.run_reduced(i64_seed)?;
+            simulation.into_binary(meta, packet);
+            let record = compact_record(meta, packet, seed as f64, track_skill_id, second_player_index, distance)?;
+            Ok(with_field(meta, record))
+        }));
+        match result {
+            Ok(Ok(text)) => Ok(text),
+            Ok(Err(error)) => Err(error),
+            Err(payload) => {
+                drop(self.race.take());
+                self.reply.clear();
+                meta.clear();
+                packet.clear();
+                Err(panic_text(payload.as_ref()))
+            }
+        }
+    }
+
     /// Compact record for one seed at any gate, from a gate-0 preparation.
     /// Byte-identical to `run_compact` from a preparation built for that gate.
     /// Panic semantics match `run_compact`.
@@ -300,6 +332,44 @@ fn finish_block(meta: &serde_json::Value, index: usize, second: bool) -> Result<
     out.insert("lastSpurtStartDistance".into(), or(res.get("lastSpurtStartDistance"), serde_json::Value::Null));
     out.insert("startDelayTime".into(), or(res.get("startDelayTime"), serde_json::json!(0)));
     Ok(out)
+}
+
+/// Adds the `field` array to a compact record: for every runner of the reply,
+/// in horse order, its `finishOrder` (null when the reply has none) and its
+/// `skillActivations` map (skill id → activations this race). An error record,
+/// or a reply without `results`, passes through unchanged. Mirrors the JS
+/// extractCompact field option (compact-parity pins the two paths).
+fn with_field(meta: &str, record: String) -> String {
+    let mut rec: serde_json::Value = match serde_json::from_str(&record) { Ok(v) => v, Err(_) => return record };
+    if rec.get("error").is_some() { return record; }
+    let v: serde_json::Value = match serde_json::from_str(meta) { Ok(v) => v, Err(_) => return record };
+    let results = match v.get("results").and_then(|x| x.as_array()) { Some(r) => r, None => return record };
+    let mut counts: Vec<Vec<(String, usize)>> = vec![Vec::new(); results.len()];
+    if let Some(events) = v.get("skillEvents").and_then(|x| x.as_array()) {
+        for ev in events {
+            let hi = match ev.get("horseIndex").and_then(|x| x.as_f64()) { Some(h) => h as usize, None => continue };
+            if hi >= counts.len() { continue; }
+            let id = |key: &str| -> Option<String> {
+                let v = ev.get(key)?;
+                if v.is_null() { return None; }
+                match v.as_number() { Some(num) => Some(num_to_js_string(num)), None => v.as_str().map(|s| s.to_string()) }
+            };
+            let id = match id("skillId") { Some(s) => s, None => match id("id") { Some(s) => s, None => continue } };
+            match counts[hi].iter_mut().find(|(k, _)| *k == id) {
+                Some((_, c)) => *c += 1,
+                None => counts[hi].push((id, 1)),
+            }
+        }
+    }
+    let field: Vec<serde_json::Value> = results.iter().zip(counts.into_iter()).map(|(r, mut per_skill)| {
+        per_skill.sort();
+        let mut map = serde_json::Map::new();
+        for (k, c) in per_skill { map.insert(k, serde_json::json!(c)); }
+        let order = r.get("finishOrder").cloned().filter(|x| x.is_number()).unwrap_or(serde_json::Value::Null);
+        serde_json::json!({ "finishOrder": order, "skillActivations": serde_json::Value::Object(map) })
+    }).collect();
+    if let Some(obj) = rec.as_object_mut() { obj.insert("field".into(), serde_json::Value::Array(field)); }
+    serde_json::to_string(&rec).unwrap_or(record)
 }
 
 /// The error record strings extractCompact emits, mapped from a sentinel Err.

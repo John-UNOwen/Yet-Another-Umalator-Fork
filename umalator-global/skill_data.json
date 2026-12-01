@@ -440,6 +440,7 @@
 				"effects": [
 					{
 						"modifier": 500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -452,6 +453,7 @@
 				"effects": [
 					{
 						"modifier": -500,
+						"scaling": 1,
 						"target": 1,
 						"type": 21
 					}
@@ -1624,11 +1626,13 @@
 				"effects": [
 					{
 						"modifier": 2500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -1641,6 +1645,7 @@
 				"effects": [
 					{
 						"modifier": 2500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -2008,6 +2013,7 @@
 				"effects": [
 					{
 						"modifier": 2500,
+						"scaling": 19,
 						"target": 1,
 						"type": 27
 					}
@@ -2020,6 +2026,7 @@
 				"effects": [
 					{
 						"modifier": 2500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -2252,6 +2259,7 @@
 				"effects": [
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -2264,6 +2272,7 @@
 				"effects": [
 					{
 						"modifier": -500,
+						"scaling": 1,
 						"target": 1,
 						"type": 21
 					}
@@ -18400,6 +18409,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 22
 					}
@@ -18418,6 +18428,7 @@
 				"effects": [
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 22
 					}
@@ -18436,6 +18447,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -18454,6 +18466,7 @@
 				"effects": [
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -18472,11 +18485,13 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 22
 					},
 					{
 						"modifier": 150,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -18495,11 +18510,13 @@
 				"effects": [
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 22
 					},
 					{
 						"modifier": 35,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -19720,6 +19737,7 @@
 				"effects": [
 					{
 						"modifier": 4200,
+						"scaling": 2,
 						"target": 1,
 						"type": 27
 					}
@@ -19738,6 +19756,7 @@
 				"effects": [
 					{
 						"modifier": 4800,
+						"scaling": 2,
 						"target": 1,
 						"type": 31
 					}
@@ -19756,6 +19775,7 @@
 				"effects": [
 					{
 						"modifier": 4200,
+						"scaling": 2,
 						"target": 1,
 						"type": 27
 					}
@@ -19774,6 +19794,7 @@
 				"effects": [
 					{
 						"modifier": 1800,
+						"scaling": 2,
 						"target": 1,
 						"type": 27
 					}
@@ -22052,11 +22073,13 @@
 				"effects": [
 					{
 						"modifier": 500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 2000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -22069,6 +22092,7 @@
 				"effects": [
 					{
 						"modifier": 500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -22388,6 +22412,7 @@
 				"effects": [
 					{
 						"modifier": 500,
+						"scaling": 19,
 						"target": 1,
 						"type": 27
 					}
@@ -22400,6 +22425,7 @@
 				"effects": [
 					{
 						"modifier": 500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -22632,6 +22658,7 @@
 				"effects": [
 					{
 						"modifier": 350,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -22644,6 +22671,7 @@
 				"effects": [
 					{
 						"modifier": -500,
+						"scaling": 1,
 						"target": 1,
 						"type": 21
 					}
@@ -26207,11 +26235,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -26230,6 +26260,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -26248,6 +26279,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -26266,6 +26298,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -26284,16 +26317,19 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 1000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					},
 					{
 						"modifier": 150,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -26312,6 +26348,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -26330,11 +26367,13 @@
 				"effects": [
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 10
 					},
 					{
 						"modifier": 2000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -26353,11 +26392,13 @@
 				"effects": [
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 22
 					}
@@ -26429,12 +26470,14 @@
 				"condition": "running_style==2&is_move_lane==1@running_style==2&is_move_lane==2",
 				"effects": [
 					{
-						"modifier": 4000,
+						"modifier": 3000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					},
 					{
 						"modifier": 2500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -26453,16 +26496,19 @@
 				"effects": [
 					{
 						"modifier": 350,
+						"scaling": 1,
 						"target": 1,
 						"type": 28
 					},
 					{
 						"modifier": 3000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					},
 					{
 						"modifier": 2500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -26481,11 +26527,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -26504,11 +26552,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -26603,6 +26653,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -26621,6 +26672,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -26657,6 +26709,7 @@
 				"effects": [
 					{
 						"modifier": 750,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -26675,6 +26728,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -26729,6 +26783,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -26747,11 +26802,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -26793,11 +26850,13 @@
 				"effects": [
 					{
 						"modifier": -300,
+						"scaling": 1,
 						"target": 20,
 						"type": 9
 					},
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -26834,6 +26893,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -26852,6 +26912,7 @@
 				"effects": [
 					{
 						"modifier": 750,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -26893,11 +26954,13 @@
 				"effects": [
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					},
 					{
 						"modifier": 150,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -26916,6 +26979,7 @@
 				"effects": [
 					{
 						"modifier": 750,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -26934,11 +26998,13 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 150,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -26957,11 +27023,13 @@
 				"effects": [
 					{
 						"modifier": 100000,
+						"scaling": 1,
 						"target": 1,
 						"type": 8
 					},
 					{
 						"modifier": 150,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -26980,11 +27048,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -27003,6 +27073,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -27021,6 +27092,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -27115,11 +27187,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -27138,6 +27212,7 @@
 				"effects": [
 					{
 						"modifier": 5000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -27156,16 +27231,19 @@
 				"effects": [
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					},
 					{
 						"modifier": 250,
+						"scaling": 1,
 						"target": 1,
 						"type": 28
 					},
 					{
 						"modifier": 150,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -27180,10 +27258,11 @@
 		"alternatives": [
 			{
 				"baseDuration": 24000,
-				"condition": "running_style==3&is_last_straight==1&order>=2&distance_diff_top<=10",
+				"condition": "running_style==3&is_finalcorner==1&corner==0&order>=2&distance_diff_top<=10",
 				"effects": [
 					{
 						"modifier": 5500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -27202,11 +27281,13 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 150,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -27225,11 +27306,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -27248,6 +27331,7 @@
 				"effects": [
 					{
 						"modifier": 750,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -27292,10 +27376,11 @@
 		"alternatives": [
 			{
 				"baseDuration": 24000,
-				"condition": "running_style==1&is_last_straight==1&order==1&bashin_diff_behind<=1",
+				"condition": "running_style==1&is_finalcorner==1&corner==0&order==1&bashin_diff_behind<=1",
 				"effects": [
 					{
 						"modifier": 5500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -27314,6 +27399,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -27332,6 +27418,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -27350,6 +27437,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -27368,11 +27456,13 @@
 				"effects": [
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					},
 					{
 						"modifier": 50000,
+						"scaling": 1,
 						"target": 1,
 						"type": 8
 					}
@@ -27391,6 +27481,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -27409,11 +27500,13 @@
 				"effects": [
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					},
 					{
 						"modifier": 50000,
+						"scaling": 1,
 						"target": 1,
 						"type": 8
 					}
@@ -27432,11 +27525,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -27455,11 +27550,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -27531,11 +27628,13 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 1000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -27572,6 +27671,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -27649,6 +27749,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -27667,11 +27768,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -27690,11 +27793,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -27713,6 +27818,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -27731,6 +27837,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -27749,6 +27856,7 @@
 				"effects": [
 					{
 						"modifier": 950,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -27767,11 +27875,13 @@
 				"effects": [
 					{
 						"modifier": 150000,
+						"scaling": 1,
 						"target": 1,
 						"type": 8
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -27790,11 +27900,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -27813,6 +27925,7 @@
 				"effects": [
 					{
 						"modifier": 5000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -27849,6 +27962,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -27867,6 +27981,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -27885,6 +28000,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -27903,6 +28019,7 @@
 				"effects": [
 					{
 						"modifier": 750,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -27944,6 +28061,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -27962,6 +28080,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -27980,6 +28099,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -27998,6 +28118,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -28016,6 +28137,7 @@
 				"effects": [
 					{
 						"modifier": 5000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -28034,6 +28156,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 22
 					}
@@ -28052,6 +28175,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -28070,6 +28194,7 @@
 				"effects": [
 					{
 						"modifier": 750,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -28088,11 +28213,13 @@
 				"effects": [
 					{
 						"modifier": 800000,
+						"scaling": 1,
 						"target": 1,
 						"type": 1
 					},
 					{
 						"modifier": 800000,
+						"scaling": 1,
 						"target": 1,
 						"type": 3
 					}
@@ -28111,6 +28238,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -28129,11 +28257,13 @@
 				"effects": [
 					{
 						"modifier": 350,
+						"scaling": 1,
 						"target": 1,
 						"type": 28
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 22
 					}
@@ -28152,6 +28282,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -28170,11 +28301,13 @@
 				"effects": [
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 22
 					}
@@ -28228,11 +28361,13 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 150,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -28251,11 +28386,13 @@
 				"effects": [
 					{
 						"modifier": 350,
+						"scaling": 1,
 						"target": 1,
 						"type": 28
 					},
 					{
 						"modifier": 3000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -28304,11 +28441,13 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 150,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -28345,11 +28484,13 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 150,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -28368,6 +28509,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -28404,6 +28546,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -28422,11 +28565,13 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 150,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -28463,11 +28608,13 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 150,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -28486,6 +28633,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -28527,6 +28675,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -28545,6 +28694,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -28563,6 +28713,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -28598,9 +28749,16 @@
 				"condition": "running_style==2&is_finalcorner_random==1&order_rate<=50",
 				"effects": [
 					{
-						"modifier": 4500,
+						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
+					},
+					{
+						"modifier": 150,
+						"scaling": 1,
+						"target": 1,
+						"type": 9
 					}
 				],
 				"precondition": ""
@@ -28635,6 +28793,7 @@
 				"effects": [
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -28653,6 +28812,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -28671,11 +28831,13 @@
 				"effects": [
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					},
 					{
 						"modifier": 50000,
+						"scaling": 1,
 						"target": 1,
 						"type": 8
 					}
@@ -28724,6 +28886,7 @@
 				"effects": [
 					{
 						"modifier": 750,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -28742,6 +28905,7 @@
 				"effects": [
 					{
 						"modifier": 750,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -28760,6 +28924,7 @@
 				"effects": [
 					{
 						"modifier": 750,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -28778,6 +28943,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -28849,6 +29015,7 @@
 				"effects": [
 					{
 						"modifier": 750,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -28867,16 +29034,19 @@
 				"effects": [
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					},
 					{
 						"modifier": 250,
+						"scaling": 1,
 						"target": 1,
 						"type": 28
 					},
 					{
 						"modifier": 150,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -28895,11 +29065,13 @@
 				"effects": [
 					{
 						"modifier": -300,
+						"scaling": 1,
 						"target": 9,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -28918,6 +29090,7 @@
 				"effects": [
 					{
 						"modifier": 750,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -29001,11 +29174,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -29024,16 +29199,19 @@
 				"effects": [
 					{
 						"modifier": -100,
+						"scaling": 1,
 						"target": 9,
 						"type": 9
 					},
 					{
 						"modifier": 350,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -29100,6 +29278,7 @@
 				"effects": [
 					{
 						"modifier": 5000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -29118,11 +29297,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -29141,11 +29322,13 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 150,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -29182,11 +29365,13 @@
 				"effects": [
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 10
 					},
 					{
 						"modifier": 100000,
+						"scaling": 1,
 						"target": 1,
 						"type": 32
 					}
@@ -29205,6 +29390,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -29223,6 +29409,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -29241,6 +29428,7 @@
 				"effects": [
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -29259,6 +29447,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -29295,16 +29484,19 @@
 				"effects": [
 					{
 						"modifier": 350,
+						"scaling": 1,
 						"target": 1,
 						"type": 28
 					},
 					{
 						"modifier": 3000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -29318,16 +29510,18 @@
 	"102801211": {
 		"alternatives": [
 			{
-				"baseDuration": 40000,
-				"condition": "running_style==2&phase_laterhalf_random==1",
+				"baseDuration": 30000,
+				"condition": "running_style==2&phase_random==1",
 				"effects": [
 					{
-						"modifier": 350,
+						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
-						"modifier": 2500,
+						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -29417,11 +29611,13 @@
 				"effects": [
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					},
 					{
 						"modifier": 250,
+						"scaling": 1,
 						"target": 1,
 						"type": 28
 					}
@@ -29440,6 +29636,7 @@
 				"effects": [
 					{
 						"modifier": 3000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -29559,11 +29756,13 @@
 				"effects": [
 					{
 						"modifier": 3000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 22
 					}
@@ -29582,11 +29781,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -29605,11 +29806,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -29628,11 +29831,13 @@
 				"effects": [
 					{
 						"modifier": -300,
+						"scaling": 1,
 						"target": 20,
 						"type": 9
 					},
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -29697,11 +29902,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -29720,11 +29927,13 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": -1500,
+						"scaling": 1,
 						"target": 10,
 						"type": 21
 					}
@@ -29743,11 +29952,13 @@
 				"effects": [
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 10
 					},
 					{
 						"modifier": 100000,
+						"scaling": 1,
 						"target": 1,
 						"type": 32
 					}
@@ -29766,11 +29977,13 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 2000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -29842,6 +30055,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -29860,11 +30074,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -30001,11 +30217,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -30024,6 +30242,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -30102,6 +30321,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -30120,11 +30340,13 @@
 				"effects": [
 					{
 						"modifier": 750,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -30166,6 +30388,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -30184,11 +30407,13 @@
 				"effects": [
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					},
 					{
 						"modifier": 50000,
+						"scaling": 1,
 						"target": 1,
 						"type": 8
 					}
@@ -30237,11 +30462,13 @@
 				"effects": [
 					{
 						"modifier": 3000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -30260,11 +30487,13 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 150,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -30283,6 +30512,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -30297,10 +30527,11 @@
 		"alternatives": [
 			{
 				"baseDuration": 40000,
-				"condition": "distance_type==3&is_last_straight==1&phase>=2&order_rate>=20&order_rate<=60",
+				"condition": "distance_type==3&is_lastspurt==1&corner==0&order_rate>=20&order_rate<=60",
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -30367,11 +30598,13 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 150,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -30390,11 +30623,13 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 22
 					}
@@ -30477,11 +30712,13 @@
 				"effects": [
 					{
 						"modifier": 350,
+						"scaling": 1,
 						"target": 1,
 						"type": 28
 					},
 					{
 						"modifier": 2500,
+						"scaling": 1,
 						"target": 1,
 						"type": 22
 					}
@@ -30500,6 +30737,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -30518,6 +30756,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 22
 					}
@@ -30554,6 +30793,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -30640,11 +30880,13 @@
 				"effects": [
 					{
 						"modifier": -50000,
+						"scaling": 1,
 						"target": 10,
 						"type": 8
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 22
 					}
@@ -30663,11 +30905,13 @@
 				"effects": [
 					{
 						"modifier": -2500,
+						"scaling": 1,
 						"target": 10,
 						"type": 21
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -30686,11 +30930,13 @@
 				"effects": [
 					{
 						"modifier": -2500,
+						"scaling": 1,
 						"target": 10,
 						"type": 21
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -30727,11 +30973,13 @@
 				"effects": [
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					},
 					{
 						"modifier": 50000,
+						"scaling": 1,
 						"target": 1,
 						"type": 8
 					}
@@ -30750,11 +30998,13 @@
 				"effects": [
 					{
 						"modifier": 5000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					},
 					{
 						"modifier": 250,
+						"scaling": 1,
 						"target": 1,
 						"type": 28
 					}
@@ -30773,11 +31023,13 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 2000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -30867,16 +31119,19 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": -2000,
+						"scaling": 1,
 						"target": 9,
 						"type": 21
 					},
 					{
 						"modifier": 2500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -30895,11 +31150,13 @@
 				"effects": [
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					},
 					{
 						"modifier": 50000,
+						"scaling": 1,
 						"target": 1,
 						"type": 8
 					}
@@ -30948,11 +31205,13 @@
 				"effects": [
 					{
 						"modifier": -3000,
+						"scaling": 1,
 						"target": 9,
 						"type": 31
 					},
 					{
 						"modifier": 150,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -30971,11 +31230,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -31059,11 +31320,13 @@
 				"effects": [
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -31082,6 +31345,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -31136,11 +31400,13 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 22
 					}
@@ -31159,6 +31425,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -31247,6 +31514,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -31265,11 +31533,13 @@
 				"effects": [
 					{
 						"modifier": 800000,
+						"scaling": 1,
 						"target": 1,
 						"type": 1
 					},
 					{
 						"modifier": 800000,
+						"scaling": 1,
 						"target": 1,
 						"type": 3
 					}
@@ -31333,11 +31603,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -31356,11 +31628,13 @@
 				"effects": [
 					{
 						"modifier": -2500,
+						"scaling": 1,
 						"target": 4,
 						"type": 21
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 22
 					}
@@ -31507,6 +31781,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -31525,6 +31800,7 @@
 				"effects": [
 					{
 						"modifier": 750,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -31543,11 +31819,13 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 150,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -31566,11 +31844,13 @@
 				"effects": [
 					{
 						"modifier": -300,
+						"scaling": 1,
 						"target": 9,
 						"type": 9
 					},
 					{
 						"modifier": 150,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -31625,6 +31905,7 @@
 				"effects": [
 					{
 						"modifier": 450,
+						"scaling": 1,
 						"target": 1,
 						"type": 28
 					}
@@ -31661,11 +31942,13 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 150,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -31684,11 +31967,13 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 150,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -31725,6 +32010,7 @@
 				"effects": [
 					{
 						"modifier": 5000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -31801,6 +32087,7 @@
 				"effects": [
 					{
 						"modifier": 750,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -31842,6 +32129,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -31901,11 +32189,13 @@
 				"effects": [
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					},
 					{
 						"modifier": 150,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -31924,11 +32214,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -32107,11 +32399,13 @@
 				"effects": [
 					{
 						"modifier": 5500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": -10000,
+						"scaling": 8,
 						"target": 1,
 						"type": 9
 					}
@@ -32130,16 +32424,19 @@
 				"effects": [
 					{
 						"modifier": 1000000,
+						"scaling": 1,
 						"target": 1,
 						"type": 1
 					},
 					{
 						"modifier": 1000000,
+						"scaling": 1,
 						"target": 1,
 						"type": 3
 					},
 					{
 						"modifier": 1000000,
+						"scaling": 1,
 						"target": 1,
 						"type": 4
 					}
@@ -32152,16 +32449,19 @@
 				"effects": [
 					{
 						"modifier": 1000000,
+						"scaling": 1,
 						"target": 1,
 						"type": 1
 					},
 					{
 						"modifier": 1000000,
+						"scaling": 1,
 						"target": 1,
 						"type": 3
 					},
 					{
 						"modifier": 1000000,
+						"scaling": 1,
 						"target": 1,
 						"type": 4
 					}
@@ -32245,11 +32545,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -32268,11 +32570,13 @@
 				"effects": [
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					},
 					{
 						"modifier": 50000,
+						"scaling": 1,
 						"target": 1,
 						"type": 8
 					}
@@ -32287,15 +32591,17 @@
 		"alternatives": [
 			{
 				"baseDuration": 40000,
-				"condition": "phase_random==1&running_style==4&order_rate>=50",
+				"condition": "phase_random==1&running_style==4&order_rate>=75",
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 350,
+						"scaling": 1,
 						"target": 1,
 						"type": 28
 					}
@@ -32314,6 +32620,7 @@
 				"effects": [
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -32368,11 +32675,13 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 150,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -32409,6 +32718,7 @@
 				"effects": [
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -32496,11 +32806,13 @@
 				"effects": [
 					{
 						"modifier": 750,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 350,
+						"scaling": 1,
 						"target": 1,
 						"type": 28
 					}
@@ -32519,11 +32831,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -32542,11 +32856,13 @@
 				"effects": [
 					{
 						"modifier": 450,
+						"scaling": 1,
 						"target": 1,
 						"type": 28
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -32588,11 +32904,13 @@
 				"effects": [
 					{
 						"modifier": 3000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -32611,11 +32929,13 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 2000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -32652,11 +32972,13 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 2000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -32927,6 +33249,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -32945,16 +33268,19 @@
 				"effects": [
 					{
 						"modifier": 800000,
+						"scaling": 1,
 						"target": 1,
 						"type": 1
 					},
 					{
 						"modifier": 800000,
+						"scaling": 1,
 						"target": 1,
 						"type": 2
 					},
 					{
 						"modifier": 800000,
+						"scaling": 1,
 						"target": 1,
 						"type": 3
 					}
@@ -32973,11 +33299,13 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 1000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -32996,6 +33324,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -33014,6 +33343,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 22
 					}
@@ -33032,11 +33362,13 @@
 				"effects": [
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					},
 					{
 						"modifier": 50000,
+						"scaling": 1,
 						"target": 1,
 						"type": 8
 					}
@@ -33115,6 +33447,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -33133,11 +33466,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -33156,11 +33491,13 @@
 				"effects": [
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					},
 					{
 						"modifier": 150,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -33209,11 +33546,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -33232,11 +33571,13 @@
 				"effects": [
 					{
 						"modifier": -300,
+						"scaling": 1,
 						"target": 4,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 22
 					}
@@ -33273,16 +33614,19 @@
 				"effects": [
 					{
 						"modifier": 800000,
+						"scaling": 1,
 						"target": 1,
 						"type": 2
 					},
 					{
 						"modifier": 800000,
+						"scaling": 1,
 						"target": 1,
 						"type": 5
 					},
 					{
 						"modifier": 800000,
+						"scaling": 1,
 						"target": 1,
 						"type": 1
 					}
@@ -33301,11 +33645,13 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 1000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -33342,6 +33688,7 @@
 				"effects": [
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -33360,6 +33707,7 @@
 				"effects": [
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -33378,6 +33726,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -33396,6 +33745,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -33414,16 +33764,19 @@
 				"effects": [
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					},
 					{
 						"modifier": 250,
+						"scaling": 1,
 						"target": 1,
 						"type": 28
 					},
 					{
 						"modifier": 150,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -33501,11 +33854,13 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 1000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -33524,11 +33879,13 @@
 				"effects": [
 					{
 						"modifier": 150000,
+						"scaling": 1,
 						"target": 1,
 						"type": 8
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -33547,6 +33904,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -33565,11 +33923,13 @@
 				"effects": [
 					{
 						"modifier": 800000,
+						"scaling": 1,
 						"target": 1,
 						"type": 1
 					},
 					{
 						"modifier": 800000,
+						"scaling": 1,
 						"target": 1,
 						"type": 3
 					}
@@ -33642,11 +34002,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -33665,16 +34027,19 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 1000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					},
 					{
 						"modifier": 150,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -33800,6 +34165,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -33818,6 +34184,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -33912,6 +34279,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -33930,6 +34298,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -33984,11 +34353,13 @@
 				"effects": [
 					{
 						"modifier": 5500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": -400,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -34007,6 +34378,7 @@
 				"effects": [
 					{
 						"modifier": 5000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -34025,11 +34397,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -34071,11 +34445,13 @@
 				"effects": [
 					{
 						"modifier": 800000,
+						"scaling": 1,
 						"target": 1,
 						"type": 1
 					},
 					{
 						"modifier": 800000,
+						"scaling": 1,
 						"target": 1,
 						"type": 3
 					}
@@ -34094,11 +34470,13 @@
 				"effects": [
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					},
 					{
 						"modifier": -50,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -34117,16 +34495,19 @@
 				"effects": [
 					{
 						"modifier": -100,
+						"scaling": 1,
 						"target": 9,
 						"type": 9
 					},
 					{
 						"modifier": 350,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -34193,6 +34574,7 @@
 				"effects": [
 					{
 						"modifier": 5000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -34211,6 +34593,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -34229,6 +34612,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -34247,6 +34631,7 @@
 				"effects": [
 					{
 						"modifier": 5000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -34325,6 +34710,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -34361,11 +34747,13 @@
 				"effects": [
 					{
 						"modifier": 800000,
+						"scaling": 1,
 						"target": 1,
 						"type": 1
 					},
 					{
 						"modifier": 800000,
+						"scaling": 1,
 						"target": 1,
 						"type": 3
 					}
@@ -34559,11 +34947,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -34578,10 +34968,11 @@
 		"alternatives": [
 			{
 				"baseDuration": 30000,
-				"condition": "distance_type==3&is_last_straight==1&phase>=2&order_rate>=20&order_rate<=60",
+				"condition": "distance_type==3&is_lastspurt==1&corner==0&order_rate>=20&order_rate<=60",
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -34669,6 +35060,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -34687,11 +35079,13 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 1000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -34829,6 +35223,7 @@
 				"effects": [
 					{
 						"modifier": 750,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					}
@@ -34847,11 +35242,13 @@
 				"effects": [
 					{
 						"modifier": 950,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": -1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 21
 					}
@@ -35077,6 +35474,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -35095,6 +35493,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -35835,6 +36234,7 @@
 				"effects": [
 					{
 						"modifier": 4000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -35853,11 +36253,13 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					},
 					{
 						"modifier": 2000,
+						"scaling": 1,
 						"target": 1,
 						"type": 31
 					}
@@ -36725,6 +37127,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -36743,6 +37146,7 @@
 				"effects": [
 					{
 						"modifier": 1000000,
+						"scaling": 1,
 						"target": 1,
 						"type": 1
 					}
@@ -36755,6 +37159,7 @@
 				"effects": [
 					{
 						"modifier": 800000,
+						"scaling": 1,
 						"target": 1,
 						"type": 1
 					}
@@ -36831,11 +37236,13 @@
 				"effects": [
 					{
 						"modifier": 550,
+						"scaling": 1,
 						"target": 1,
 						"type": 9
 					},
 					{
 						"modifier": 1500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -36854,6 +37261,7 @@
 				"effects": [
 					{
 						"modifier": 4500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -36962,6 +37370,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}
@@ -37003,6 +37412,7 @@
 				"effects": [
 					{
 						"modifier": 3500,
+						"scaling": 1,
 						"target": 1,
 						"type": 27
 					}

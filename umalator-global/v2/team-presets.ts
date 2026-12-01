@@ -44,12 +44,53 @@ export interface TeamPreset {
 	id: string;
 	name: string;
 	runners: UmaState[];
+	/** Team mode with a fixed gate: each runner's team (see TeamTag). Absent = rowTeams(). */
+	teams?: TeamTag[];
 }
 
 /** A team as a share link or a file carries it: no id. */
 export interface TeamData {
 	name: string;
 	runners: UmaState[];
+	teams?: TeamTag[];
+}
+
+/**
+ * Team mode (3v3v3): every runner of the field is on one of three teams. 0 is
+ * the tested uma's team (you and 2 teammates), 1 and 2 are the rival teams.
+ */
+export type TeamTag = 0 | 1 | 2;
+export const TEAM_COUNT = 3;
+export const TEAM_LABELS = ['Your team', 'Rival A', 'Rival B'] as const;
+/** Runners per team, the tested uma included in team 0. */
+export const TEAM_MEMBERS = FIELD_SIZE / TEAM_COUNT;
+
+/**
+ * The grid rows as teams: you sit first and the runners follow in order, so
+ * runners 1-2 are your teammates, 3-5 Rival A and 6-8 Rival B. A random gate
+ * always uses this; a fixed gate starts from it.
+ */
+export function rowTeams(): TeamTag[] {
+	return Array.from({ length: TEAM_SIZE }, (_, i) => Math.floor((i + 1) / TEAM_MEMBERS) as TeamTag);
+}
+
+/** Team tags from untrusted JSON: 8 tags of 0-2, else null. */
+export function parseTeamTags(json: unknown): TeamTag[] | null {
+	if (!Array.isArray(json) || json.length !== TEAM_SIZE) return null;
+	return json.every((t) => t === 0 || t === 1 || t === 2) ? (json as TeamTag[]) : null;
+}
+
+/** Why these tags can't race 3v3v3, or null: every team needs 3 runners, you included. */
+export function teamTagsProblem(tags: TeamTag[]): string | null {
+	const counts = [1, 0, 0];
+	for (const t of tags) counts[t]++;
+	if (counts.every((c) => c === TEAM_MEMBERS)) return null;
+	return `Each team needs ${TEAM_MEMBERS} runners, but ${TEAM_LABELS.map((l, i) => `${l} has ${counts[i]}`).join(', ')}.`;
+}
+
+/** The teams a run uses: the grid rows with a random gate, the field's own tags with a fixed one. */
+export function activeTeamTags(team: { teams?: TeamTag[] } | null, fixedGate: boolean): TeamTag[] {
+	return fixedGate && team?.teams ? team.teams : rowTeams();
 }
 
 export const isTeamId = (fieldId: string) => fieldId.startsWith(TEAM_PREFIX);
@@ -71,7 +112,8 @@ export function parseTeamData(json: unknown): TeamData | null {
 		if (!uma) return null;
 		runners.push(uma);
 	}
-	return { name: cleanName(j.name), runners };
+	const teams = parseTeamTags(j.teams);
+	return teams ? { name: cleanName(j.name), runners, teams } : { name: cleanName(j.name), runners };
 }
 
 export function loadTeamPresets(): TeamPreset[] {
@@ -236,4 +278,16 @@ export function moveYou<T>(runners: T[], gate: number, newGate: number, h2h: boo
 /** Same runners in the same order (for matching a shared team to a saved one). */
 export function sameRunners(a: UmaState[], b: UmaState[]): boolean {
 	return a.length === b.length && a.every((u, i) => JSON.stringify(u) === JSON.stringify(b[i]));
+}
+
+/** Each runner with its team tag, so a swap or a gate move carries the runner's team with it. */
+export function pairTags(runners: UmaState[], tags: TeamTag[] | undefined): [UmaState, TeamTag][] {
+	const own = tags ?? rowTeams();
+	return runners.map((u, i) => [u, own[i]]);
+}
+
+/** Back from pairTags. A field that had no tags of its own keeps none. */
+export function unpairTags(pairs: [UmaState, TeamTag][], hadTags: boolean): { runners: UmaState[]; teams?: TeamTag[] } {
+	const runners = pairs.map((p) => p[0]);
+	return hadTags ? { runners, teams: pairs.map((p) => p[1]) } : { runners };
 }

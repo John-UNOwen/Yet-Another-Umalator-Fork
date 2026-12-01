@@ -54,6 +54,12 @@ export const TAIL_STEP = 0.25;
 export const TAIL_WINDOW = 10.0;
 export const TAIL_SAMPLES = Math.floor(TAIL_WINDOW / TAIL_STEP) + 1; // 41 samples, k = 0 … 40
 
+/** One runner of a field record: its place (0-based) and skill activations in that race. */
+export interface FieldRunnerRecord {
+	finishOrder: number | null;
+	skillActivations: Record<string, number>;
+}
+
 /** Compact per-seed record the worker streams back for the sampling pass. */
 export interface SeedCompactRecord {
 	seed: number;
@@ -97,6 +103,12 @@ export interface SeedCompactRecord {
 	 * activation rates come from the races already run.
 	 */
 	skillActivations?: Record<string, number>;
+	/**
+	 * Team-mode compare only (request key fieldRecord): every runner of the race
+	 * in horse order, with its 0-based finishOrder (null when the reply had
+	 * none) and its own skill activation counts.
+	 */
+	field?: FieldRunnerRecord[];
 	/**
 	 * Fixed grid sampled backwards from the player's own finish:
 	 * [dtBeforeFinish, pos, speed] for dtBeforeFinish = k * TAIL_STEP,

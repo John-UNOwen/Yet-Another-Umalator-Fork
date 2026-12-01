@@ -16,7 +16,9 @@ import { parseRaceImport, hakurakuShareId } from './race-import';
 import {
 	TEAM_SIZE, parseTeamData, loadTeamPresets, saveTeamPresets, teamToMobPreset, mobRunnerToUma,
 	gridCells, swapCells, uniqueName, sameRunners, moveYou, isBuiltinField, fieldGate,
+	rowTeams, parseTeamTags, teamTagsProblem, activeTeamTags, pairTags, unpairTags, TeamTag,
 } from './team-presets';
+import { parseFieldSettings } from './storage';
 import { serializeStateToHash, deserializeStateFromHash, validateAndParseUmaJson } from './storage';
 import type { UmaState } from './uma-state';
 
@@ -359,5 +361,54 @@ test('a share link carries a team that matches the saved one', async (t) => {
 		field: { preset: 'team:x', team: { name: 'seven', runners: runners().slice(0, 7) } },
 	}));
 	t.equal(parseTeamData(seven?.field?.team), null, 'a 7-runner team is refused (the app then says so)');
+	t.end();
+});
+
+// ── team mode (3v3v3) ────────────────────────────────────────────────────────
+
+test('the two built-in fields: no skills, then the skilled default', (t) => {
+	t.deepEqual(Object.keys(mobPresets), ['bare', 'default'], 'the bare field is listed first');
+	const bare = (mobPresets as any).bare as MobPreset, def = (mobPresets as any).default as MobPreset;
+	t.ok(bare.runners.every((r) => r.skills.length === 0), 'the bare field has no skills');
+	t.deepEqual(bare.runners.map(({ skills, ...r }) => r), def.runners.map(({ skills, ...r }) => r), 'same runners otherwise');
+	const ids = (r: any) => r.skills as unknown as string[];
+	t.ok(def.runners.every((r) => !ids(r).some((id) => /^1\d{5}$/.test(id))), 'no unique skills, only inherited ones');
+	const distance = ['200971', '200961', '201041', '201031', '201111', '201101', '201181', '201171'];
+	t.ok(def.runners.every((r) => distance.every((id) => ids(r).includes(id))), 'every runner has all 8 distance ◎ skills');
+	t.ok(def.runners.every((r) => ids(r).includes('201521') === (r.strategy === 'Nige')), 'Front Runner Savvy ◎ on the front runners only');
+	t.ok(def.runners.every((r) => new Set(ids(r)).size === ids(r).length), 'no skill twice');
+	t.end();
+});
+
+test('team tags: the grid rows, parsing and the 3/3/3 check', (t) => {
+	t.deepEqual(rowTeams(), [0, 0, 1, 1, 1, 2, 2, 2], 'you + runners 1-2, then 3-5, then 6-8');
+	t.equal(teamTagsProblem(rowTeams()), null, 'the rows make three teams of three');
+	t.ok(teamTagsProblem([0, 0, 0, 1, 1, 2, 2, 2]), 'four on your team is refused');
+	t.deepEqual(parseTeamTags([0, 1, 2, 0, 1, 2, 1, 2]), [0, 1, 2, 0, 1, 2, 1, 2]);
+	t.equal(parseTeamTags([0, 1, 2]), null, 'needs 8 tags');
+	t.equal(parseTeamTags([0, 1, 2, 3, 1, 2, 1, 2]), null, 'tags are 0-2');
+	const own: TeamTag[] = [1, 1, 1, 0, 0, 2, 2, 2];
+	t.deepEqual(activeTeamTags({ teams: own }, true), own, "a fixed gate races the field's own tags");
+	t.deepEqual(activeTeamTags({ teams: own }, false), rowTeams(), 'a random gate races the rows');
+	t.deepEqual(activeTeamTags(null, true), rowTeams(), 'a built-in field races the rows');
+	t.end();
+});
+
+test('team tags travel with their runners through a swap', (t) => {
+	const umas = ((mobPresets as any).default as MobPreset).runners.map(mobRunnerToUma).map((u, i) => ({ ...u, speed: 1000 + i }));
+	const tags: TeamTag[] = [1, 1, 1, 0, 0, 2, 2, 2];
+	const swapped = swapCells(pairTags(umas, tags), 4, 4, 0);
+	const back = unpairTags(swapped.runners, true);
+	back.runners.forEach((u, i) => t.equal(back.teams![i], tags[u.speed - 1000], `runner ${u.speed - 1000 + 1} keeps its team`));
+	t.equal(unpairTags(swapped.runners, false).teams, undefined, 'a field without tags stays without');
+	t.end();
+});
+
+test('team mode in stored settings and links', (t) => {
+	t.equal(parseFieldSettings({ layout: 'team' }).layout, 'team', 'team layout is kept');
+	t.equal(parseFieldSettings({ layout: 'teams' }).layout, undefined, 'an unknown layout is dropped');
+	const runners = ((mobPresets as any).default as MobPreset).runners.map(mobRunnerToUma);
+	t.deepEqual(parseTeamData({ name: 'x', runners, teams: [1, 1, 1, 0, 0, 2, 2, 2] })!.teams, [1, 1, 1, 0, 0, 2, 2, 2], 'a team keeps its tags');
+	t.equal(parseTeamData({ name: 'x', runners, teams: [9] })!.teams, undefined, 'bad tags are dropped, the team kept');
 	t.end();
 });

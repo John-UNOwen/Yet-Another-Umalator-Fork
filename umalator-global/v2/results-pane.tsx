@@ -7,10 +7,12 @@
  * Compare mode only (chart mode deferred)
  */
 
-import { h, Fragment } from 'preact';
+import { h, Fragment, ComponentChildren } from 'preact';
 import { useMemo } from 'preact/hooks';
 import { Clock, Zap, Heart, Shield, Swords, Flag, TrendingUp } from 'lucide-react';
 import { skillDisplayName } from './skill-name';
+import { CompareRoster, RunnerDetailsCard, TeamResults } from './compare-details';
+import type { RunnerTally, FieldTally } from './engines/globalsim/field-stats';
 import { DISPLAYED_TIME_SCALE } from '../../components/RaceSummaryUtils';
 
 // ============================================
@@ -110,7 +112,7 @@ export interface CompareResults {
 export interface GlobalSimStats {
 	engineLine: string;
 	/** Compare field layout that produced this run (older partials may omit it). */
-	fieldLayout?: 'mob' | 'h2h';
+	fieldLayout?: 'team' | 'mob' | 'h2h';
 	ci95: [number, number];
 	winRateUma1: number; winRateUma2: number; tieRate: number;
 	placing1: number[]; placing2: number[];
@@ -124,6 +126,9 @@ export interface GlobalSimStats {
 	distanceM: number;
 	sampleCount: number;
 	doneSeeds: number;
+	own?: [RunnerTally, RunnerTally];
+	skills?: [string[], string[]];
+	team?: { tallies: [FieldTally, FieldTally]; teamOfSlot: number[]; runnerSkills: string[][] };
 }
 
 // ============================================
@@ -436,6 +441,8 @@ function pct(x: number): string {
 }
 
 /** 9-bucket placing histogram (finish positions, 9-runner field, D3). */
+const ORDINAL = (k: number) => `${k + 1}${k === 0 ? 'st' : k === 1 ? 'nd' : k === 2 ? 'rd' : 'th'}`;
+
 function PlacingBars({ label, counts, colorClass }: { label: string; counts: number[]; colorClass: string }) {
 	const total = counts.reduce((a, b) => a + b, 0) || 1;
 	const max = Math.max(1, ...counts);
@@ -444,9 +451,10 @@ function PlacingBars({ label, counts, colorClass }: { label: string; counts: num
 			<span className="v2-gs-placing-label">{label}</span>
 			<div className="v2-gs-placing-bars">
 				{counts.map((c, i) => (
-					<div key={i} className="v2-gs-placing-bar" title={`${i + 1}º — ${pct(c / total)}`}>
-						<div className="v2-gs-placing-fill" style={{ height: `${Math.round((c / max) * 100)}%` }} />
-						<span className="v2-gs-placing-n">{c > 0 ? c : ''}</span>
+					<div key={i} className="v2-gs-placing-bar" title={`${ORDINAL(i)}: ${c.toLocaleString()} race${c === 1 ? '' : 's'} (${pct(c / total)})`}>
+						<span className="v2-gs-placing-n">{c > 0 ? pct(c / total) : ''}</span>
+						<div className="v2-gs-placing-track"><div className="v2-gs-placing-fill" style={{ height: `${Math.round((c / max) * 100)}%` }} /></div>
+						<span className="v2-gs-placing-k">{ORDINAL(i)}</span>
 					</div>
 				))}
 			</div>
@@ -454,39 +462,50 @@ function PlacingBars({ label, counts, colorClass }: { label: string; counts: num
 	);
 }
 
-function GlobalSimStatsBlock({ gs, isRunning }: { gs: GlobalSimStats; isRunning: boolean }) {
-	const fmtL = (x: number) => Number.isFinite(x) ? `${x >= 0 ? '+' : ''}${x.toFixed(2)}L` : '—';
-	// The run's own state, not the pair count: a pair with an engine error is
-	// never counted, so the count could stay short of the target for good.
-	const running = isRunning;
+/** One stat tile: a label and one value, or one value per uma. */
+function GsTile({ label, children, tone, wide }: { label: string; children: ComponentChildren; tone?: 'positive' | 'negative'; wide?: boolean }) {
 	return (
-		<div className="v2-results-card v2-gs-stats">
-			<div className="v2-results-header">
-				<Flag size={16} />
+		<div class={`v2-gs-tile${tone ? ` ${tone}` : ''}${wide ? ' wide' : ''}`}>
+			<span class="v2-gs-tile-label">{label}</span>
+			<span class="v2-gs-tile-value">{children}</span>
+		</div>
+	);
+}
+
+function GlobalSimStatsBlock({ gs, isRunning }: { gs: GlobalSimStats; isRunning: boolean }) {
+	const fmtL = (x: number) => Number.isFinite(x) ? `${x >= 0 ? '+' : ''}${x.toFixed(2)}` : '—';
+	const ciTone = gs.ci95[0] > 0 ? 'positive' : gs.ci95[1] < 0 ? 'negative' : undefined;
+	const layoutNote = gs.fieldLayout === 'h2h'
+		? 'Head-to-head: both umas in every race + 7 mobs, mirrored gate pairs; margin = averaged finish difference.'
+		: gs.fieldLayout === 'team'
+			? 'Team (3v3v3): each uma races its own race with the same teammates and rivals; margin = full-field finish difference.'
+			: '9-runner mob field; margin = full-field finish difference.';
+	return (
+		<div className="v2-gs-card">
+			<div className="v2-gs-card-header">
+				<Flag size={15} />
 				<span>Full-field race stats</span>
-				{running && <span className="v2-gs-progress">{gs.doneSeeds.toLocaleString()} / {gs.sampleCount.toLocaleString()} pairs · {gs.threads} threads</span>}
-				{!running && gs.elapsedMs > 0 && <span className="v2-gs-progress">{(gs.elapsedMs / 1000).toFixed(1)}s · {gs.threads} threads</span>}
+				<span className="v2-gs-progress">
+					{isRunning
+						? `${gs.doneSeeds.toLocaleString()} / ${gs.sampleCount.toLocaleString()} pairs · ${gs.threads} threads`
+						: gs.elapsedMs > 0 ? `${(gs.elapsedMs / 1000).toFixed(1)} s · ${gs.threads} threads` : ''}
+				</span>
 			</div>
-			<div className="v2-results-stats">
-				<div className={`v2-result-stat ${gs.ci95[0] > 0 ? 'positive' : gs.ci95[1] < 0 ? 'negative' : ''}`}>
-					<span className="v2-metric-label">Win rate</span>
-					<span className="v2-metric-value">
-						Uma 2 {pct(gs.winRateUma2)} · Uma 1 {pct(gs.winRateUma1)} · Ties {pct(gs.tieRate)}
-					</span>
-				</div>
-				<div className="v2-result-stat">
-					<span className="v2-metric-label">Mean margin (95% CI)</span>
-					<span className="v2-metric-value">{Number.isFinite(gs.ci95[0]) ? `${fmtL(gs.ci95[0])} … ${fmtL(gs.ci95[1])}` : '—'}</span>
-				</div>
-				<div className="v2-result-stat">
-					<span className="v2-metric-label">HP empty / rushing</span>
-					<span className="v2-metric-value">
-						Uma 1 {pct(gs.hpEmptyRate1)} / {pct(gs.rushingRate1)} · Uma 2 {pct(gs.hpEmptyRate2)} / {pct(gs.rushingRate2)}
-					</span>
-				</div>
+			<div className="v2-gs-tiles">
+				<GsTile label="Uma 1 ahead"><span class="uma1">{pct(gs.winRateUma1)}</span></GsTile>
+				<GsTile label="Uma 2 ahead"><span class="uma2">{pct(gs.winRateUma2)}</span></GsTile>
+				<GsTile label="Ties">{pct(gs.tieRate)}</GsTile>
+				<GsTile label="Mean margin · 95% CI" tone={ciTone} wide>
+					{Number.isFinite(gs.ci95[0]) ? <>{fmtL(gs.ci95[0])} <span class="v2-gs-tile-sep">to</span> {fmtL(gs.ci95[1])} <span class="v2-gs-tile-unit">L</span></> : '—'}
+				</GsTile>
+				<GsTile label="HP ran out"><span class="uma1">{pct(gs.hpEmptyRate1)}</span><span class="v2-gs-tile-sep">/</span><span class="uma2">{pct(gs.hpEmptyRate2)}</span></GsTile>
+				<GsTile label="Rushed"><span class="uma1">{pct(gs.rushingRate1)}</span><span class="v2-gs-tile-sep">/</span><span class="uma2">{pct(gs.rushingRate2)}</span></GsTile>
 			</div>
-			<PlacingBars label="Uma 1" counts={gs.placing1} colorClass="uma1" />
-			<PlacingBars label="Uma 2" counts={gs.placing2} colorClass="uma2" />
+			<div className="v2-gs-placings">
+				<span className="v2-gs-section-title">Finishing place</span>
+				<PlacingBars label="Uma 1" counts={gs.placing1} colorClass="uma1" />
+				<PlacingBars label="Uma 2" counts={gs.placing2} colorClass="uma2" />
+			</div>
 			{(gs.seedErrors > 0 || gs.jobErrors.length > 0) && (
 				<div className="v2-gs-warn">
 					{gs.seedErrors > 0 && <span>{gs.seedErrors} race(s) failed in the engine and were left out; </span>}
@@ -494,9 +513,8 @@ function GlobalSimStatsBlock({ gs, isRunning }: { gs: GlobalSimStats; isRunning:
 				</div>
 			)}
 			<div className="v2-gs-engine-line">
-				{gs.engineLine} · {gs.fieldLayout === 'h2h'
-					? 'head-to-head: both umas in every race + 7 mobs, mirrored gate pairs, margin = averaged finish difference, + = Uma 2 ahead'
-					: '9-runner mob field · margin = full-field finish difference, + = Uma 2 ahead'}
+				<span>{gs.engineLine}</span>
+				<span>{layoutNote} + means Uma 2 ahead.</span>
 			</div>
 		</div>
 	);
@@ -514,9 +532,11 @@ interface V2ResultsPaneProps {
 	onRunSimulation?: () => void;
 	displayRun: 'mean' | 'median' | 'min' | 'max';
 	onDisplayRunChange: (run: 'mean' | 'median' | 'min' | 'max') => void;
+	/** Who raced the Compare on screen (names and stats for the runner details). */
+	roster?: CompareRoster | null;
 }
 
-export function V2ResultsPane({ results, isRunning, progress, onRunSimulation, displayRun, onDisplayRunChange }: V2ResultsPaneProps) {
+export function V2ResultsPane({ results, isRunning, progress, onRunSimulation, displayRun, onDisplayRunChange, roster }: V2ResultsPaneProps) {
 
 	const stats = useMemo(() => {
 		if (!results) return null;
@@ -564,6 +584,13 @@ export function V2ResultsPane({ results, isRunning, progress, onRunSimulation, d
 
 			{/* GlobalSim full-field stats (engine extension; absent for v1/v2) */}
 			{results.globalsim && <GlobalSimStatsBlock gs={results.globalsim} isRunning={isRunning} />}
+
+			{/* Team mode: the three teams; otherwise the two builds' places and skills */}
+			{results.globalsim?.own && results.globalsim.skills && (
+				results.globalsim.team
+					? <TeamResults tallies={results.globalsim as any} roster={roster ?? null} />
+					: <RunnerDetailsCard tallies={results.globalsim as any} roster={roster ?? null} />
+			)}
 
 			{/* Run selector */}
 			<div class="v2-run-selector">

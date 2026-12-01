@@ -54,6 +54,7 @@ import {
 	summarizeAggregate, CompareSummary, representativeSeeds, buildSnapshotHalf,
 } from './metrics';
 import { fullSpurtJudge, FullSpurtJudge, SpurtCourse } from './spurt';
+import { addFieldRecord, addOwnRecord, FieldTally, newFieldTally, newRunnerTally, RunnerTally } from './field-stats';
 import courseData from '../../../course_data.json';
 import profileV77 from './profile-v77.json';
 
@@ -149,8 +150,14 @@ export interface GlobalsimCompareInput {
 	 *   'h2h'          — UMA 1 and UMA 2 share every race against 7 mobs, on
 	 *     mirrored adjacent-gate pairs (2 races per seed, averaged margin) so
 	 *     they can genuinely interfere (debuffs, blocking, duels).
+	 *   'team'         — the mob field as 3 teams of 3 (3v3v3): each uma races
+	 *     its own race with the same teammates and rivals. Every runner carries
+	 *     its teamId (the engine keeps debuffs off teammates), and the records
+	 *     carry the whole field so team wins and each runner's places count.
 	 */
 	fieldLayout?: GlobalsimFieldLayout;
+	/** Team layout: field runner i's team (0 = the tested uma's team, 1 and 2 the rivals). */
+	teams?: number[];
 	seedBase: number;
 	sampleCount: number;
 	threads?: number;
@@ -210,6 +217,18 @@ export interface GlobalsimStatsBlock {
 	distanceM: number;
 	sampleCount: number;   // target
 	doneSeeds: number;     // paired so far
+	/** Uma 1's and Uma 2's own places and skill activations, every layout. */
+	own: [RunnerTally, RunnerTally];
+	/** Each build's skill ids, so a skill that never fired still shows at 0%. */
+	skills: [string[], string[]];
+	/** Team layout: the whole field of Uma 1's races and of Uma 2's. */
+	team?: {
+		tallies: [FieldTally, FieldTally];
+		/** Team of each slot: slot 0 is the tested uma, slot i + 1 is field runner i. */
+		teamOfSlot: number[];
+		/** Skill ids of each field runner (slot i + 1). */
+		runnerSkills: string[][];
+	};
 }
 
 /** One uma's stamina figures for the results-pane cards, in percent. NaN shows
@@ -255,7 +274,7 @@ export interface GlobalsimCompareResults {
 
 export interface BuiltJobs { jobs: PoolJob[]; errors: string[] }
 
-export type GlobalsimFieldLayout = 'mob' | 'h2h';
+export type GlobalsimFieldLayout = 'mob' | 'h2h' | 'team';
 
 /**
  * Stream-mode tag segment for setupKeys. pool.ts reuses a worker's live
@@ -374,7 +393,16 @@ export function buildCompareJobs(
 				continue;
 			}
 			const horse = variant === 0 ? input.uma1 : input.uma2;
-			const { mobs, errors: mobErrors } = buildMobField(input.mobPreset, 0, { fixedGate: gate });
+			const built = buildMobField(input.mobPreset, 0, { fixedGate: gate });
+			const mobErrors = built.errors;
+			const team = layout === 'team';
+			const teamTags = team ? input.teams : undefined;
+			if (team && (!teamTags || teamTags.length !== input.mobPreset.runners.length)) {
+				errors.push(`team layout needs a team for each of the ${input.mobPreset.runners.length} field runners`);
+				continue;
+			}
+			// Team layout: every runner carries its team (1 = yours, 2/3 the rivals).
+			const mobs = teamTags ? built.mobs.map((m, i) => ({ ...m, teamId: teamTags[i] + 1 })) : built.mobs;
 			if (mobErrors.length) {
 				errors.push(...mobErrors.map((e: MobError) => `mob field gate ${gate}: ${e.field} ${e.message}`));
 				continue;
@@ -399,10 +427,14 @@ export function buildCompareJobs(
 				errors.push(`gate ${gate} variant ${variant + 1}: ${res.errors.map(e => `${e.field}: ${e.message}`).join('; ')}`);
 				continue;
 			}
-			const player = (res.value as any).horses[0];
+			const player = team ? { ...(res.value as any).horses[0], teamId: 1 } : (res.value as any).horses[0];
 			const merged = mergeCanonicalField(player, gate, mobs);
-			const request = { ...(res.value as any), horses: merged.horses, playerHorseIndex: merged.playerIndex };
-			const setupKey = `gs|${mode}|v${variant}|c${input.courseId}|g${gate}|${modeTag}|${hashString64(JSON.stringify({ g: input.ground, w: input.weather, s: input.season, t: input.time, gr: input.grade ?? null, h: request.horses }))}`;
+			// fieldRecord (a worker-side key, stripped before the engine): compact
+			// records then carry every runner's place and activations.
+			const request = { ...(res.value as any), horses: merged.horses, playerHorseIndex: merged.playerIndex, ...(team ? { fieldRecord: true } : {}) };
+			// Horse index -> slot (0 = the tested uma, i + 1 = field runner i).
+			const slotOf = team ? merged.horses.map((h: any, hi: number) => (hi === merged.playerIndex ? 0 : mobs.indexOf(h) + 1)) : undefined;
+			const setupKey = `gs|${mode}|${team ? 'team|' : ''}v${variant}|c${input.courseId}|g${gate}|${modeTag}|${hashString64(JSON.stringify({ g: input.ground, w: input.weather, s: input.season, t: input.time, gr: input.grade ?? null, h: request.horses }))}`;
 			for (let c = 0; c < groupSeeds.length; c += chunkSize) {
 				jobs.push({
 					id: `${variant}|${gate}|${c}`,
@@ -411,7 +443,8 @@ export function buildCompareJobs(
 					seeds: groupSeeds.slice(c, c + chunkSize),
 					mode,
 					distance: input.distance,
-				});
+					...(slotOf ? { slotOf } : {}),
+				} as PoolJob);
 			}
 		}
 	}
@@ -458,6 +491,7 @@ function buildResults(
 	jobErrors: Array<{ jobId: string; error: string }>,
 	elapsedMs: number,
 	doneSeeds: number,
+	tallies: Tallies,
 ): GlobalsimCompareResults {
 	return {
 		// results-pane computes its own min/max/mean/median from this array
@@ -485,8 +519,35 @@ function buildResults(
 			distanceM: input.distance,
 			sampleCount: input.sampleCount,
 			doneSeeds,
+			own: [cloneTally(tallies.own[0]), cloneTally(tallies.own[1])],
+			skills: [skillIdsOf(input.uma1), skillIdsOf(input.uma2)],
+			...(tallies.field ? {
+				team: {
+					tallies: [cloneField(tallies.field[0]), cloneField(tallies.field[1])] as [FieldTally, FieldTally],
+					teamOfSlot: [0, ...(input.teams ?? [])],
+					runnerSkills: input.mobPreset.runners.map((r) => (r.skills as unknown[]).map((sk) => (typeof sk === 'string' ? sk : String((sk as any)?.skillId ?? ''))).filter(Boolean)),
+				},
+			} : {}),
 		},
 	};
+}
+
+/** The running tallies a compare keeps beside its aggregate. */
+interface Tallies {
+	own: [RunnerTally, RunnerTally];
+	field?: [FieldTally, FieldTally];
+}
+
+// Partial results hand out snapshots, as they do for the margins: the live
+// tallies keep growing after a paint.
+const cloneTally = (t: RunnerTally): RunnerTally => ({ races: t.races, placing: t.placing.slice(), activated: { ...t.activated } });
+const cloneField = (t: FieldTally): FieldTally => ({ races: t.races, teamWins: t.teamWins.slice(), runners: t.runners.map(cloneTally) });
+
+/** A build's skill ids (HorseState.skills is a Map of group -> skill id). */
+function skillIdsOf(horse: HorseState): string[] {
+	const skills = (horse as any).get?.('skills');
+	if (!skills || typeof skills.values !== 'function') return [];
+	return Array.from(skills.values() as Iterable<unknown>, (id) => String(id));
 }
 
 /**
@@ -507,6 +568,13 @@ export async function runGlobalsimCompare(input: GlobalsimCompareInput): Promise
 	if (buildErrors.length) throw new Error(buildErrors.join('\n'));
 
 	const agg = newAggregate();
+	const tallies: Tallies = {
+		own: [newRunnerTally(), newRunnerTally()],
+		...(layout === 'team' ? { field: [newFieldTally(), newFieldTally()] as [FieldTally, FieldTally] } : {}),
+	};
+	const teamOfSlot = [0, ...(input.teams ?? [])];
+	// Team layout: the slot map of the job each record came from (its gate's field order).
+	const slotOfSeed = new Map<number, { a?: number[]; b?: number[] }>();
 	const marginBySeed = new Map<number, number>();       // seed → its pair margin (lengths)
 	const margins: number[] = [];
 	const pending = new Map<number, { a?: SeedCompactRecord; b?: SeedCompactRecord }>();
@@ -521,7 +589,7 @@ export async function runGlobalsimCompare(input: GlobalsimCompareInput): Promise
 		// per-message arrays. Sharing the live `margins` array kept the same
 		// identity while it silently grew, so the memo never invalidated and
 		// the streaming histogram froze at the first paint.
-		const partial = buildResults(margins.slice(), s, input, runData, jobErrors, elapsed, margins.length);
+		const partial = buildResults(margins.slice(), s, input, runData, jobErrors, elapsed, margins.length, tallies);
 		input.onProgress?.(partial);
 		return partial;
 	};
@@ -545,6 +613,8 @@ export async function runGlobalsimCompare(input: GlobalsimCompareInput): Promise
 			const b1: SeedCompactRecord = b.opp ? { seed, ...b.opp } : { seed, error: 'race B reply missing second player' };
 			const nBefore = agg.n;
 			addPairH2H(agg, [a, a2], [b1, b], input.distance);
+			// Race A's primary is UMA 1, race B's is UMA 2: their own records.
+			if (!a.error && !b.error) { addOwnRecord(tallies.own[0], a); addOwnRecord(tallies.own[1], b); }
 			if (agg.n > nBefore) {
 				const m = agg.margins[agg.margins.length - 1];
 				marginBySeed.set(seed, m);
@@ -552,18 +622,34 @@ export async function runGlobalsimCompare(input: GlobalsimCompareInput): Promise
 			}
 			return;
 		}
-		if (a.error || b.error) { addPair(agg, a, b, input.distance); return; }
+		if (a.error || b.error) { addPair(agg, a, b, input.distance); slotOfSeed.delete(seed); return; }
 		addPair(agg, a, b, input.distance);
+		addOwnRecord(tallies.own[0], a);
+		addOwnRecord(tallies.own[1], b);
+		if (tallies.field) {
+			const maps = slotOfSeed.get(seed);
+			slotOfSeed.delete(seed);
+			if (maps?.a && maps.b) {
+				addFieldRecord(tallies.field[0], a, maps.a, teamOfSlot);
+				addFieldRecord(tallies.field[1], b, maps.b, teamOfSlot);
+			}
+		}
 		const m = agg.margins[agg.margins.length - 1];
 		marginBySeed.set(seed, m);
 		margins.push(m);
 	};
 	const onRecord = (job: PoolJob, records: any[]) => {
 		const side = job.id.startsWith('1|') ? 'b' : 'a';
+		const slotOf = (job as PoolJob & { slotOf?: number[] }).slotOf;
 		for (const r of records as SeedCompactRecord[]) {
 			const slot = pending.get(r.seed) || {};
 			slot[side] = r;
 			pending.set(r.seed, slot);
+			if (slotOf) {
+				const maps = slotOfSeed.get(r.seed) || {};
+				maps[side] = slotOf;
+				slotOfSeed.set(r.seed, maps);
+			}
 			pairIfReady(r.seed);
 		}
 		// Streaming paint (plan §4.1): the pane re-renders with the running

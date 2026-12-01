@@ -506,12 +506,13 @@ export interface SessionState {
 export interface FieldSettings {
 	seed?: number;
 	paired?: boolean;
-	layout?: 'mob' | 'h2h';
+	layout?: 'team' | 'mob' | 'h2h';
 	gate?: number | 'auto';
 	preset?: string;
 	/** A share link to one of the sender's own fields carries the field: its
-	 *  name and 8 runners. Checked by parseTeamData (team-presets.ts) on load. */
-	team?: { name: string; runners: unknown[] };
+	 *  name and 8 runners, and its team tags when it has them. Checked by
+	 *  parseTeamData (team-presets.ts) on load. */
+	team?: { name: string; runners: unknown[]; teams?: unknown[] };
 }
 
 /** The field settings a stored session or a link may carry. Anything out of
@@ -522,7 +523,7 @@ export function parseFieldSettings(json: unknown): FieldSettings {
 	const out: FieldSettings = {};
 	if (typeof j.seed === 'number' && Number.isInteger(j.seed) && j.seed >= 0 && j.seed <= 0xFFFFFFFF) out.seed = j.seed;
 	if (typeof j.paired === 'boolean') out.paired = j.paired;
-	if (j.layout === 'mob' || j.layout === 'h2h') out.layout = j.layout;
+	if (j.layout === 'team' || j.layout === 'mob' || j.layout === 'h2h') out.layout = j.layout;
 	if (j.gate === 'auto' || (typeof j.gate === 'number' && Number.isInteger(j.gate) && j.gate >= 0 && j.gate <= 8)) out.gate = j.gate;
 	if (typeof j.preset === 'string' && j.preset.length <= 64) out.preset = j.preset;
 	if (j.team && typeof j.team === 'object' && Array.isArray((j.team as any).runners)) out.team = j.team as FieldSettings['team'];

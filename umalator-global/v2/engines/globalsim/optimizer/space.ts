@@ -25,6 +25,7 @@
 import skillmeta from '../../../../../skill_meta.json';
 import skilldata from '../../../../skill_data.json';
 import { calculateSkillCost, isPurpleSkill, skillGroups } from '../../../skill-chart-utils';
+import { isEvolvedSkill } from '../../../evolved-skills';
 
 const metaOf = skillmeta as Record<string, { groupId?: string }>;
 
@@ -124,6 +125,7 @@ export function buildSpace(input: SpaceInput): BuildSpace {
 		const gid = metaOf[id]?.groupId;
 		if (!gid) { warnings.push(`skill ${id}: no groupId in skill_meta (skipped)`); continue; }
 		if (isPurpleSkill(id)) continue; // plan §4: purple skills are never offered
+		if (isEvolvedSkill(id)) continue; // a career evolves the base skill; nobody buys the evolution
 		if (input.knownSkillIds && !input.knownSkillIds.has(id)) continue; // coverage gate
 		if (input.isOfferable && !input.isOfferable(id)) continue;
 		if (exclude.has(id)) continue;

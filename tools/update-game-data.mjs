@@ -5,7 +5,8 @@
  * The game keeps its own master.mdb current on every patch. This copies it into
  * docs/master.mdb, merges the live skills' definitions into skill_data.json
  * (tools/skill-drift.ts --fix: JP-only entries and the 1.2 scenario patch are
- * kept), and runs umalator-global/build.mjs, which regenerates not-in-game.json,
+ * kept), rebuilds the engine's skill supplement (tools/globalsim-supplement.mjs), and
+ * runs umalator-global/build.mjs, which regenerates not-in-game.json,
  * the umas.json and skillnames.json names, the career files and the CM dates from
  * it. Then the data tests run.
  *
@@ -40,7 +41,9 @@ const DATA_FILES = [
 	'umalator-global/not-in-game.json',
 	'umalator-global/career-unbuyable.json',
 	'umalator-global/career-card-skills.json',
+	'umalator-global/evolved-skills.json',
 	'umalator-global/v2/cm-presets.generated.json',
+	'globalsim/skills-supplement.json',
 ];
 
 const args = process.argv.slice(2);
@@ -93,6 +96,7 @@ log(`copying ${gameMdb} (${fs.statSync(gameMdb).mtime.toISOString()}) to docs/ma
 fs.copyFileSync(gameMdb, DOCS_MDB);
 
 run('merging live skill definitions into skill_data.json', 'npm', ['run', '-s', 'check:skill-drift', '--', '--fix']);
+run('rebuilding the engine skill supplement', 'node', ['tools/globalsim-supplement.mjs']);
 // build.mjs resolves its entry points against its own folder.
 run('regenerating the data files (umalator-global/build.mjs)', 'node', ['build.mjs'], path.join(ROOT, 'umalator-global'));
 run('data tests', 'npm', ['run', '-s', 'test:skill-drift']);

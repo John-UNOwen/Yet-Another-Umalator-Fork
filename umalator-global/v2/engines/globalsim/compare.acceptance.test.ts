@@ -365,3 +365,62 @@ test('(g) each progress paint delivers an independent results snapshot (streamin
 	t.equal(first.ref.length, first.len, 'an early paint’s snapshot does not mutate after delivery');
 	t.end();
 });
+
+// ── (h) every layout: each build's own places and skill activations ─────────
+
+test('(h) own tallies: one per build, matching the placing histograms', async t => {
+	const plain = horseWithSkills(['100011', '100031', '100051']);
+	const boosted = horseWithSkills(['100011', '100031', '100051', '200011']);
+	const res = await compare(plain, boosted, { sampleCount: 60 });
+	const gs = res.globalsim;
+	const [own1, own2] = gs.own;
+	t.equal(own1.races, gs.doneSeeds, 'Uma 1 tally counts every paired race');
+	t.equal(own2.races, gs.doneSeeds, 'Uma 2 tally counts every paired race');
+	t.deepEqual(own1.placing, gs.placing1, "Uma 1's places match the placing histogram");
+	t.deepEqual(own2.placing, gs.placing2, "Uma 2's places match the placing histogram");
+	t.ok(own2.activated['200011'] > 0 && own2.activated['200011'] <= own2.races, 'Uma 2 activates the skill it has');
+	t.equal(own1.activated['200011'], undefined, 'Uma 1 never activates a skill it lacks');
+	t.deepEqual([...gs.skills[1]].sort(), ['100011', '100031', '100051', '200011'], "Uma 2's skill list is its build");
+	t.equal(gs.team, undefined, 'no team block outside team mode');
+	t.end();
+});
+
+// ── (i) team layout (3v3v3): team ids in the requests, team wins counted ─────
+
+const ROW_TEAMS = [0, 0, 1, 1, 1, 2, 2, 2];
+
+test('(i) team layout: every runner carries its team, records carry the field', t => {
+	const h = horseWithSkills(['100011', '100031', '100051']);
+	const built = buildCompareJobs(compareInput(h, h, { fieldLayout: 'team', teams: ROW_TEAMS, fixedGate: 4 }), [BASE_SEED], 'compact');
+	t.equal(built.errors.length, 0, 'jobs build');
+	const req = built.jobs[0].request as any;
+	t.equal(req.fieldRecord, true, 'the request asks for field records');
+	const ids = req.horses.map((x: any) => x.teamId).sort();
+	t.deepEqual(ids, [1, 1, 1, 2, 2, 2, 3, 3, 3], 'three teams of three');
+	t.equal(req.horses[req.playerHorseIndex].teamId, 1, 'the tested uma is on team 1');
+	const slotOf = (built.jobs[0] as any).slotOf as number[];
+	t.deepEqual([...slotOf].sort(), [0, 1, 2, 3, 4, 5, 6, 7, 8], 'every slot appears once');
+	t.equal(slotOf[req.playerHorseIndex], 0, 'the player is slot 0');
+	t.ok(req.horses.every((x: any, hi: number) => hi === req.playerHorseIndex || x.teamId === ROW_TEAMS[slotOf[hi] - 1] + 1), "each runner's teamId is its slot's team");
+	const bad = buildCompareJobs(compareInput(h, h, { fieldLayout: 'team' }), [BASE_SEED], 'compact');
+	t.ok(bad.errors.length > 0, 'team layout without teams is refused');
+	t.end();
+});
+
+test('(j) team layout run: team wins and every runner tallied', async t => {
+	const h = horseWithSkills(['100011', '100031', '100051']);
+	const res = await compare(h, h, { fieldLayout: 'team', teams: ROW_TEAMS, sampleCount: 60 } as any);
+	const gs = res.globalsim;
+	t.ok(gs.team, 'team block present');
+	const [a, b] = gs.team!.tallies;
+	t.equal(a.races, gs.doneSeeds, "Uma 1's field tally counts every paired race");
+	t.equal(a.teamWins.reduce((x, y) => x + y, 0), a.races, 'exactly one team wins each race');
+	t.ok(a.runners.every(r => r.races === a.races && r.placing.reduce((x, y) => x + y, 0) === a.races), 'every runner has one place per race');
+	for (let k = 0; k < 9; k++) t.equal(a.runners.reduce((n, r) => n + r.placing[k], 0), a.races, `place ${k + 1} taken once per race`);
+	t.deepEqual(a.runners[0].placing, gs.own[0].placing, "slot 0 is Uma 1's own record");
+	t.deepEqual(a, b, 'identical builds: identical field tallies');
+	t.deepEqual(gs.team!.teamOfSlot, [0, ...ROW_TEAMS], 'team of each slot');
+	t.equal(gs.team!.runnerSkills.length, 8, 'skill lists for the 8 field runners');
+	t.ok(a.runners.slice(1).some(r => Object.keys(r.activated).length > 0), 'field runners activate skills');
+	t.end();
+});

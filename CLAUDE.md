@@ -187,6 +187,26 @@ compiled to wasm by the `globalsim-wasm/` crate and run in the browser by the wo
 [docs/globalsim-upgrade.md](docs/globalsim-upgrade.md) documents the branch and its acceptance
 numbers.
 
+**Engine skill table.** `globalsim/skills.json` is the engine's validated v70 table plus
+`globalsim/skills-supplement.json`, merged by `tools/globalsim-coverage.mjs`, which also fails the
+build when a Global-live skill is in neither. `tools/globalsim-supplement.mjs`
+(`npm run globalsim:supplement`) writes the supplement from `docs/master.mdb`: every live skill in
+`skill_data.json` that v70 lacks. It writes the engine's own format (`valueUsage`,
+`durationUsage`, `cooldown`, `levelModifiers`, raw magnitudes), because the engine's loader ignores
+the app's `scaling`/`durationScaling` keys. The same conversion reproduces 728 of v70's 730 mdb
+skills exactly (the other two differ only in the hand-set `raceInactive`). The coverage gate checks
+each supplement entry against `skill_data.json` field by field, allowing for the 1.2 scenario
+patch. The engine has no tier table for valueUsage 2 (acquired skills) or 19 (runners passed), so
+the Wisdom scenario skills and Lyrical Journey race those effects at ×1.
+
+**Evolved skills** (rarity 6, live on Global since 2026-12-01). `umalator-global/evolved-skills.json`
+(from `skill_upgrade_description` in `build.mjs`) names each one's outfit, rank and base skill. The
+mdb never names the base: it is the outfit's awakening skill at the same rank, one gold skill for all
+236, and `skill_meta.json` already puts the evolved skill in that skill's group, so adding it replaces
+the base. `v2/evolved-skills.ts` holds the rules: the picker offers an evolved skill only to its own
+outfit, the Skill chart measures the uma's own two (swapped in over the base), and the optimizer never
+offers one, since a career evolves the base skill and nobody buys the evolution.
+
 The classic TypeScript engine has been removed: the JP v1 app, the classic Global v1 app,
 the v2 classic worker (`v2/simulator.worker.ts`) and the HP/stamina calculator all went with
 it. There is no v1 left to compare against: `umalator-global/v2/` is the app, served at the
@@ -401,8 +421,12 @@ fan-club state, the training levels and `live_data_set`.
 
 The **Edit teams** button in front of the Field select opens `v2/team-modal.tsx`: make, duplicate,
 rename and delete fields, and lay out the 9 gates on a 3×3 grid (one cell is the tested uma).
-The modal also holds the Gate (Fixed / Random) and Layout (Mob field / Head-to-head) switches,
+The modal also holds the Gate (Fixed / Random) and Layout (Team / Mob field / Head-to-head) switches,
 which are the same settings as the header's.
+
+There are two built-in fields in `mob-presets.json`: `bare` (the default runners with no skills) and
+`default` (their uniques as the inherited `9xxxxx` versions, Front Runner Savvy ◎ on the Nige
+runners, and all 8 distance ◎ corner and straightaway skills on everyone).
 
 - **Storage**: `v2/team-presets.ts`, localStorage key `umalator_v2_team_presets`. A team keeps its 8
   runners as `UmaState`s (`v2/uma-state.ts`), so a runner is edited with the uma panel or picked from
@@ -420,6 +444,22 @@ which are the same settings as the header's.
   both against the field builders.
 - **Share links** carry a team's runners (`FieldSettings.team`), since the field exists only in the
   sender's browser. On load, a saved team with the same runners is reused, else one is added.
+- **Team layout (3v3v3, Compare only)**: the field races as three teams of three, sent to the engine
+  as `teamId` (debuffs skip teammates, target type 11 hits them). With a random gate the grid rows
+  are the teams (`rowTeams`); with a fixed gate a saved field's own `teams` tags are used and can be
+  set per runner in the modal (`activeTeamTags`, `teamTagsProblem` needs 3 per team). Uma 1 and Uma 2
+  each race their own race with the same teammates and rivals; it replaces head-to-head. The skill
+  chart and the optimizer always race the mob field.
+
+**Field records and runner details.** A compare request with `fieldRecord: true` (stripped by the
+worker before preparing) makes each seed's compact record carry `field: [{finishOrder,
+skillActivations}]` per horse, built in Rust by `run_compact_field` (wasm and the native addon) or by
+the JS `extractCompact(..., true)` fallback; `compact-parity.test.ts` checks they agree. The native
+addon must be rebuilt to have it, else the sim-server lane uses the fallback. `engines/globalsim/field-stats.ts`
+tallies placings and skill activations; `compare.ts` keeps the two umas' own tallies in every layout
+and the whole field's in team mode. `v2/compare-details.tsx` shows them: in Compare, a card with each
+uma's Win / Podium / Top 5, exact placings and skill activation rates; in team mode, the three teams'
+win rates and each runner's share, each with a details view.
 
 **Import race** (`v2/race-import.ts`, `v2/race-import-modal.tsx`; the Umas tab's saved builds and the
 Team modal) reads one real race:
@@ -485,6 +525,7 @@ aliased into itself.
 - `umalator-global/not-in-game.json`: Auto-generated list of fast-forwarded skills/outfits (built from master.mdb diff)
 - `umalator-global/career-unbuyable.json`: Auto-generated list of skills the skill screen never sells (`skill_data.grade_value < 0` in master.mdb), kept out of a career snapshot's skill pool
 - `umalator-global/career-card-skills.json`: Auto-generated list of the skills each outfit brings into a career (`available_skill_set` by `card_data.available_skill_set_id`), as `[skillId, need_rank]` pairs (need_rank 0 is always offered, 2-5 needs that awakening level), added to a career snapshot's skill pool
+- `umalator-global/evolved-skills.json`: Auto-generated map of each evolved skill to its outfit, rank and base skill (`skill_upgrade_description`, base = the outfit's awakening skill at that rank)
 
 **Metadata:**
 - `skill_meta.json`: Metadata about skills (root directory)
@@ -572,8 +613,9 @@ npm run data:update -- --commit     # same, but commit to a data/game-<date>-<ha
 ```
 
 `tools/update-game-data.mjs` copies the game's mdb to `docs/master.mdb`, runs
-`check:skill-drift --fix`, runs `umalator-global/build.mjs` (not-in-game, the umas.json and
-skillnames.json names, the career files) and the skill-drift and career-import tests. It does
+`check:skill-drift --fix`, rebuilds the engine supplement (`tools/globalsim-supplement.mjs`), runs
+`umalator-global/build.mjs` (not-in-game, the umas.json and skillnames.json names, the career files,
+evolved-skills.json) and the skill-drift and career-import tests. It does
 nothing when the mdb has not changed. `--mdb <path>` (or `UMA_MASTER_MDB`) points it at another
 install, and `--force` reruns anyway. With `--commit` it builds the commit through a scratch
 index and puts the checkout's files back, so the current branch is never touched. It needs the

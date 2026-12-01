@@ -7,7 +7,8 @@
 
 import test from 'tape';
 import path from 'path';
-import { isPurpleSkill, skillGroups } from '../../../skill-chart-utils';
+import { getBaseSkillsToTest, isPurpleSkill, skillGroups } from '../../../skill-chart-utils';
+import { evolvedSkillOutfit, isEvolvedSkill, skillFitsOutfit } from '../../../evolved-skills';
 import {
 	affordable, affordableAdds, assertFeasible, buildSpace, costOf, simIdentity, simIds,
 } from './space';
@@ -198,5 +199,34 @@ test('identity / cost / feasibility invariants', t => {
 	t.ok(affordable(tight, [a]), 'tight budget still admits the single affordable option');
 	const adds = affordableAdds(tight, []);
 	t.ok(adds.every(o => o.cost <= tight.budget), 'affordableAdds lists only what fits');
+	return t.end();
+});
+
+test('evolved skills: one outfit each, measured by the chart, never bought', t => {
+	const evolved = require(path.join(repoRoot, 'evolved-skills.json')) as Record<string, { outfit: string; base: string | null; rank: number }>;
+	const skilldata = require(path.join(repoRoot, 'skill_data.json')) as Record<string, { rarity: number }>;
+	const notInGame = new Set((require(path.join(repoRoot, 'not-in-game.json')) as { skills: string[] }).skills);
+	const live = Object.keys(skilldata).filter(id => skilldata[id].rarity === 6 && !notInGame.has(id));
+	t.ok(live.length > 0, 'Global has evolved skills');
+	t.same(live.filter(id => !(id in evolved)), [], 'every Global evolved skill names its outfit');
+	t.same(Object.keys(evolved).filter(id => !evolved[id].base || skillmeta[id]?.groupId !== skillmeta[evolved[id].base!]?.groupId), [],
+		'each evolves from the awakening skill skill_meta puts in its group');
+
+	const [id, own] = Object.entries(evolved)[0];
+	const other = Object.keys(evolved).find(e => evolved[e].outfit !== own.outfit)!;
+	t.ok(isEvolvedSkill(id) && evolvedSkillOutfit(id) === own.outfit, 'evolved skill and its outfit');
+	t.ok(skillFitsOutfit(id, own.outfit), 'offered to its own outfit');
+	t.notOk(skillFitsOutfit(other, own.outfit), 'not offered to another outfit');
+	t.notOk(skillFitsOutfit(id, undefined), 'not offered without an outfit');
+	t.ok(skillFitsOutfit(own.base!, undefined), 'other skills fit every uma');
+	t.ok(skillFitsOutfit('407011', undefined) && !isEvolvedSkill('407011'), 'a rarity-6 scenario skill is open to every uma');
+
+	const pool = getBaseSkillsToTest({ outfitId: own.outfit } as any);
+	const ownEvolved = Object.keys(evolved).filter(e => evolved[e].outfit === own.outfit);
+	t.same(pool.filter(isEvolvedSkill).sort(), ownEvolved.sort(), "the chart measures the uma's own evolved skills and no others");
+	t.same(getBaseSkillsToTest({ outfitId: '' } as any).filter(isEvolvedSkill), [], 'none without an outfit');
+
+	const space = buildSpace({ purchasable: ownEvolved, ownedByGroup: new Map(), fixedIds: [], hints: new Map(), budget: 10000 });
+	t.equal(space.options.length, 0, 'the optimizer never offers an evolution');
 	return t.end();
 });

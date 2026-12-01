@@ -88,6 +88,12 @@ export interface PreparedRaceInstance {
 	 */
 	run_compact_gated?(seed: number, gate: number, trackSkillId: string, secondPlayerIndex: number, distance: number): string;
 	/**
+	 * run_compact plus `field`: every runner's finishOrder and skillActivations,
+	 * in horse order (team-mode compare). Absent on older pkg builds and on the
+	 * sim-server lanes; the worker then falls back to run() + extractCompact.
+	 */
+	run_compact_field?(seed: number, trackSkillId: string, secondPlayerIndex: number, distance: number): string;
+	/**
 	 * Batch compact lane (sim-server gpu backend): one facade call runs the whole
 	 * seed chunk. Returns a JSON array of the same records run_compact returns, in
 	 * seed order (refused seeds as {seed, gpuFallback}). Absent elsewhere, the
@@ -214,6 +220,22 @@ interface HeldPrep {
 	trackSkillId?: string;
 	secondPlayerIndex?: number;
 	distance?: number;
+	/** The request asked for the per-runner `field` block (request key `fieldRecord`, stripped before the engine sees it). */
+	fieldRecord?: boolean;
+}
+
+/**
+ * Request key that asks for the per-runner `field` block in compact records.
+ * Carried inside the request so it reaches the worker with the setup it belongs
+ * to; the worker removes it before preparing.
+ */
+export const FIELD_RECORD_KEY = 'fieldRecord';
+
+/** The request without the worker-only field flag, and whether it was set. */
+function splitFieldFlag(request: Record<string, unknown>): { request: Record<string, unknown>; field: boolean } {
+	if (!request || !(FIELD_RECORD_KEY in request)) return { request, field: false };
+	const { [FIELD_RECORD_KEY]: flag, ...rest } = request;
+	return { request: rest, field: flag === true };
 }
 
 /** ms since (monotonic where the host gives it, else wall clock). */
@@ -264,7 +286,7 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 		geometryRegistered.add(courseId);
 	}
 
-	function extractCompact(reply: any, seed: number, trackSkillId?: string, secondPlayerIndex?: number, distance?: number): SeedCompactRecord {
+	function extractCompact(reply: any, seed: number, trackSkillId?: string, secondPlayerIndex?: number, distance?: number, field = false): SeedCompactRecord {
 		const pi = reply.playerHorseIndex as number;
 		const res = reply.results && reply.results[pi];
 		if (!res || typeof res.finishTimeRaw !== 'number') {
@@ -345,6 +367,23 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 				if (ev && ev.horseIndex === pi && String(ev.skillId ?? ev.id) === trackSkillId) n++;
 			}
 			rec.activations = n;
+		}
+		// Team-mode compare: every runner's place and skill activations, in horse
+		// order (wasm run_compact_field builds the same block).
+		if (field && Array.isArray(reply.results)) {
+			const counts: Record<string, number>[] = reply.results.map(() => ({}));
+			for (const ev of Array.isArray(reply.skillEvents) ? reply.skillEvents : []) {
+				const hi = ev?.horseIndex;
+				if (typeof hi !== 'number' || hi < 0 || hi >= counts.length) continue;
+				const raw = ev.skillId ?? ev.id;
+				if (raw == null) continue;
+				const k = String(raw);
+				counts[Math.floor(hi)][k] = (counts[Math.floor(hi)][k] ?? 0) + 1;
+			}
+			rec.field = reply.results.map((r: any, i: number) => ({
+				finishOrder: typeof r?.finishOrder === 'number' ? r.finishOrder : null,
+				skillActivations: counts[i],
+			}));
 		}
 		return rec;
 	}
@@ -428,7 +467,7 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 			await ensureGeometry(w, courseId);
 			// skillData-omitting requests get the table this worker was given
 			// once (adapter config.skillData === null path).
-			const requestObj = m.request as Record<string, unknown>;
+			const { request: requestObj, field } = splitFieldFlag(m.request as Record<string, unknown>);
 			const requestFinal = heldSkillData != null && !engineHoldsSkill && requestObj && requestObj.skillData == null
 				? { ...requestObj, skillData: heldSkillData }
 				: requestObj;
@@ -441,7 +480,7 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 			const t0 = nowMs();
 			const race = new w.PreparedRace(json);
 			const prepareMs = nowMs() - t0;
-			const prep: HeldPrep = { setupKey: m.setupKey, race, canCompact: typeof race.run_compact === 'function', trackSkillId: m.trackSkillId, secondPlayerIndex: m.secondPlayerIndex, distance: m.distance };
+			const prep: HeldPrep = { setupKey: m.setupKey, race, canCompact: typeof race.run_compact === 'function', trackSkillId: m.trackSkillId, secondPlayerIndex: m.secondPlayerIndex, distance: m.distance, fieldRecord: field };
 			prepared.set(m.setupKey, prep);
 			// Bound memory: evict the least-recently-used preparations.
 			while (prepared.size > PREPARED_LRU) {
@@ -473,7 +512,41 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 		}
 	}
 
-	function runOneChunk(race: PreparedRaceInstance, seeds: number[], full: boolean, compact: boolean, trackSkillId: string, secondPlayerIndex: number, distance: number, records: any[], gates?: number[]): string | null {
+	function runOneChunk(race: PreparedRaceInstance, seeds: number[], full: boolean, compact: boolean, trackSkillId: string, secondPlayerIndex: number, distance: number, records: any[], gates?: number[], field = false): string | null {
+		// Field records: the wasm entry when the handle has it, else the full
+		// reply through extractCompact. The gated and batch lanes have no field
+		// block, so they never answer a field job.
+		if (field && !full) {
+			const fieldCall = race.run_compact_field;
+			for (const seed of seeds) {
+				const i32 = seed >= -2147483648 && seed <= 2147483647;
+				let text: string;
+				try {
+					text = typeof fieldCall === 'function' && i32
+						? fieldCall.call(race, seed, trackSkillId, secondPlayerIndex, distance)
+						: race.run(seed);
+				} catch (e: any) {
+					const msg = String(e && e.message || e);
+					if (isDeadlyError(msg)) return msg;
+					records.push({ seed, error: msg });
+					continue;
+				}
+				if (typeof text === 'string' && text.startsWith('{"error"')) {
+					let err = 'engine error reply';
+					try { err = JSON.parse(text).error || err; } catch { /* keep generic */ }
+					records.push({ seed, error: err });
+					continue;
+				}
+				let reply: any;
+				try { reply = JSON.parse(text); } catch (e: any) {
+					records.push({ seed, error: `reply parse failed: ${String(e && e.message || e)}` });
+					continue;
+				}
+				if (!reply || typeof reply !== 'object') { records.push({ seed, error: 'compact reply not an object' }); continue; }
+				records.push(typeof fieldCall === 'function' && i32 ? reply : extractCompact(reply, seed, trackSkillId, secondPlayerIndex, distance, true));
+			}
+			return null;
+		}
 		// Gated arm: one gate-0 preparation runs every seed at its own gate. The
 		// per-seed call is the only shape the wrapper exposes, so the batch seam
 		// below is skipped. A missing entry fails the chunk loudly: the gate-0
@@ -588,7 +661,7 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 		const groups = parts.map((part) => {
 			let text = textByKey.get(part.setupKey);
 			if (text === undefined) {
-				const requestObj = part.request as Record<string, unknown>;
+				const requestObj = splitFieldFlag(part.request as Record<string, unknown>).request;
 				const requestFinal = heldSkillData != null && !engineHoldsSkill && requestObj && requestObj.skillData == null
 					? { ...requestObj, skillData: heldSkillData }
 					: requestObj;
@@ -670,7 +743,7 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 						continue;
 					}
 					try {
-						const requestObj = part.request as Record<string, unknown>;
+						const requestObj = splitFieldFlag(part.request as Record<string, unknown>).request;
 						const requestFinal = heldSkillData != null && !engineHoldsSkill && requestObj && requestObj.skillData == null
 							? { ...requestObj, skillData: heldSkillData }
 							: requestObj;
@@ -713,7 +786,8 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 			prep.secondPlayerIndex ?? -1,
 			prep.distance ?? 0,
 			records,
-					m.gates,
+			m.gates,
+			prep.fieldRecord === true,
 		);
 		if (dead) {
 			prepared.delete(prep.setupKey);

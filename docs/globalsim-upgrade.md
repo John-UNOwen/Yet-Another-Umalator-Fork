@@ -121,8 +121,11 @@ Rename + rewire (then commit):
 
 ## 4. Re-validate the skill supplement against the new engine
 
-`globalsim/skills-supplement.json` (the fork's batch-1 ported skills) must
-still prepare inside the new engine. Run the merged-table build + coverage:
+`globalsim/skills-supplement.json` (every Global-live skill the v70 table lacks,
+written in the engine's format from `docs/master.mdb` by `npm run globalsim:supplement`)
+must still prepare inside the new engine. If the new engine ships a newer validated
+table, regenerate the supplement first so it drops the skills that table now covers.
+Run the merged-table build + coverage:
 
 ```powershell
 npm run globalsim:coverage:write    # regenerates the tracked globalsim/coverage-report.md

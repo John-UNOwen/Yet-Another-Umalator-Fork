@@ -56,6 +56,12 @@ impl PreparedRace {
         race.run_compact(seed, &track_skill_id, second_player_index, distance).map_err(Error::from_reason)
     }
 
+    #[napi(js_name = "run_compact_field")]
+    pub fn run_compact_field(&mut self, seed: i32, track_skill_id: String, second_player_index: i32, distance: f64) -> Result<String> {
+        let race = self.inner.as_mut().ok_or_else(|| Error::from_reason(DEAD))?;
+        race.run_compact_field(seed, &track_skill_id, second_player_index, distance).map_err(Error::from_reason)
+    }
+
     #[napi(js_name = "run_compact_gated")]
     pub fn run_compact_gated(&mut self, seed: i32, gate: i32, track_skill_id: String, second_player_index: i32, distance: f64) -> Result<String> {
         let race = self.inner.as_mut().ok_or_else(|| Error::from_reason(DEAD))?;

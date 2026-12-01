@@ -20,6 +20,7 @@ import skillmeta from '../../skill_meta.json';
 import skillnames from '../skillnames.json';
 import umas from '../../umas.json';
 import notInGame from '../not-in-game.json';
+import { evolvedSkillOutfit } from './evolved-skills';
 
 /**
  * Check if a skill is a purple (evolved) variant
@@ -354,7 +355,9 @@ export function isGeneralSkill(id: string): boolean {
 
 /**
  * Get base list of skills to test in chart mode.
- * Filters to general skills only (no character-specific uniques).
+ * Filters to general skills only (no character-specific uniques), plus the
+ * uma's own evolved skills: swapped in over their base skill, each row shows
+ * what that evolution adds.
  *
  * When `hideNotInGame` is true, ALSO pre-filters out skills that aren't on
  * the live Global server (per not-in-game.json). This saves chart-mode
@@ -364,7 +367,7 @@ export function isGeneralSkill(id: string): boolean {
 export function getBaseSkillsToTest(uma: UmaState, hideNotInGame: boolean = false): string[] {
 	const notInGameSet = hideNotInGame ? new Set(notInGame.skills) : null;
 	return Object.keys(skilldata).filter(id => {
-		if (!isGeneralSkill(id)) return false;
+		if (!isGeneralSkill(id) && !(uma.outfitId && evolvedSkillOutfit(id) === uma.outfitId)) return false;
 		if (notInGameSet && notInGameSet.has(id)) return false;
 		return true;
 	});
