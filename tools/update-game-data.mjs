@@ -13,12 +13,15 @@
  *   node tools/update-game-data.mjs [--mdb <path>] [--force] [--commit]
  *
  *   --mdb     the game's master.mdb (default: env UMA_MASTER_MDB, else the Steam install)
- *   --force   run even when docs/master.mdb already matches the game's
+ *   --force   run even when docs/master.mdb already matches the game's, or when the
+ *             game's mdb lacks skills or outfits docs/master.mdb has (an older client)
  *   --commit  put the result on a branch data/game-<date>-<hash> made from master, and
  *             leave this checkout as it was. For the scheduled run: the checkout's data
  *             files must match master's, and an mdb that already has a branch is skipped.
  *
- * Never pushes. Exit code 0 when up to date or updated, 1 on a failed step.
+ * A failed step puts every data file back as it was before the run, so the next
+ * run starts clean. Never pushes. Exit code 0 when up to date or updated, 1 on a
+ * failed step.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -54,7 +57,46 @@ const commit = flag('--commit');
 const gameMdb = path.resolve(opt('--mdb') ?? process.env.UMA_MASTER_MDB ?? STEAM_MDB);
 
 const log = msg => console.log(`[data:update] ${msg}`);
-const fail = msg => { console.error(`[data:update] ${msg}`); process.exit(1); };
+
+// The data files as they were before this run changed any of them: a failed
+// step restores them, so a scheduled --commit run never wedges on its own
+// leftovers.
+let backup = null;
+function takeBackup() {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uma-data-backup-'));
+	backup = { dir, files: DATA_FILES.filter(f => fs.existsSync(path.join(ROOT, f))) };
+	for (const f of backup.files) {
+		fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+		fs.copyFileSync(path.join(ROOT, f), path.join(dir, f));
+	}
+}
+function dropBackup() {
+	if (backup) fs.rmSync(backup.dir, { recursive: true, force: true });
+	backup = null;
+}
+function restoreBackup() {
+	if (!backup) return;
+	for (const f of backup.files) fs.copyFileSync(path.join(backup.dir, f), path.join(ROOT, f));
+	console.error(`[data:update] put back the ${backup.files.length} data files as they were before this run`);
+	dropBackup();
+}
+const fail = msg => { console.error(`[data:update] ${msg}`); restoreBackup(); process.exit(1); };
+
+/** Skill and outfit ids in `older` that `newer` lacks: a real update only adds. */
+async function missingFrom(newer, older) {
+	const { DatabaseSync } = await import('node:sqlite');
+	const ids = (file, table) => {
+		const db = new DatabaseSync(file, { readOnly: true });
+		try { return new Set(db.prepare(`SELECT id FROM ${table}`).all().map(r => r.id)); }
+		finally { db.close(); }
+	};
+	const out = [];
+	for (const table of ['skill_data', 'card_data']) {
+		const have = ids(newer, table);
+		for (const id of ids(older, table)) if (!have.has(id)) out.push(`${table} ${id}`);
+	}
+	return out;
+}
 
 const git = (gitArgs, env) => execFileSync('git', ['-c', 'safe.directory=*', ...gitArgs], {
 	cwd: ROOT, encoding: 'utf-8', env: env ? { ...process.env, ...env } : process.env,
@@ -92,6 +134,17 @@ if (commit) {
 	process.exit(0);
 }
 
+// An older client (another install, a stale copy) would rewrite the data
+// backwards: refuse it unless forced.
+if (fs.existsSync(DOCS_MDB) && !force) {
+	const lost = await missingFrom(gameMdb, DOCS_MDB);
+	if (lost.length) {
+		fail(`${gameMdb} lacks ${lost.length} id(s) docs/master.mdb has (${lost.slice(0, 5).join(', ')}${lost.length > 5 ? ', ...' : ''}), `
+			+ 'so it looks older than the checkout. Pass --force to use it anyway.');
+	}
+}
+
+takeBackup();
 log(`copying ${gameMdb} (${fs.statSync(gameMdb).mtime.toISOString()}) to docs/master.mdb`);
 fs.copyFileSync(gameMdb, DOCS_MDB);
 
@@ -104,12 +157,14 @@ run('career import tests', 'npm', ['run', '-s', 'test:career-import']);
 
 const changed = DATA_FILES.filter(f => git(['status', '--porcelain', '--', f]));
 if (!changed.length) {
+	dropBackup();
 	log('the data files did not change');
 	process.exit(0);
 }
 log(`changed: ${changed.join(', ')}`);
 
 if (!commit) {
+	dropBackup();
 	log('done. Review with git diff, then commit.');
 	process.exit(0);
 }
@@ -128,9 +183,13 @@ try {
 	const sha = git(['commit-tree', tree, '-p', BASE, '-m', message]);
 	git(['branch', branch, sha]);
 	log(`committed ${sha.slice(0, 10)} to ${branch} (not pushed). Merge it into ${BASE} to deploy.`);
+} catch (e) {
+	fs.rmSync(index, { force: true });
+	fail(`committing failed: ${e.message}`);
 } finally {
 	fs.rmSync(index, { force: true });
 }
+dropBackup();
 // --worktree only, so the checkout's own index is left as it was.
 git(['restore', '--worktree', `--source=${BASE}`, '--', ...changed]);
 log('restored the checkout\'s data files to master\'s');

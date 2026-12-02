@@ -358,13 +358,20 @@ function syncSkillNames() {
 			if (fs.existsSync(livePath)) upstreamNamed = new Set(JSON.parse(fs.readFileSync(livePath, 'utf-8')).skills || []);
 		} catch { /* fall through: without the list, behave as before */ }
 
+		// A skill the app carries (skill_data.json) that has no name yet takes
+		// its official one, so a skill added from the mdb is never nameless.
+		const appSkills = new Set(Object.keys(JSON.parse(fs.readFileSync(path.join(dirname, 'skill_data.json'), 'utf-8'))));
+
 		const changes = [];
 		for (const id of inGame) {
 			if (upstreamNamed.has(id)) continue;
 			const off = official.get(id);
 			if (!off) continue;
 			const cur = skillnames[id];
-			if (Array.isArray(cur) && cur[0] !== off) {
+			if (cur === undefined && appSkills.has(id)) {
+				changes.push(`${id}: added "${off}"`);
+				skillnames[id] = [off];
+			} else if (Array.isArray(cur) && cur[0] !== off) {
 				changes.push(`${id}: "${cur[0]}" → "${off}"`);
 				cur[0] = off;
 			}

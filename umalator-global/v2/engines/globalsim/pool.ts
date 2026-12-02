@@ -99,6 +99,9 @@
 export const THREADS_STORAGE_KEY = 'umalator_v2_globalsim_threads';
 export const MAX_THREADS = 32;       // worker ceiling: user option range 1..32
 export const AUTO_THREADS_MAX = MAX_THREADS;  // Auto = every core minus the UI thread (hc−1, up to MAX_THREADS).
+/** Worker failures in a row, with no successful reply between them, after
+ *  which the pool fails the batch's queued jobs instead of recreating again. */
+export const MAX_DEAD_STREAK = 4;
 	// Memory does grow with worker count, just far less than it did: a busy worker holds
 	// ≈19 MB of wasm heap (module + geometry + a full PREPARED_LRU of 10 ≈1.1 MB preparations,
 	// workerCore.ts; ≈17 MB measured at the old LRU of 8), ≈285 MB at 15 workers and ≈610 MB
@@ -756,6 +759,10 @@ export function createGlobalsimPool(opts: PoolOptions): GlobalsimPool {
 	// Per-job gpu fallback tallies (handoff step 5), sliced per batch like errors.
 	const gpuTallies: GpuFallbackTally[] = [];
 	let running: { resolve: () => void; reject: (e: Error) => void } | null = null;
+	// Worker failures in a row with no successful reply in between. A worker
+	// that dies before it ever answers (a sim server that stays unreachable)
+	// would otherwise be recreated forever with nothing in flight to charge.
+	let deadStreak = 0;
 	let disposed = false;
 	let aborted = false;
 	// §H: worker-reported timing ledger (see GlobalsimPool.timing).
@@ -1136,8 +1143,11 @@ export function createGlobalsimPool(opts: PoolOptions): GlobalsimPool {
 	interface LaneClass { runners: number; course: number; second: boolean }
 	function laneClassOf(job: PoolJob): LaneClass | null {
 		if (job.mode !== 'compact') return null;
-		const request = job.request as { horses?: unknown; courseId?: unknown } | null;
+		const request = job.request as { horses?: unknown; courseId?: unknown; fieldRecord?: unknown } | null;
 		if (!request || typeof request !== 'object' || !Array.isArray(request.horses)) return null;
+		// The group entry answers plain compact records, without the per-runner
+		// field block a team job needs, so those jobs never pack across setups.
+		if (request.fieldRecord === true) return null;
 		const raw = request.courseId;
 		const course = typeof raw === 'number' ? raw
 			: typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
@@ -1355,12 +1365,24 @@ export function createGlobalsimPool(opts: PoolOptions): GlobalsimPool {
 			}
 		}
 		if (disposed || aborted) return;
+		if (++deadStreak >= MAX_DEAD_STREAK) {
+			// Give up on this batch: every queued job fails with the reason, the
+			// worker stays down (dispatch recreates it when a later batch brings
+			// work), and the batch settles once nothing is in flight.
+			for (let q = queue.takeFor([]); q; q = queue.takeFor([])) {
+				errors.push({ jobId: q.job.id, error: reason });
+				opts.onJobError?.(q.job, reason);
+			}
+			dispatch();
+			return;
+		}
 		attachWorker(slot);             // recreate eagerly (loads wasm lazily on next prepare)
 		dispatch();
 	}
 
 	function onWorkerMessage(slot: Slot, data: any): void {
 		if (disposed || aborted) return;
+		if (data && data.ok === true) deadStreak = 0;
 		if (!data || typeof data !== 'object' || !slot.inflight) return;
 		const job = slot.inflight.job;
 		if (data.type === 'prepared') {
@@ -1557,7 +1579,10 @@ export function createGlobalsimPool(opts: PoolOptions): GlobalsimPool {
 		for (const gpuPass of [true, false]) {
 			for (const slot of slots) {
 				if (isGpuLane(slot) !== gpuPass) continue;
-				if (slot.ready === false || queue.length === 0) continue;
+				if (queue.length === 0) continue;
+				// A worker left down after a give-up comes back for new work.
+				if (!slot.worker) { attachWorker(slot); if (slot.ready === false) continue; }
+				if (slot.ready === false) continue;
 				if (!laneMayRun(slot)) continue;
 				if (slot.inflight) {
 					// A pipelined CPU worker holds one more job: its message queues

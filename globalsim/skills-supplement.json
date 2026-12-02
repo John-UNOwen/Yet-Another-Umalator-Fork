@@ -1355,6 +1355,48 @@
   ],
   "isGeneralSkill": true
  },
+ "210262": {
+  "rarity": 1,
+  "wisdomCheck": 1,
+  "priority": 0,
+  "tags": [
+   302,
+   401,
+   805
+  ],
+  "alternatives": [
+   {
+    "condition": "phase==1&blocked_side_continuetime>=2",
+    "precondition": "",
+    "baseDuration": 18000,
+    "durationUsage": 1,
+    "cooldown": 5000000,
+    "effects": [
+     {
+      "type": 27,
+      "target": 1,
+      "targetValue": 0,
+      "additionalActivate": 0,
+      "valueUsage": 2,
+      "modifier": 1500,
+      "levelModifiers": [
+       1,
+       1.01,
+       1.04,
+       1.07,
+       1.1,
+       1.13,
+       1.16,
+       1.19,
+       1.22,
+       1.25
+      ]
+     }
+    ]
+   }
+  ],
+  "isGeneralSkill": true
+ },
  "210271": {
   "rarity": 2,
   "wisdomCheck": 1,
@@ -1379,6 +1421,48 @@
       "additionalActivate": 0,
       "valueUsage": 2,
       "modifier": 4000,
+      "levelModifiers": [
+       1,
+       1.02,
+       1.04,
+       1.06,
+       1.08,
+       1.1,
+       1.125,
+       1.15,
+       1.175,
+       1.2
+      ]
+     }
+    ]
+   }
+  ],
+  "isGeneralSkill": true
+ },
+ "210272": {
+  "rarity": 1,
+  "wisdomCheck": 1,
+  "priority": 0,
+  "tags": [
+   301,
+   403,
+   805
+  ],
+  "alternatives": [
+   {
+    "condition": "phase_firsthalf_random==0",
+    "precondition": "",
+    "baseDuration": 15000,
+    "durationUsage": 1,
+    "cooldown": 5000000,
+    "effects": [
+     {
+      "type": 31,
+      "target": 1,
+      "targetValue": 0,
+      "additionalActivate": 0,
+      "valueUsage": 2,
+      "modifier": 2000,
       "levelModifiers": [
        1,
        1.02,

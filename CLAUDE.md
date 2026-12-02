@@ -449,12 +449,15 @@ runners, and all 8 distance ◎ corner and straightaway skills on everyone).
   are the teams (`rowTeams`); with a fixed gate a saved field's own `teams` tags are used and can be
   set per runner in the modal (`activeTeamTags`, `teamTagsProblem` needs 3 per team). Uma 1 and Uma 2
   each race their own race with the same teammates and rivals; it replaces head-to-head. The skill
-  chart and the optimizer always race the mob field.
+  chart and the optimizer always race the mob field. Duplicate copies a field's picks, and a share
+  link reuses a saved field only when its runners and its picks both match (`sameField`).
 
 **Field records and runner details.** A compare request with `fieldRecord: true` (stripped by the
 worker before preparing) makes each seed's compact record carry `field: [{finishOrder,
 skillActivations}]` per horse, built in Rust by `run_compact_field` (wasm and the native addon) or by
-the JS `extractCompact(..., true)` fallback; `compact-parity.test.ts` checks they agree. The native
+the JS `extractCompact(..., true)` fallback; `compact-parity.test.ts` checks they agree. The
+GPU group entry (`run_compact_groups`) has no field block, so the pool never packs such jobs
+across setup keys, and the worker runs any packed part that asks for it on its own. The native
 addon must be rebuilt to have it, else the sim-server lane uses the fallback. `engines/globalsim/field-stats.ts`
 tallies placings and skill activations; `compare.ts` keeps the two umas' own tallies in every layout
 and the whole field's in team mode. `v2/compare-details.tsx` shows them: in Compare, a card with each
@@ -593,9 +596,14 @@ Global, plus ~850 fast-forwarded from JP. Two rules follow from that:
 compares every skill present in `docs/master.mdb` (rarity, precondition, condition, duration,
 duration scaling and effects with their scaling, the 1.2 patch applied) and prints
 `⚠️ [STALE DATA] N Global-live skill(s) no longer match master.mdb` plus each id and field.
-JP-only entries are never compared. `npm run check:skill-drift -- --fix` rewrites the drifted
-skills from the mdb, keeping their `tags` and `wisdomCheck`, the file's format and each
-skill's own choice of writing `durationScaling: 1`. `fast-forward-global.ts` prints the same
+JP-only entries are never compared. It also reports `[MISSING]` for every skill a career can
+learn on Global (`disable_singlemode = 0` in the mdb) that the file lacks: Sun's Blessing
+(210262) and Sea's Blessing (210272) went unnoticed that way until 2026-12-01, because every
+other check only looks at ids already in the file. `npm run check:skill-drift -- --fix` rewrites
+the drifted skills from the mdb, keeping their `tags` and `wisdomCheck`, the file's format and
+each skill's own choice of writing `durationScaling: 1`, and adds the missing ones from their
+mdb rows (`tags` from `tag_id`, `wisdomCheck` from `activate_lot`, which agree on every live
+skill). `build.mjs` then names a new skill from the mdb's text_data. `fast-forward-global.ts` prints the same
 report but never rewrites. Everything here reads the mdb with Node's built-in `node:sqlite`,
 so the `sqlite3` CLI is not needed. `npm run test:skill-drift` checks that planted drift is
 caught and that the merge puts the shipped file back byte for byte.
@@ -616,7 +624,10 @@ npm run data:update -- --commit     # same, but commit to a data/game-<date>-<ha
 `check:skill-drift --fix`, rebuilds the engine supplement (`tools/globalsim-supplement.mjs`), runs
 `umalator-global/build.mjs` (not-in-game, the umas.json and skillnames.json names, the career files,
 evolved-skills.json) and the skill-drift and career-import tests. It does
-nothing when the mdb has not changed. `--mdb <path>` (or `UMA_MASTER_MDB`) points it at another
+nothing when the mdb has not changed. It refuses a game mdb that lacks skill or card ids the
+current `docs/master.mdb` has, since that is an older client and would rewrite the data
+backwards (`--force` overrides). It backs up the data files before changing any, and a failed
+step puts them all back, so a scheduled run never wedges on its own leftovers. `--mdb <path>` (or `UMA_MASTER_MDB`) points it at another
 install, and `--force` reruns anyway. With `--commit` it builds the commit through a scratch
 index and puts the checkout's files back, so the current branch is never touched. It needs the
 data files to match `master` first, and skips an mdb that already has a branch. It never pushes:

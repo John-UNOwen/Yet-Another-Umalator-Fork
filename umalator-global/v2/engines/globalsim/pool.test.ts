@@ -24,7 +24,7 @@ import path from 'path';
 import {
 	createGlobalsimPool, PoolJob, WorkerLike, setGpuCostModel,
 	autoThreadCount, resolveThreadCount, serverAwareThreadCount, loadThreadsOption, saveThreadsOption,
-	THREADS_STORAGE_KEY, MAX_THREADS, AUTO_THREADS_MAX,
+	THREADS_STORAGE_KEY, MAX_THREADS, AUTO_THREADS_MAX, MAX_DEAD_STREAK,
 	__testResetWorkerBudget, __testWorkerBudgetLive, __testResetGpuFit, __testSetGpuFit, __testGetGpuFit, __testFitGpuMinima,
 } from './pool';
 import { pickRotationBackend } from './sim-server';
@@ -391,6 +391,38 @@ test('dead handle: worker recreated, in-flight chunk requeued exactly once, seco
 	t.deepEqual(failed, ['dead'], 'onJobError fired once');
 	t.equal(res.errors.length, 1);
 	t.ok(/dead handle/.test(res.errors[0].error), `error mentions dead handle: ${res.errors[0].error}`);
+	pool.dispose();
+	t.end();
+});
+
+test('a worker that dies before it ever answers ends the batch with job errors', async t => {
+	// The sim-server shape: the session never opens, so the ready promise
+	// rejects and the error event fires before any job is in flight.
+	const workers: FakeWorker[] = [];
+	const factory = () => {
+		const w = new FakeWorker(workers.length + 1);
+		w.ready = Promise.reject(new Error('session open failed'));
+		w.ready.catch(() => {});
+		queueMicrotask(() => w.fireError());
+		workers.push(w);
+		return w;
+	};
+	const failed: string[] = [];
+	const pool = createGlobalsimPool({ factory, threads: 1, onChunk: () => {}, onJobError: (j) => failed.push(j.id) });
+	const res = await Promise.race([
+		pool.runJobs([job('a', 'X', [1, 2]), job('b', 'Y', [3])]),
+		new Promise<never>((_, rej) => setTimeout(() => rej(new Error('the batch never settled')), 2000)),
+	]);
+	t.deepEqual(res.errors.map(e => e.jobId).sort(), ['a', 'b'], 'every job errors');
+	t.deepEqual(failed.sort(), ['a', 'b'], 'onJobError reports each');
+	t.ok(workers.length <= MAX_DEAD_STREAK, `gave up after ${workers.length} workers, not an endless loop`);
+	const before = workers.length;
+	await new Promise(r => setTimeout(r, 50));
+	t.equal(workers.length, before, 'no worker is recreated once the batch is over');
+	// A later batch tries again (the server may be back).
+	const res2 = await pool.runJobs([job('c', 'Z', [4])]);
+	t.deepEqual(res2.errors.map(e => e.jobId), ['c'], 'a new batch retries and errors the same way');
+	t.ok(workers.length > before, 'and recreated a worker for it');
 	pool.dispose();
 	t.end();
 });
@@ -1368,6 +1400,19 @@ test('gpu group lane: compatible setup keys answer in ONE run message and split 
 		t.deepEqual(records!.map((r: any) => r.part), job.seeds.map(() => partsOf[job.id]),
 			`${job.id} got its own part's records`);
 	}
+	t.end();
+});
+
+test('gpu group lane: team jobs (fieldRecord) never pack across setup keys', async t => {
+	const { workers, factory } = gpuGroupScripted();
+	const pool = createGlobalsimPool({ factory, threads: 1, onChunk: () => {} });
+	const req = { ...laneRequest(), fieldRecord: true };
+	const res = await pool.runJobs([jobWith('t1', 'A', [1, 2], req), jobWith('t2', 'B', [3, 4], req)]);
+	pool.dispose();
+	t.deepEqual(res.errors, [], 'no errors');
+	const runs = workers[0].sent.filter(m => m.type === 'run');
+	t.equal(runs.length, 2, 'one run per setup key');
+	t.ok(runs.every(r => !Array.isArray(r.parts)), 'no multi-part message');
 	t.end();
 });
 

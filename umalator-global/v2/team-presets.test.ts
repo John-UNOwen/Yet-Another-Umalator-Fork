@@ -15,7 +15,7 @@ import { MEASURED_SKILL_LEVEL } from './engines/globalsim/adapter';
 import { parseRaceImport, hakurakuShareId } from './race-import';
 import {
 	TEAM_SIZE, parseTeamData, loadTeamPresets, saveTeamPresets, teamToMobPreset, mobRunnerToUma,
-	gridCells, swapCells, uniqueName, sameRunners, moveYou, isBuiltinField, fieldGate,
+	gridCells, swapCells, uniqueName, sameRunners, sameField, moveYou, isBuiltinField, fieldGate,
 	rowTeams, parseTeamTags, teamTagsProblem, activeTeamTags, pairTags, unpairTags, TeamTag,
 } from './team-presets';
 import { parseFieldSettings } from './storage';
@@ -337,6 +337,16 @@ test('validateAndParseUmaJson keeps the roster rating', (t) => {
 	const u = { ...runners()[0], rosterRating: 21000 };
 	t.equal(validateAndParseUmaJson(u)?.rosterRating, 21000);
 	t.notOk('rosterRating' in (validateAndParseUmaJson(runners()[0]) as object), 'absent stays absent');
+	t.end();
+});
+
+test('a field only matches another with the same team picks', (t) => {
+	const tagged: TeamTag[] = [0, 1, 0, 1, 1, 2, 2, 2];
+	const mine = { runners: runners(), teams: [0, 0, 1, 1, 1, 2, 2, 2] as TeamTag[] };
+	t.ok(sameField(mine, { runners: runners(), teams: mine.teams.slice() }), 'same runners, same picks');
+	t.notOk(sameField(mine, { runners: runners(), teams: tagged }), 'same runners, other picks: a link adds its own field');
+	t.notOk(sameField(mine, { runners: runners() }), 'picks vs no picks');
+	t.ok(sameField({ runners: runners() }, { runners: runners() }), 'neither has picks');
 	t.end();
 });
 

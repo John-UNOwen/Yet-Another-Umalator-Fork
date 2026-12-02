@@ -280,6 +280,11 @@ export function sameRunners(a: UmaState[], b: UmaState[]): boolean {
 	return a.length === b.length && a.every((u, i) => JSON.stringify(u) === JSON.stringify(b[i]));
 }
 
+/** Same runners and the same team picks (a field without picks only matches another without). */
+export function sameField(a: { runners: UmaState[]; teams?: TeamTag[] }, b: { runners: UmaState[]; teams?: TeamTag[] }): boolean {
+	return sameRunners(a.runners, b.runners) && JSON.stringify(a.teams ?? null) === JSON.stringify(b.teams ?? null);
+}
+
 /** Each runner with its team tag, so a swap or a gate move carries the runner's team with it. */
 export function pairTags(runners: UmaState[], tags: TeamTag[] | undefined): [UmaState, TeamTag][] {
 	const own = tags ?? rowTeams();

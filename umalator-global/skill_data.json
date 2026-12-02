@@ -19748,6 +19748,31 @@
 		"rarity": 2,
 		"wisdomCheck": 1
 	},
+	"210262": {
+		"alternatives": [
+			{
+				"baseDuration": 18000,
+				"condition": "phase==1&blocked_side_continuetime>=2",
+				"durationScaling": 1,
+				"effects": [
+					{
+						"modifier": 1800,
+						"scaling": 2,
+						"target": 1,
+						"type": 27
+					}
+				],
+				"precondition": ""
+			}
+		],
+		"rarity": 1,
+		"tags": [
+			302,
+			401,
+			805
+		],
+		"wisdomCheck": 1
+	},
 	"210271": {
 		"alternatives": [
 			{
@@ -19765,6 +19790,31 @@
 			}
 		],
 		"rarity": 2,
+		"wisdomCheck": 1
+	},
+	"210272": {
+		"alternatives": [
+			{
+				"baseDuration": 15000,
+				"condition": "phase_firsthalf_random==0",
+				"durationScaling": 1,
+				"effects": [
+					{
+						"modifier": 2400,
+						"scaling": 2,
+						"target": 1,
+						"type": 31
+					}
+				],
+				"precondition": ""
+			}
+		],
+		"rarity": 1,
+		"tags": [
+			301,
+			403,
+			805
+		],
 		"wisdomCheck": 1
 	},
 	"210281": {

@@ -231,6 +231,53 @@ test('field records: wasm run_compact_field deepStrictEquals the JS fallback', a
 	t.end();
 });
 
+test('field records survive a packed multi-part run (the group entry has no field block)', async t => {
+	const h = horseWithSkills(['100011', '100031', '200011', '100051']);
+	const built = buildCompareJobs(compareInput(h, h), Array.from({ length: N }, (_, i) => BASE_SEED + i), 'compact');
+	const req1 = { ...(built.jobs[0].request as any), fieldRecord: true };
+	const req2 = { ...(built.jobs[1].request as any), fieldRecord: true };
+	const half = built.jobs[0].seeds.slice(0, 6);
+	let groupCalls = 0;
+	const records: SeedCompactRecord[] = await new Promise((resolve, reject) => {
+		const core = createGlobalsimWorkerCore({
+			postMessage: (m: any) => queueMicrotask(() => {
+				if (m.type === 'prepared') {
+					if (!m.ok) reject(new Error(`prepare failed: ${m.error}`));
+					else core.onMessage({
+						type: 'run', jobId: 'j1', setupKey: 'k1', mode: 'compact', seeds: [...half, ...half],
+						parts: [
+							{ setupKey: 'k1', request: req1, seeds: half, distance: DISTANCE },
+							{ setupKey: 'k2', request: req2, seeds: half, distance: DISTANCE },
+						],
+					});
+				} else if (m.type === 'chunk') {
+					if (m.ok) resolve(m.records);
+					else reject(new Error(`chunk failed: ${m.error}`));
+				}
+			}),
+			// A lane with the group entry, which answers plain compact records.
+			loadWasm: async () => {
+				const api = await loadPkgFresh(false);
+				const Base: any = api.PreparedRace;
+				return { ...api, PreparedRace: class extends Base {
+					run_compact_groups(payload: string): string {
+						groupCalls += 1;
+						const { groups } = JSON.parse(payload);
+						return JSON.stringify(groups.flatMap((g: any) => g.seeds.map((seed: number) => ({ seed }))));
+					}
+				} } as WasmApi;
+			},
+			fetchText: (url) => fs.promises.readFile(path.join(geomDir, path.basename(url)), 'utf8'),
+		});
+		core.onMessage({ type: 'skillData', skillData: mergedTable });
+		core.onMessage({ type: 'prepare', id: 'p1', setupKey: 'k1', request: req1, distance: DISTANCE });
+	});
+	t.equal(groupCalls, 0, 'a part asking for the field block skips the group entry');
+	t.equal(records.length, 12, 'every seed of both parts answered');
+	t.ok(records.every(r => Array.isArray(r.field) && r.field.length === 9), 'every record carries the field block');
+	t.end();
+});
+
 // ── h2h layout: opp block + both tails ───────────────────────────────────────
 
 test('h2h layout: opp finish + both tails deepStrictEqual', async t => {

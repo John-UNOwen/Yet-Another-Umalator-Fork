@@ -1,7 +1,8 @@
 /**
  * The drift check against docs/master.mdb: the shipped data matches, and planted
  * drift on live skills is reported while JP-only entries are never compared,
- * and --fix's merge restores the shipped entries byte for byte.
+ * a learnable live skill missing from the file is reported, and --fix's merge
+ * restores the shipped entries byte for byte.
  * Skips when docs/master.mdb is absent.
  *
  * Run via: npm run test:skill-drift
@@ -27,6 +28,7 @@ test('skill_data.json live skills against master.mdb', t => {
 		t.ok(clean.checked > 600, `${clean.checked} live skills compared`);
 		t.equal(clean.checked, Object.keys(skillData).filter(id => live.has(Number(id))).length, 'every live id in skill_data.json is compared');
 		t.deepEqual(clean.drifted, [], 'the shipped skill_data.json matches master.mdb');
+		t.deepEqual(clean.missing.map(m => m.id), [], 'every skill a career can learn on Global is in skill_data.json');
 
 		// Plant the 2026-07-30 drift: 100051 back on its JP condition, a scenario
 		// skill without its 1.2 patch, and a JP-only entry nobody can check.
@@ -41,6 +43,8 @@ test('skill_data.json live skills against master.mdb', t => {
 		planted[scaled].alternatives[0].effects[0].scaling = 99;
 		delete planted[scaled].alternatives[0].durationScaling;
 		planted[scaled].rarity = 9;
+		// A learnable live skill dropped from the file (Sun's Blessing was missing until 2026-12-01).
+		delete planted['210262'];
 
 		const dirty = liveSkillDrift(db, planted);
 		t.deepEqual(dirty.drifted.map(d => ({ id: d.id, fields: d.fields })), [
@@ -51,9 +55,12 @@ test('skill_data.json live skills against master.mdb', t => {
 		const text = formatDrift(dirty);
 		t.equal(text[0], '⚠️ [STALE DATA] 3 Global-live skill(s) no longer match master.mdb', 'report headline');
 		t.ok(text.some(l => l.includes('100051: condition')), 'report names the id and field');
+		t.deepEqual(dirty.missing.map(m => m.id), ['210262'], 'the dropped learnable skill is reported missing');
+		t.ok(text.some(l => l.startsWith('⚠️ [MISSING] 1 skill(s)')), 'and named in the report');
 
 		applyDrift(planted, dirty);
 		t.deepEqual(liveSkillDrift(db, planted).drifted, [], 'the merge leaves no drift');
+		t.deepEqual(liveSkillDrift(db, planted).missing, [], 'and adds the missing skill back');
 		t.equal(planted[jpOnly].alternatives[0].condition, 'always==1', 'the merge leaves JP-only entries alone');
 		planted[jpOnly] = skillData[jpOnly];
 		t.ok(serializeSkillData(planted, eolOf(skillDataText)) === skillDataText, 'the merged file is byte-identical to the shipped one');

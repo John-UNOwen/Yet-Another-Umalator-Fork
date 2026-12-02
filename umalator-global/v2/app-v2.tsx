@@ -123,7 +123,7 @@ import { TeamModal } from "./team-modal";
 import { RaceImportModal, RaceTeamChoice } from "./race-import-modal";
 import {
   TeamPreset, loadTeamPresets, saveTeamPresets, isTeamId, teamFieldId, teamToMobPreset,
-  parseTeamData, sameRunners, newTeamId, uniqueName, isBuiltinField, fieldGate, TEAM_STORAGE_KEY,
+  parseTeamData, sameField, newTeamId, uniqueName, isBuiltinField, fieldGate, TEAM_STORAGE_KEY,
   activeTeamTags, teamTagsProblem, mobRunnerToUma,
 } from "./team-presets";
 import type { CompareRoster } from "./compare-details";
@@ -813,14 +813,15 @@ function App() {
           if (f.gate !== undefined) setGlobalsimGate(f.gate);
           if (f.preset && isBuiltinField(mobPresets, f.preset)) setGlobalsimFieldPreset(f.preset);
           // A link to one of the sender's own fields carries the field itself:
-          // reuse a saved one with the same runners, else add it.
+          // reuse a saved one with the same runners and team picks, else add it
+          // (a same-runners field with other picks would race other teams).
           const shared = f.preset && isTeamId(f.preset) ? parseTeamData(f.team) : null;
           if (f.preset && isTeamId(f.preset) && !shared) {
             setGlobalsimError("The link's field could not be read (it needs 8 valid runners), so your current field is kept.");
           }
           if (shared) {
             const saved = loadTeamPresets();
-            let team = saved.find((t) => sameRunners(t.runners, shared.runners));
+            let team = saved.find((t) => sameField(t, shared));
             if (!team) {
               team = {
                 id: newTeamId(saved.map((t) => t.id)),

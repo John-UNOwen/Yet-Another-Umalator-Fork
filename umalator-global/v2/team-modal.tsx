@@ -125,11 +125,13 @@ export function TeamModal(props: TeamModalProps) {
 		updateTeam((t) => ({ ...t, teams: (t.teams ?? rowTeams()).map((x, j) => (j === i ? tag : x)) }));
 	}, [updateTeam]);
 
-	const addTeam = useCallback((name: string, from: UmaState[]) => {
+	const addTeam = useCallback((name: string, from: UmaState[], tags?: TeamTag[]) => {
 		const t: TeamPreset = {
 			id: newTeamId(teams.map((x) => x.id)),
 			name: uniqueName(name, teams.map((x) => x.name)),
 			runners: from.map((u) => ({ ...u, forcedSkillPositions: {} })),
+			// A copy keeps the source field's team picks.
+			...(tags ? { teams: tags.slice() } : {}),
 		};
 		onTeamsChange([...teams, t]);
 		onFieldChange(teamFieldId(t));
@@ -138,7 +140,7 @@ export function TeamModal(props: TeamModalProps) {
 	const handleNew = () => addTeam('Custom field', builtins.default.runners.map(mobRunnerToUma));
 	const handleDuplicate = () => {
 		const base = team ? team.name : builtin.name;
-		addTeam(`${base.slice(0, MAX_NAME - ' copy'.length).trimEnd()} copy`, runners);
+		addTeam(`${base.slice(0, MAX_NAME - ' copy'.length).trimEnd()} copy`, runners, team?.teams);
 	};
 	const handleDelete = () => {
 		if (!team || !confirm(`Delete "${team.name}"?`)) return;

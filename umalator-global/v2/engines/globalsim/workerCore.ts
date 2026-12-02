@@ -713,7 +713,10 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 			const total = parts.reduce((n, part) => n + part.seeds.length, 0);
 			const allI32 = parts.every((part) => part.seeds.every((seed) => seed >= -2147483648 && seed <= 2147483647));
 			const groupsCall = prep.race.run_compact_groups;
-			if (m.mode === 'compact' && allI32 && typeof groupsCall === 'function' && !parts.some((part) => part.gates != null)) {
+			// The group entry has no per-runner field block, so a part that asks
+			// for one runs on its own below.
+			const wantsField = parts.some((part) => splitFieldFlag(part.request as Record<string, unknown>).field);
+			if (m.mode === 'compact' && allI32 && typeof groupsCall === 'function' && !wantsField && !parts.some((part) => part.gates != null)) {
 				try {
 					const text = groupsCall.call(prep.race, multiPayload(parts));
 					let recs: unknown;
@@ -736,6 +739,7 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 			for (const part of parts) {
 				const held = prepared.get(part.setupKey) ?? null;
 				let transient: PreparedRaceInstance | null = null;
+				const partField = held ? held.fieldRecord === true : splitFieldFlag(part.request as Record<string, unknown>).field;
 				if (held == null) {
 					const w = wasm;
 					if (!w) {
@@ -765,6 +769,7 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 					part.distance ?? 0,
 					records,
 					part.gates,
+					partField,
 				);
 				if (transient) { try { transient.free(); } catch { /* already gone */ } }
 				if (dead) {
