@@ -441,7 +441,10 @@ runners, and all 8 distance ◎ corner and straightaway skills on everyone).
 - **Grid vs engine**: mobs fill the free gates in preset order (`buildMobField`); head-to-head puts
   Uma 2 in the gate after yours, and runner 8 sits out. `gridCells` draws exactly that, and
   `swapCells` reorders the runners so a swap moves only the two cells. `npm run test:team` checks
-  both against the field builders.
+  both against the field builders. A swap is a tap on a cell, then Swap, then a tap on the other,
+  or a drag from one cell onto the other (a mouse drags after 6px, a finger after a 280ms press, and
+  the dialog body scrolls near its edges). Both go through `canSwap`/`swapCellsAB` in
+  `team-modal.tsx`, and a runner's team tag moves with it.
 - **Share links** carry a team's runners (`FieldSettings.team`), since the field exists only in the
   sender's browser. On load, a saved team with the same runners is reused, else one is added.
 - **Team layout (3v3v3, Compare only)**: the field races as three teams of three, sent to the engine
@@ -479,7 +482,11 @@ the English labels: `Good`, `Soft`, `Hard`, `Bad` are the app's GroundCondition 
 Soft, Heavy). The season `CherryBlossom` is season 5, which the engine calls Sakura. The picked
 horses can be saved to a Saved folder named after the race, or **Use as team** makes the other 8 a
 field in gate order, switches Compare to the mob layout, and can load your horse into Uma 1, fix your
-gate and apply the race's course and conditions, which rebuilds the race's lineup. A horse past the
+gate and apply the race's course and conditions, which rebuilds the race's lineup. When the race is
+three trainers with three horses each (a Champions Meeting), `raceTeams` tags the horses by trainer
+(yours, then the other two in gate order), the field keeps those tags and Compare switches to the
+Team layout instead; with a random gate the runners are put in team order, since the grid rows are
+the teams then. A checkbox turns this off. A horse past the
 9th gate (a 12-horse race) can't keep its gate, so the gate option is turned off for it.
 
 Field ids are checked with `isBuiltinField` (own keys of `mob-presets.json` only), never `id in

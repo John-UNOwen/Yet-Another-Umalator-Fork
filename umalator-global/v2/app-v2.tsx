@@ -867,13 +867,15 @@ function App() {
       id: newTeamId(saved.map((t) => t.id)),
       name: uniqueName(c.team.name, saved.map((t) => t.name)),
       runners: c.team.runners,
+      ...(c.team.teams ? { teams: c.team.teams } : {}),
     };
     handleTeamsChange([...saved, team]);
     setGlobalsimFieldPreset(teamFieldId(team));
     if (c.loadMe) setUma1(c.me.uma);
-    // The race's own lineup is the mob layout: head-to-head would put Uma 2
-    // in a gate and sit the 8th runner out.
-    setGlobalsimLayout("mob");
+    // A race of three teams races them (Team layout). Otherwise its lineup is
+    // the mob layout: head-to-head would put Uma 2 in a gate and sit the 8th
+    // runner out.
+    setGlobalsimLayout(c.asTeams && c.team.teams ? "team" : "mob");
     // A gate past the 9th (a 12-horse race) has no place in the field.
     const g = fieldGate(c.me.gate);
     if (c.useGates && g !== null) setGlobalsimGate(g);

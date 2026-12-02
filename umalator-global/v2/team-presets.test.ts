@@ -12,7 +12,7 @@ import test from 'tape';
 import mobPresets from './engines/globalsim/mob-presets.json';
 import { buildMobField, buildH2hMobField, FIELD_SIZE, MobPreset } from './engines/globalsim/mobs';
 import { MEASURED_SKILL_LEVEL } from './engines/globalsim/adapter';
-import { parseRaceImport, hakurakuShareId } from './race-import';
+import { parseRaceImport, hakurakuShareId, raceTeams } from './race-import';
 import {
 	TEAM_SIZE, parseTeamData, loadTeamPresets, saveTeamPresets, teamToMobPreset, mobRunnerToUma,
 	gridCells, swapCells, uniqueName, sameRunners, sameField, moveYou, isBuiltinField, fieldGate,
@@ -120,6 +120,24 @@ test('Hakuraku share: records in a JSON string, Oonige from Runaway, no player',
 	t.equal(r.horses[0].uma.strategy, 'Oonige', 'running_style 1 with Runaway');
 	t.equal(r.horses[5].uma.strategy, 'Nige', 'running_style 1 without it');
 	t.notOk(r.horses.some((h) => h.isPlayer));
+	t.end();
+});
+
+test('raceTeams: a Champions Meeting is three trainers with three horses each', (t) => {
+	// Your trainer is Trainer1 (gates 2, 5, 8), and the file says so too.
+	const race = { ...horseActRace(), playerTeamMemberArray: [{ horseIndex: 1 }, { horseIndex: 4 }, { horseIndex: 7 }] };
+	const r = parseRaceImport(race, TURF_COURSE)!;
+	const me = r.horses.find((h) => h.isPlayer)!;
+	t.deepEqual(raceTeams(r.horses, me), [1, 0, 2, 1, 0, 2, 1, 0, 2], 'yours is 0, the rivals 1 and 2 by first gate');
+	// Hakuraku marks no team: your trainer's horses are your team.
+	const hk = parseRaceImport(hakurakuShare(), TURF_COURSE)!;
+	t.deepEqual(raceTeams(hk.horses, hk.horses[4]), [1, 0, 2, 1, 0, 2, 1, 0, 2], 'by trainer alone');
+	// Not three teams of three: no teams.
+	t.equal(raceTeams(r.horses.slice(0, 8), me), null, '8 horses');
+	const odd = r.horses.map((h, i) => (i === 0 ? { ...h, trainer: 'Someone else' } : h));
+	t.equal(raceTeams(odd, me), null, 'a fourth trainer');
+	const nameless = r.horses.map((h, i) => (i === 0 ? { ...h, trainer: '' } : h));
+	t.equal(raceTeams(nameless, me), null, 'a rival without a trainer name');
 	t.end();
 });
 

@@ -13,9 +13,9 @@ import { BASE_PATH } from '../../components/base-path';
 import { STRATEGY_LABELS } from './uma-panel';
 import { createFolder, getFolders, getHorseSlots, saveHorseSlot } from './storage';
 import {
-	RaceHorse, RaceImport, parseRaceImport, hakurakuShareId, fetchHakurakuShare,
+	RaceHorse, RaceImport, parseRaceImport, hakurakuShareId, fetchHakurakuShare, raceTeams,
 } from './race-import';
-import { TEAM_SIZE, TeamData, uniqueName } from './team-presets';
+import { TEAM_SIZE, TEAM_LABELS, TeamData, TeamTag, uniqueName } from './team-presets';
 
 /** Larger than any real race export (those are 45 KB to 0.5 MB). */
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
@@ -37,6 +37,8 @@ export interface RaceTeamChoice {
 	loadMe: boolean;
 	useGates: boolean;
 	useConditions: boolean;
+	/** The team carries the race's teams: race it in the Team layout. */
+	asTeams: boolean;
 }
 
 interface RaceImportModalProps {
@@ -60,6 +62,7 @@ export function RaceImportModal({ isOpen, onClose, fallbackCourseId, onSaved, on
 	const [loadMe, setLoadMe] = useState(true);
 	const [useGates, setUseGates] = useState(true);
 	const [useConditions, setUseConditions] = useState(true);
+	const [asTeams, setAsTeams] = useState(true);
 	const fileRef = useRef<HTMLInputElement>(null);
 	const abortRef = useRef<AbortController | null>(null);
 
@@ -140,6 +143,15 @@ export function RaceImportModal({ isOpen, onClose, fallbackCourseId, onSaved, on
 	const canTeam = !!me && others.length >= TEAM_SIZE;
 	// The field has 9 gates: a horse past the 9th (a 12-horse race) can't keep its own.
 	const gatesFit = !!me && me.gate < TEAM_SIZE + 1;
+	// The race's own teams (3 trainers x 3 horses), by trainer.
+	const tags = useMemo(() => (race && me ? raceTeams(race.horses, me) : null), [race, me]);
+	const tagOf = (h: RaceHorse): TeamTag => tags![race!.horses.indexOf(h)];
+	const teamText = tags && race && me
+		? [0, 1, 2].map((t) => {
+			const hs = race.horses.filter((h) => tagOf(h) === t);
+			return t === 0 ? `${TEAM_LABELS[0]}: ${hs.map((h) => (h === me ? 'you' : h.name)).join(', ')}` : `${TEAM_LABELS[t]}: ${hs[0].trainer}`;
+		}).join(' · ')
+		: '';
 
 	const handleSave = useCallback(() => {
 		if (!race || !pickedHorses.length) return;
@@ -164,16 +176,27 @@ export function RaceImportModal({ isOpen, onClose, fallbackCourseId, onSaved, on
 
 	const handleTeam = useCallback(() => {
 		if (!race || !me || !canTeam) return;
+		const keepGates = useGates && gatesFit;
+		const teamsOn = asTeams && !!tags;
+		// Gate order, so with the race's gates every runner keeps its own stall.
+		// With a random gate the grid rows are the teams, so the runners go in
+		// team order: your 2 teammates, then each rival team.
+		let field = others.slice(0, TEAM_SIZE);
+		if (teamsOn && !keepGates) field = [...field].sort((a, b) => tagOf(a) - tagOf(b));
 		onUseAsTeam({
 			race,
 			me,
-			// Gate order, so with the race's gates every runner keeps its own stall.
-			team: { name: race.label, runners: others.slice(0, TEAM_SIZE).map((h) => h.uma) },
+			team: {
+				name: race.label,
+				runners: field.map((h) => h.uma),
+				...(teamsOn ? { teams: field.map(tagOf) } : {}),
+			},
 			loadMe,
-			useGates: useGates && gatesFit,
+			useGates: keepGates,
 			useConditions,
+			asTeams: teamsOn,
 		});
-	}, [race, me, canTeam, gatesFit, others, loadMe, useGates, useConditions, onUseAsTeam]);
+	}, [race, me, canTeam, gatesFit, others, loadMe, useGates, useConditions, asTeams, tags, onUseAsTeam]);
 
 	const c = race?.conditions;
 	const conditionText = c
@@ -256,6 +279,8 @@ export function RaceImportModal({ isOpen, onClose, fallbackCourseId, onSaved, on
 					<div class="v2-race-import-options">
 						<span class="v2-race-import-options-title">Use as team</span>
 						<Checkbox checked={loadMe} onChange={setLoadMe} label="Load my horse into Uma 1" />
+						{tags && <Checkbox checked={asTeams} onChange={setAsTeams} label="Race the three teams (Team layout, 3v3v3)" />}
+						{tags && asTeams && <span class="v2-race-import-hint">{teamText}</span>}
 						<Checkbox checked={useGates && (gatesFit || !me)} onChange={setUseGates} label="Keep the race's gates (fixed gate)" disabled={!!me && !gatesFit} />
 						{me && !gatesFit && (
 							<span class="v2-race-import-hint">Your horse started in gate {me.gate + 1}, past the field's 9 gates, so the runners keep their order but not their gates.</span>

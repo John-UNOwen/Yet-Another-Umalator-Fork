@@ -8,7 +8,7 @@
  */
 
 import { h, Fragment } from 'preact';
-import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { Plus, Copy, Trash2, Flag, ArrowLeftRight, ClipboardPaste, ClipboardCopy, LayoutGrid, Pencil } from 'lucide-react';
 import { Modal, Button, CustomSelect, Input } from './components';
 import { V2UmaPanel, UmaState, STRATEGY_LABELS } from './uma-panel';
@@ -148,17 +148,22 @@ export function TeamModal(props: TeamModalProps) {
 		onFieldChange('default');
 	};
 
-	// Swap the selected cell with cell `target` (a gate index on the grid, or the sit-out slot).
-	const swapWith = useCallback((target: GridCell) => {
-		setSwapping(false);
-		if (sel === null || target === 'uma2') return;
-		const a = sel, b = target;
-		if (a === b) return;
+	// Whether cell `a` can trade places with cell `b`: your cell moves only with a
+	// fixed gate (and not onto the sit-out runner, who has no gate), runners
+	// only in a saved field, and Uma 2 rides with you.
+	const canSwap = useCallback((a: GridCell, b: GridCell): boolean => {
+		if (a === b || a === 'uma2' || b === 'uma2') return false;
+		if (a === 'you' || b === 'you') return fixed && cells.indexOf(a === 'you' ? b : a) >= 0;
+		return editable;
+	}, [fixed, cells, editable]);
+
+	// Trade cell `a` with cell `b` (a gate index on the grid, or the sit-out slot);
+	// `a` stays selected at its new place when `select` is set.
+	const swapCellsAB = useCallback((a: GridCell, b: GridCell, select: boolean) => {
+		if (!canSwap(a, b)) return;
 		if (a === 'you' || b === 'you') {
-			if (!fixed) return;
 			const other = (a === 'you' ? b : a) as number;
 			const otherGate = cells.indexOf(other);
-			if (otherGate < 0) return; // the sit-out runner has no gate
 			if (!h2h && editable) {
 				// Each runner keeps its team as it moves.
 				updateTeam((t) => {
@@ -175,19 +180,115 @@ export function TeamModal(props: TeamModalProps) {
 				// A built-in field can't be reordered: only your gate moves.
 				setGate(otherGate);
 			}
-			setSel('you');
+			if (select) setSel('you');
 			return;
 		}
-		if (!editable) return;
 		updateTeam((t) => {
 			const next = pairTags(t.runners, t.teams);
 			[next[a as number], next[b as number]] = [next[b as number], next[a as number]];
 			return { ...t, ...unpairTags(next, !!t.teams) };
 		});
-		setSel(b);
-	}, [sel, fixed, cells, h2h, editable, runners, shownGate, updateTeam, setGate]);
+		if (select) setSel(b);
+	}, [canSwap, cells, h2h, editable, shownGate, updateTeam, setGate]);
+
+	const swapWith = (target: GridCell) => {
+		setSwapping(false);
+		if (sel !== null) swapCellsAB(sel, target, true);
+	};
+
+	// Drag a cell onto another to swap them: a mouse drags at once, a finger
+	// after a short press (so a quick swipe still scrolls the dialog).
+	const [drag, setDrag] = useState<{ from: GridCell; over: GridCell | null; x: number; y: number } | null>(null);
+	const dragRef = useRef<{ from: GridCell; x0: number; y0: number; armed: boolean; timer?: number; over: GridCell | null } | null>(null);
+	const suppressClick = useRef(false);
+	const cellAt = (x: number, y: number): GridCell | null => {
+		const el = (document.elementFromPoint(x, y) as HTMLElement | null)?.closest('[data-cell]') as HTMLElement | null;
+		const v = el?.dataset.cell;
+		return v == null ? null : v === 'you' || v === 'uma2' ? v : Number(v);
+	};
+	const endDrag = useCallback(() => {
+		const d = dragRef.current;
+		if (d?.timer) clearTimeout(d.timer);
+		dragRef.current = null;
+		setDrag(null);
+	}, []);
+	useEffect(() => endDrag, [endDrag]);
+	const startDrag = (c: GridCell, e: PointerEvent) => {
+		if (c === 'uma2' || e.button !== 0) return;
+		if (!(c === 'you' ? fixed : editable || fixed)) return;
+		const d = { from: c, x0: e.clientX, y0: e.clientY, armed: false, over: null as GridCell | null, timer: undefined as number | undefined };
+		dragRef.current = d;
+		// Near the dialog's top or bottom edge the body scrolls, so a cell out of
+		// view can still be reached (an armed finger can't scroll it).
+		const body = (e.currentTarget as HTMLElement | null)?.closest('.v2-modal-body') as HTMLElement | null;
+		let last = { x: e.clientX, y: e.clientY };
+		const scrollStep = () => {
+			if (dragRef.current !== d || !d.armed) return;
+			if (body) {
+				const r = body.getBoundingClientRect();
+				const edge = 48;
+				const dy = last.y < r.top + edge ? -(r.top + edge - last.y) : last.y > r.bottom - edge ? last.y - (r.bottom - edge) : 0;
+				if (dy) {
+					body.scrollTop += Math.max(-16, Math.min(16, dy / 3));
+					track(last.x, last.y);
+				}
+			}
+			requestAnimationFrame(scrollStep);
+		};
+		const track = (x: number, y: number) => {
+			const over = cellAt(x, y);
+			d.over = over !== null && canSwap(d.from, over) ? over : null;
+			setDrag({ from: d.from, over: d.over, x, y });
+		};
+		const arm = (x: number, y: number) => {
+			d.armed = true;
+			setDrag({ from: c, over: null, x, y });
+			requestAnimationFrame(scrollStep);
+		};
+		if (e.pointerType !== 'mouse') d.timer = window.setTimeout(() => { if (dragRef.current === d) arm(d.x0, d.y0); }, 280);
+		const move = (ev: PointerEvent) => {
+			if (dragRef.current !== d) return;
+			if (!d.armed) {
+				const far = Math.hypot(ev.clientX - d.x0, ev.clientY - d.y0) > 6;
+				if (!far) return;
+				// A finger that moves before the press arms is a scroll.
+				if (e.pointerType !== 'mouse') { cleanup(); endDrag(); return; }
+				arm(ev.clientX, ev.clientY);
+			}
+			last = { x: ev.clientX, y: ev.clientY };
+			track(ev.clientX, ev.clientY);
+		};
+		const noScroll = (ev: TouchEvent) => { if (d.armed) ev.preventDefault(); };
+		// A long press would open the context menu on a phone.
+		const noMenu = (ev: Event) => { if (d.armed || d.timer) ev.preventDefault(); };
+		const up = () => {
+			cleanup();
+			if (dragRef.current !== d) return;
+			if (d.armed) {
+				// The click a drag ends with is not a tap; clear the flag after it
+				// in case the drag ended off the cell and no click comes.
+				suppressClick.current = true;
+				window.setTimeout(() => { suppressClick.current = false; }, 0);
+				if (d.over !== null) swapCellsAB(d.from, d.over, false);
+			}
+			endDrag();
+		};
+		const cleanup = () => {
+			window.removeEventListener('pointermove', move);
+			window.removeEventListener('pointerup', up);
+			window.removeEventListener('pointercancel', up);
+			window.removeEventListener('touchmove', noScroll);
+			window.removeEventListener('contextmenu', noMenu);
+		};
+		window.addEventListener('pointermove', move);
+		window.addEventListener('pointerup', up);
+		window.addEventListener('pointercancel', up);
+		window.addEventListener('touchmove', noScroll, { passive: false });
+		window.addEventListener('contextmenu', noMenu);
+	};
 
 	const clickCell = (c: GridCell) => {
+		if (suppressClick.current) { suppressClick.current = false; return; }
 		if (swapping) { swapWith(c); return; }
 		if (c === 'uma2') return;
 		setSel(sel === c ? null : c);
@@ -208,18 +309,18 @@ export function TeamModal(props: TeamModalProps) {
 		const label = g === null ? 'Sits out' : fixed ? `Gate ${g + 1}` : isYou ? 'Random gate' : isUma2 ? 'Next gate' : `Runner ${(c as number) + 1}`;
 		const who = isYou ? 'You' : isUma2 ? 'Uma 2' : null;
 		const selected = sel === c;
-		// Only cells a tap would actually swap with: your cell needs a fixed
-		// gate, and the sit-out runner has no gate to trade with you.
-		const target = swapping && !selected && !isUma2 && (
-			isYou ? fixed
-				: sel === 'you' ? fixed && g !== null
-				: editable
-		);
+		// Only cells a tap would actually swap with.
+		const target = swapping && sel !== null && canSwap(sel, c);
+		const dragging = drag?.from === c;
+		const dropOn = drag !== null && drag.over === c;
 		return (
 			<button
 				type="button"
 				key={String(c)}
-				class={`v2-team-cell${isYou ? ' you' : ''}${isUma2 ? ' uma2' : ''}${selected ? ' selected' : ''}${target ? ' target' : ''}${g === null ? ' out' : ''}${tag !== null ? ` team-${tag}` : ''}`}
+				class={`v2-team-cell${isYou ? ' you' : ''}${isUma2 ? ' uma2' : ''}${selected ? ' selected' : ''}${target ? ' target' : ''}${g === null ? ' out' : ''}${tag !== null ? ` team-${tag}` : ''}${dragging ? ' dragging' : ''}${dropOn ? ' drop-on' : ''}`}
+				data-cell={String(c)}
+				onPointerDown={(e) => startDrag(c, e as unknown as PointerEvent)}
+				onDragStart={(e) => e.preventDefault()}
 				onClick={() => clickCell(c)}
 				disabled={isUma2}
 				aria-pressed={selected}
@@ -305,9 +406,18 @@ export function TeamModal(props: TeamModalProps) {
 				<div class="v2-team-warning">{props.droppedSkills} skill{props.droppedSkills === 1 ? '' : 's'} of this field are not in the engine yet, so its runners race without them.</div>
 			)}
 
-			<div class="v2-team-grid">
+			<div class={`v2-team-grid${drag ? ' is-dragging' : ''}`}>
 				{cells.map((c, g) => cellView(c, g))}
 			</div>
+			{drag && (() => {
+				const u = drag.from === 'you' ? uma1 : drag.from === 'uma2' ? uma2 : runners[drag.from as number];
+				return (
+					<div class="v2-team-drag-ghost" style={{ left: `${drag.x}px`, top: `${drag.y}px` }} aria-hidden="true">
+						<img src={portraitFor(u.outfitId, typeof drag.from === 'number' ? drag.from : 99)} alt="" />
+						<span>{runnerName(u, drag.from === 'you' ? 'Uma 1' : 'Mob')}</span>
+					</div>
+				);
+			})()}
 			{sitsOut !== null && (
 				<div class="v2-team-sitout">
 					{cellView(sitsOut, null)}
@@ -413,7 +523,7 @@ export function TeamModal(props: TeamModalProps) {
 			)}
 			{sel === null && (
 				<p class="v2-team-hint v2-team-pick-hint">
-					{editable ? 'Choose a runner to edit it, fill it from Umas, or swap it.' : 'Choose a cell to see its runner.'}
+					{editable ? 'Choose a runner to edit it, fill it from Umas, or swap it. Drag a runner onto another cell to trade places (press and hold on a touch screen).' : 'Choose a cell to see its runner.'}
 				</p>
 			)}
 		</Modal>

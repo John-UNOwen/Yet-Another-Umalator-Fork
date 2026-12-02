@@ -94,6 +94,27 @@ export function isHakurakuShare(obj: any): boolean {
 }
 
 /** The share id in a Hakuraku link (…/racedata?kv=<id>), or a bare id. */
+/**
+ * The race's three teams of three, one tag per horse in `horses` order: 0 for
+ * yours (`me`, the horses the file marks as your team, and your trainer's),
+ * then 1 and 2 for the other two trainers in gate order. A Champions Meeting
+ * or Team Trials race is three trainers with three horses each. Null for any
+ * other split (a room match, a missing trainer name), which races as a mob.
+ */
+export function raceTeams(horses: RaceHorse[], me: RaceHorse): Array<0 | 1 | 2> | null {
+	if (horses.length !== 9 || !horses.includes(me)) return null;
+	const mine = (h: RaceHorse) => h === me || h.isTeam || (!!me.trainer && h.trainer === me.trainer);
+	const rivals: string[] = [];
+	for (const h of horses) {
+		if (mine(h)) continue;
+		if (!h.trainer) return null;
+		if (!rivals.includes(h.trainer)) rivals.push(h.trainer);
+	}
+	if (rivals.length !== 2) return null;
+	const tags = horses.map((h) => (mine(h) ? 0 : rivals.indexOf(h.trainer) === 0 ? 1 : 2) as 0 | 1 | 2);
+	return [0, 1, 2].every((t) => tags.filter((x) => x === t).length === 3) ? tags : null;
+}
+
 export function hakurakuShareId(text: string): string | null {
 	const t = text.trim();
 	if (!t) return null;
