@@ -265,9 +265,6 @@ export function TeamResults({ tallies, roster }: { tallies: CompareTallies; rost
 								<span class="v2-cd-team-name">{TEAM_NAMES[t]}</span>
 								<span class="v2-cd-team-pct">{pct(field.teamWins[t], field.races)}</span>
 							</div>
-							{t === 0 && (
-								<div class="v2-cd-team-vs">With Uma {build === 0 ? 2 : 1} instead: {pct(other.teamWins[0], other.races)}</div>
-							)}
 							{slots.map((s) => {
 								const v = view(s);
 								return (
@@ -280,6 +277,9 @@ export function TeamResults({ tallies, roster }: { tallies: CompareTallies; rost
 									/>
 								);
 							})}
+							{t === 0 && (
+								<div class="v2-cd-team-vs">With Uma {build === 0 ? 2 : 1} instead: {pct(other.teamWins[0], other.races)}</div>
+							)}
 						</div>
 					);
 				})}

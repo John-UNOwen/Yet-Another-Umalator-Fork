@@ -467,6 +467,8 @@ and the whole field's in team mode. `v2/compare-details.tsx` shows them: in Comp
 uma's Win / Podium / Top 5, exact placings and skill activation rates; in team mode, the three teams'
 win rates and each runner's share, each with a details view.
 
+**Full-field race stats card** (`results-pane.tsx` `GlobalSimStatsBlock`): ahead rates, ties (only when there are any), mean margin with its CI, full spurt rate, HP survival and rushing. Every compact record carries `hpEmptyPos`, the player's position on the first frame with no HP left, when HP ran out. `hp_empty_point` in `globalsim-wasm` builds it for the wasm, native and GPU lanes (all go through `compact_record`), and `hpEmptyPoint` in `metrics.ts` is its JS twin, which `compact-parity.test.ts` pins. The aggregate keeps a histogram of the whole metres still to run when HP ran out (`hpEmptyLeft1/2`), so the tile's "HP lasted to N m from the finish" (default 50, kept in localStorage `umalator_v2_hp_survival_m`) recounts with `hpSurvivalRate` without re-running. A record that says HP ran out but has no position (a native addon built before the field) is left out of that rate. In team mode, "With Uma 2 instead" sits at the bottom of Your team.
+
 **Import race** (`v2/race-import.ts`, `v2/race-import-modal.tsx`; the Umas tab's saved builds and the
 Team modal) reads one real race:
 
@@ -885,7 +887,7 @@ interface VelocityOverlayProps {
 
 ## Simulation Limitations
 
-The app runs a **full field**: the tested uma plus eight mobs drawn from `umalator-global/v2/engines/globalsim/mob-presets.json`, so position, speed and HP traces and the finish margin come from a real race, not a solo run. Compare is paired-seed (both builds over the same seeds), the skill chart measures each skill against the baseline build, and ties count against in `vs Base`.
+The app runs a **full field**: the tested uma plus eight mobs drawn from `umalator-global/v2/engines/globalsim/mob-presets.json`, so position, speed and HP traces and the finish margin come from a real race, not a solo run. Compare is paired-seed (both builds over the same seeds), the skill chart measures each skill against the baseline build, and ties count against in `vs Base`. A tie is a pair of bit-identical races: with paired random streams, a seed where the builds' difference never touches the race (a skill that does not fire, or two identical builds) finishes both races at exactly the same time. Compare shows its Ties tile only when a run has one. Compare takes up to `MAX_SAMPLES` (a million, in `v2/storage.ts`) samples; the skill chart stays capped at `CHART_MAX_SEEDS`.
 
 The caveats below are inherited from the removed single-uma solver. They have **not** been re-validated against GlobalSim, so treat them as open questions rather than current facts:
 

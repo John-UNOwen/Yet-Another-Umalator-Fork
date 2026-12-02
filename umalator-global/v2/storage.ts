@@ -7,6 +7,9 @@
  */
 
 import { UmaState, defaultUmaState } from './uma-state';
+
+/** Most Compare samples (paired races) one run takes. A million pairs keep about 60 MB of margins in the tab. */
+export const MAX_SAMPLES = 1_000_000;
 import umas from '../umas.json'; // Use global version for English names
 import skilldata from '../skill_data.json'; // Use Global version
 import courseData from '../course_data.json';
@@ -579,7 +582,7 @@ export function loadSession(): SessionState | null {
 			weather: weatherOf(json.weather),
 			season: seasonOf(json.season),
 			time: timeOf(json.time),
-			samples: typeof json.samples === 'number' ? Math.max(1, Math.min(10000, json.samples)) : 500,
+			samples: typeof json.samples === 'number' ? Math.max(1, Math.min(MAX_SAMPLES, json.samples)) : 500,
 			// All three modes come back as saved (Optimizer used to load as Compare).
 			mode: json.mode === 'skill' || json.mode === 'optimizer' ? json.mode : 'compare',
 			uma1: validateAndParseUmaJson(json.uma1) || defaultUmaState,
@@ -779,7 +782,7 @@ export async function deserializeStateFromHash(hash: string): Promise<ShareableS
 			time: timeOf(parsed.time),
 			// Clamp like the Samples input (sim-settings.tsx) — a crafted link
 			// must not hand globalsimSeedList a huge unclamped count (§6.3).
-			samples: typeof parsed.samples === 'number' ? Math.max(1, Math.min(10000, parsed.samples)) : 500,
+			samples: typeof parsed.samples === 'number' ? Math.max(1, Math.min(MAX_SAMPLES, parsed.samples)) : 500,
 			uma1,
 			uma2,
 			skillHints: (parsed.skillHints && typeof parsed.skillHints === 'object') ? parsed.skillHints : {},

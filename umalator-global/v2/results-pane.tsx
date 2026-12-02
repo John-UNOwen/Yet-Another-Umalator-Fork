@@ -8,11 +8,12 @@
  */
 
 import { h, Fragment, ComponentChildren } from 'preact';
-import { useMemo } from 'preact/hooks';
+import { useMemo, useState } from 'preact/hooks';
 import { Clock, Zap, Heart, Shield, Swords, Flag, TrendingUp } from 'lucide-react';
 import { skillDisplayName } from './skill-name';
 import { CompareRoster, RunnerDetailsCard, TeamResults } from './compare-details';
 import type { RunnerTally, FieldTally } from './engines/globalsim/field-stats';
+import { hpSurvivalRate } from './engines/globalsim/metrics';
 import { DISPLAYED_TIME_SCALE } from '../../components/RaceSummaryUtils';
 
 // ============================================
@@ -117,6 +118,10 @@ export interface GlobalSimStats {
 	winRateUma1: number; winRateUma2: number; tieRate: number;
 	placing1: number[]; placing2: number[];
 	hpEmptyRate1: number; hpEmptyRate2: number;
+	/** Where HP ran out (whole metres to go → races); older partials omit these. */
+	hpEmptyLeft1?: number[]; hpEmptyLeft2?: number[];
+	hpSurvivalN1?: number; hpSurvivalN2?: number;
+	fullSpurtRate1?: number; fullSpurtRate2?: number;
 	rushingRate1: number; rushingRate2: number;
 	methodCounts: { frames: number; 'delta-speed': number; 'delta-avg': number; tie: number };
 	seedErrors: number;
@@ -463,18 +468,39 @@ function PlacingBars({ label, counts, colorClass }: { label: string; counts: num
 }
 
 /** One stat tile: a label and one value, or one value per uma. */
-function GsTile({ label, children, tone, wide }: { label: string; children: ComponentChildren; tone?: 'positive' | 'negative'; wide?: boolean }) {
+function GsTile({ label, children, tone, wide, note }: { label: ComponentChildren; children: ComponentChildren; tone?: 'positive' | 'negative'; wide?: boolean; note?: ComponentChildren }) {
 	return (
 		<div class={`v2-gs-tile${tone ? ` ${tone}` : ''}${wide ? ' wide' : ''}`}>
 			<span class="v2-gs-tile-label">{label}</span>
 			<span class="v2-gs-tile-value">{children}</span>
+			{note && <span class="v2-gs-tile-note">{note}</span>}
 		</div>
 	);
+}
+
+/** The HP survival tile's distance from the finish, kept per browser. */
+const SURVIVAL_KEY = 'umalator_v2_hp_survival_m';
+const SURVIVAL_DEFAULT = 50;
+function readSurvivalMetres(): number {
+	try {
+		const v = Number(localStorage.getItem(SURVIVAL_KEY));
+		return Number.isFinite(v) && v >= 0 && localStorage.getItem(SURVIVAL_KEY) !== null ? v : SURVIVAL_DEFAULT;
+	} catch { return SURVIVAL_DEFAULT; }
 }
 
 function GlobalSimStatsBlock({ gs, isRunning }: { gs: GlobalSimStats; isRunning: boolean }) {
 	const fmtL = (x: number) => Number.isFinite(x) ? `${x >= 0 ? '+' : ''}${x.toFixed(2)}` : '—';
 	const ciTone = gs.ci95[0] > 0 ? 'positive' : gs.ci95[1] < 0 ? 'negative' : undefined;
+	const [survivalM, setSurvivalM] = useState(readSurvivalMetres);
+	const onSurvivalInput = (e: Event) => {
+		const v = Math.round(Number((e.target as HTMLInputElement).value));
+		if (!Number.isFinite(v) || v < 0) return;
+		const m = Math.min(v, Math.max(0, Math.round(gs.distanceM)));
+		setSurvivalM(m);
+		try { localStorage.setItem(SURVIVAL_KEY, String(m)); } catch { /* private mode */ }
+	};
+	const survival = (left: number[] | undefined, n: number | undefined) => left && n != null ? hpSurvivalRate(left, n, survivalM) : NaN;
+	const hasSpurt = Number.isFinite(gs.fullSpurtRate1 ?? NaN) || Number.isFinite(gs.fullSpurtRate2 ?? NaN);
 	const layoutNote = gs.fieldLayout === 'h2h'
 		? 'Head-to-head: both umas in every race + 7 mobs, mirrored gate pairs; margin = averaged finish difference.'
 		: gs.fieldLayout === 'team'
@@ -494,11 +520,38 @@ function GlobalSimStatsBlock({ gs, isRunning }: { gs: GlobalSimStats; isRunning:
 			<div className="v2-gs-tiles">
 				<GsTile label="Uma 1 ahead"><span class="uma1">{pct(gs.winRateUma1)}</span></GsTile>
 				<GsTile label="Uma 2 ahead"><span class="uma2">{pct(gs.winRateUma2)}</span></GsTile>
-				<GsTile label="Ties">{pct(gs.tieRate)}</GsTile>
+				{/* A tie is a pair of bit-identical races: on that seed the two builds'
+				    difference never touched the race (a skill that did not fire). Shown
+				    only when a run has one. */}
+				{gs.tieRate > 0 && <GsTile label="Ties">{pct(gs.tieRate)}</GsTile>}
 				<GsTile label="Mean margin · 95% CI" tone={ciTone} wide>
 					{Number.isFinite(gs.ci95[0]) ? <>{fmtL(gs.ci95[0])} <span class="v2-gs-tile-sep">to</span> {fmtL(gs.ci95[1])} <span class="v2-gs-tile-unit">L</span></> : '—'}
 				</GsTile>
-				<GsTile label="HP ran out"><span class="uma1">{pct(gs.hpEmptyRate1)}</span><span class="v2-gs-tile-sep">/</span><span class="uma2">{pct(gs.hpEmptyRate2)}</span></GsTile>
+				{hasSpurt && (
+					<GsTile label="Full spurt"><span class="uma1">{pct(gs.fullSpurtRate1 ?? NaN)}</span><span class="v2-gs-tile-sep">/</span><span class="uma2">{pct(gs.fullSpurtRate2 ?? NaN)}</span></GsTile>
+				)}
+				{gs.hpEmptyLeft1 ? (
+					<GsTile
+						wide
+						label={<>HP lasted to{' '}
+							<input
+								type="number"
+								class="v2-gs-tile-input"
+								min={0}
+								max={Math.round(gs.distanceM)}
+								step={10}
+								value={survivalM}
+								onInput={onSurvivalInput}
+								aria-label="Metres from the finish"
+								title="Running out of HP inside this distance from the finish still counts as lasting"
+							/>{' '}m from the finish</>}
+						note={<>HP ran out at all: {pct(gs.hpEmptyRate1)} / {pct(gs.hpEmptyRate2)}</>}
+					>
+						<span class="uma1">{pct(survival(gs.hpEmptyLeft1, gs.hpSurvivalN1))}</span><span class="v2-gs-tile-sep">/</span><span class="uma2">{pct(survival(gs.hpEmptyLeft2, gs.hpSurvivalN2))}</span>
+					</GsTile>
+				) : (
+					<GsTile label="HP ran out"><span class="uma1">{pct(gs.hpEmptyRate1)}</span><span class="v2-gs-tile-sep">/</span><span class="uma2">{pct(gs.hpEmptyRate2)}</span></GsTile>
+				)}
 				<GsTile label="Rushed"><span class="uma1">{pct(gs.rushingRate1)}</span><span class="v2-gs-tile-sep">/</span><span class="uma2">{pct(gs.rushingRate2)}</span></GsTile>
 			</div>
 			<div className="v2-gs-placings">

@@ -296,6 +296,20 @@ fn spurt_heals(packet: &[u8], frame_count: usize, horse_count: usize, meta_len: 
     out
 }
 
+/// metrics.ts hpEmptyPoint — exact port: the position on the first frame
+/// whose HP is spent (the tick the engine sets hpEmptyOnRace), or None when
+/// the runner finished with HP left. HP stops ticking at the finish, so the
+/// frames after it never cross.
+fn hp_empty_point(packet: &[u8], frame_count: usize, horse_count: usize, meta_len: usize, index: usize) -> Option<f64> {
+    if index >= horse_count { return None; }
+    let col = index * 6;
+    for i in 0..frame_count {
+        let (_, row) = packet_field(packet, frame_count, horse_count, meta_len, i)?;
+        if packet_f64(packet, row, col + 2)? <= 0. { return packet_f64(packet, row, col); }
+    }
+    None
+}
+
 /// A runner's HP on the first frame: the race starts at maximum HP.
 fn first_hp(packet: &[u8], frame_count: usize, horse_count: usize, meta_len: usize, index: usize) -> Option<f64> {
     let (_, row) = packet_field(packet, frame_count, horse_count, meta_len, 0)?;
@@ -416,6 +430,9 @@ pub fn compact_record(meta: &str, packet: &[u8], seed: f64, track_skill_id: &str
     }
     let tail = sample_tail(packet, frame_count, horse_count, meta_len, pi, finish);
     out.insert("tail".into(), if tail.is_empty() { serde_json::Value::Null } else { serde_json::json!(tail) });
+    if let Some(pos) = hp_empty_point(packet, frame_count, horse_count, meta_len, pi) {
+        out.insert("hpEmptyPos".into(), serde_json::json!(pos));
+    }
     if let Some(([pos, hp], plan_frame)) = spurt_plan_point(packet, frame_count, horse_count, meta_len, pi, distance) {
         out.insert("spurtPlanPos".into(), serde_json::json!(pos));
         out.insert("spurtPlanHp".into(), serde_json::json!(hp));

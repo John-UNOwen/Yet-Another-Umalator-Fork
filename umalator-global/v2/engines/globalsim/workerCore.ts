@@ -70,7 +70,7 @@
  * get_course aborts on unknown ids — INTERFACE.md).
  */
 
-import { SeedCompactRecord, FullRunData, samplePlayerTail, spurtPlanPoint } from './metrics';
+import { SeedCompactRecord, FullRunData, samplePlayerTail, spurtPlanPoint, hpEmptyPoint } from './metrics';
 import { BASE_PATH } from '../../../../components/base-path';
 
 /** One live wasm preparation handle (globalsim-wasm/src/lib.rs PreparedRace). */
@@ -305,6 +305,8 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 			startDelayTime: res.startDelayTime ?? 0,
 			tail: tail && tail.length ? tail : null,
 		};
+		const emptyAt = frames ? hpEmptyPoint(frames, pi) : null;
+		if (emptyAt !== null) rec.hpEmptyPos = emptyAt;
 		const plan = frames ? spurtPlanPoint(frames, pi, distance) : null;
 		if (plan) {
 			rec.spurtPlanPos = plan.pos; rec.spurtPlanHp = plan.hp;

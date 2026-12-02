@@ -8362,6 +8362,28 @@ tr:hover .v2-skill-hide-btn {
 }
 .v2-gs-tile.positive .v2-gs-tile-value { color: #ff6b6b; }
 .v2-gs-tile.negative .v2-gs-tile-value { color: #4a9eff; }
+.v2-gs-tile-note {
+	font-size: var(--font-2xs);
+	color: var(--color-text-muted);
+}
+.v2-gs-tile-input {
+	width: 4.5em;
+	height: 20px;
+	padding: 0 4px;
+	margin: 0 2px;
+	font: inherit;
+	font-family: var(--font-mono);
+	text-transform: none;
+	color: var(--color-text);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-sm);
+	vertical-align: middle;
+}
+.v2-gs-tile-input:focus {
+	outline: none;
+	border-color: var(--color-primary);
+}
 .v2-gs-tile-value .uma1 { color: #4a9eff; }
 .v2-gs-tile-value .uma2 { color: #ff6b6b; }
 .v2-gs-tile-sep,
@@ -8503,7 +8525,8 @@ tr:hover .v2-skill-hide-btn {
 .v2-cd-team-vs {
 	font-size: var(--font-2xs);
 	color: var(--color-text-muted);
-	padding: 0 4px;
+	padding: 4px 4px 0;
+	margin-top: auto;
 }
 .v2-cd-row {
 	display: grid;

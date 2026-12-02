@@ -66,9 +66,9 @@ export const CHART_FILTER_SPREAD_L = 0.1;
  * Hard ceiling on the chart's per-skill seed count. The classic chart ignores
  * the UI Samples field (fixed 25 + 175 = 200, or 50 fast), but app-v2 wires the
  * GlobalSim chart to the shared *compare* Samples setting, which clamps to
- * 1..10000 — so an unguarded sampleCount lets a 10000-sample compare setting
- * size the chart into an hours-long run (baseline over 10000 seeds, round 2
- * adding ~9975 more per surviving skill). Cap the chart at 1000 seeds/skill;
+ * 1..MAX_SAMPLES (a million) — so an unguarded sampleCount lets a big compare
+ * setting size the chart into an hours-long run (the baseline over every seed,
+ * round 2 adding nearly as many per surviving skill). Cap the chart at 1000 seeds/skill;
  * the compare runner keeps its own (uncapped) sampleCount, unchanged.
  */
 export const CHART_MAX_SEEDS = 1000;

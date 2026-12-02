@@ -208,6 +208,10 @@ export interface GlobalsimStatsBlock {
 	winRateUma1: number; winRateUma2: number; tieRate: number;
 	placing1: number[]; placing2: number[];
 	hpEmptyRate1: number; hpEmptyRate2: number;
+	/** Where HP ran out (whole metres to go → races), and how many races each can judge. */
+	hpEmptyLeft1: number[]; hpEmptyLeft2: number[];
+	hpSurvivalN1: number; hpSurvivalN2: number;
+	fullSpurtRate1: number; fullSpurtRate2: number;
 	rushingRate1: number; rushingRate2: number;
 	methodCounts: CompareAggregate['methodCounts'];
 	seedErrors: number;
@@ -510,6 +514,9 @@ function buildResults(
 			winRateUma1: s.winRateUma1, winRateUma2: s.winRateUma2, tieRate: s.tieRate,
 			placing1: s.placing1, placing2: s.placing2,
 			hpEmptyRate1: s.hpEmptyRate1, hpEmptyRate2: s.hpEmptyRate2,
+			hpEmptyLeft1: s.hpEmptyLeft1, hpEmptyLeft2: s.hpEmptyLeft2,
+			hpSurvivalN1: s.hpSurvivalN1, hpSurvivalN2: s.hpSurvivalN2,
+			fullSpurtRate1: s.fullSpurtRate1, fullSpurtRate2: s.fullSpurtRate2,
 			rushingRate1: s.rushingRate1, rushingRate2: s.rushingRate2,
 			methodCounts: s.methodCounts,
 			seedErrors: s.seedErrors,
@@ -579,6 +586,7 @@ export async function runGlobalsimCompare(input: GlobalsimCompareInput): Promise
 	const margins: number[] = [];
 	const pending = new Map<number, { a?: SeedCompactRecord; b?: SeedCompactRecord }>();
 	let lastPaintAt = 0;
+	let paintGap = 100; // ms between streaming paints; grows with the paint's own cost
 
 	const paint = (jobErrors: Array<{ jobId: string; error: string }>, runData: { min: unknown | null; max: unknown | null; mean: unknown | null; median: null | unknown }, elapsed: number) => {
 		const s = summarizeAggregate(agg);
@@ -655,9 +663,12 @@ export async function runGlobalsimCompare(input: GlobalsimCompareInput): Promise
 		// Streaming paint (plan §4.1): the pane re-renders with the running
 		// aggregates as chunks land, throttled so JSON work never dominates.
 		const now = Date.now();
-		if (margins.length > 0 && now - lastPaintAt >= 100) {
-			lastPaintAt = now;
+		// A paint sorts every margin so far, so with a big run it is kept to
+		// about a fifth of the main thread.
+		if (margins.length > 0 && now - lastPaintAt >= paintGap) {
 			paint([], { min: null, max: null, mean: null, median: null }, now - startedAt);
+			lastPaintAt = Date.now();
+			paintGap = Math.max(100, 4 * (lastPaintAt - now));
 		}
 	};
 

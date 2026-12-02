@@ -16,7 +16,7 @@ import {
 	LENGTH_M, TAIL_STEP, TAIL_SAMPLES, TAIL_WINDOW,
 	samplePlayerTail, pairMargin, pairMarginFromFull, newAggregate, addPair, mergeAggregates,
 	ci95, medianOf, summarizeAggregate, representativeSeeds, buildSkillActivationMap, buildSnapshotHalf,
-	SeedCompactRecord, FullRunData,
+	SeedCompactRecord, FullRunData, hpSurvivalRate, hpEmptyPoint,
 } from './metrics';
 
 // ── tail sampling ────────────────────────────────────────────────────────────
@@ -374,5 +374,33 @@ test('buildSnapshotHalf copies frame arrays and carries delay/sk', t => {
 	t.deepEqual([...half.sk.keys()], ['301']);
 	const src = full.t as number[]; src.push(99);
 	t.equal(half.t.length, 2, 'frames are copies (later mutation does not leak)');
+	t.end();
+});
+
+test('HP survival: where HP ran out, judged against a distance from the finish', t => {
+	const agg = newAggregate();
+	const r = (t0: number, over: Partial<SeedCompactRecord>) => rec(t0, { finishOrder: 0, tail: linearTail(2000, 10), ...over });
+	// Uma 1 runs out 30 m and 120 m from the finish, keeps HP once; Uma 2 runs
+	// out once with no position (an older addon) and keeps HP twice.
+	addPair(agg, r(10, { hpEmptyOnRace: true, hpEmptyPos: 1970 }), r(10, { hpEmptyOnRace: true }), 2000);
+	addPair(agg, r(10, { hpEmptyOnRace: true, hpEmptyPos: 1880 }), r(10, { hpEmptyOnRace: false }), 2000);
+	addPair(agg, r(10, { hpEmptyOnRace: false }), r(10, { hpEmptyOnRace: false }), 2000);
+	const s = summarizeAggregate(agg);
+	t.equal(s.hpSurvivalN1, 3, 'every Uma 1 race can be judged');
+	t.equal(s.hpSurvivalN2, 2, 'a race with no position is left out');
+	t.equal(hpSurvivalRate(s.hpEmptyLeft1, s.hpSurvivalN1, 0), 1 / 3, '0 m: same as HP never running out');
+	t.equal(hpSurvivalRate(s.hpEmptyLeft1, s.hpSurvivalN1, 50), 2 / 3, '50 m: running out 30 m out still lasts');
+	t.equal(hpSurvivalRate(s.hpEmptyLeft1, s.hpSurvivalN1, 200), 1, '200 m: both last');
+	t.equal(hpSurvivalRate(s.hpEmptyLeft2, s.hpSurvivalN2, 50), 1, 'Uma 2 kept HP in both judged races');
+	t.ok(Number.isNaN(hpSurvivalRate([], 0, 50)), 'no judged race reads NaN');
+	const merged = summarizeAggregate(mergeAggregates(agg, agg));
+	t.equal(hpSurvivalRate(merged.hpEmptyLeft1, merged.hpSurvivalN1, 50), 2 / 3, 'merge keeps the rate');
+	t.end();
+});
+
+test('hpEmptyPoint: the first frame with no HP left', t => {
+	const frames = [1000, 400, 0, -5].map((hp, i) => ({ horses: [{ pos: 100 * i, hp }] }));
+	t.equal(hpEmptyPoint(frames, 0), 200);
+	t.equal(hpEmptyPoint(frames.slice(0, 2), 0), null, 'HP left at the finish');
 	t.end();
 });

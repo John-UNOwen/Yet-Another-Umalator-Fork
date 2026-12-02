@@ -79,6 +79,8 @@ export interface SeedCompactRecord {
 	 */
 	spurtPlanPos?: number;
 	spurtPlanHp?: number;
+	/** Position (m) where the player's HP ran out; absent when it never did. */
+	hpEmptyPos?: number;
 	/** Final-leg heals that redo the plan (spurtPlanPoint), only when there are
 	 *  any, with the runner's starting (maximum) HP that sizes each heal. */
 	spurtHeals?: SpurtHeal[];
@@ -226,6 +228,20 @@ export function spurtPlanPoint(
 	return null;
 }
 
+/**
+ * Where the runner's HP ran out: its position on the first frame whose HP is
+ * spent (the tick the engine sets hpEmptyOnRace), or null when it finished
+ * with HP left. globalsim-wasm hp_empty_point is the exact port.
+ */
+export function hpEmptyPoint(frames: { horses: { pos: number; hp: number }[] }[], index: number): number | null {
+	for (const f of frames) {
+		const h = f.horses[index];
+		if (!h) return null;
+		if (h.hp <= 0) return h.pos;
+	}
+	return null;
+}
+
 /** One HP jump after the first spurt plan: [pos, hp before, hp after, drain the tick before]. */
 export type SpurtHeal = [number, number, number, number];
 
@@ -336,6 +352,10 @@ export interface CompareAggregate {
 	placing2: number[];
 	hpEmpty1: number; hpEmpty2: number;   // hpEmptyOnRace === true count, per uma
 	hpEmptyN1: number; hpEmptyN2: number; // non-null hpEmptyOnRace count, per uma
+	/** Where HP ran out, per uma: index = whole metres still to run, value = races. */
+	hpEmptyLeft1: number[]; hpEmptyLeft2: number[];
+	/** Races whose HP ran out with no position on the record (an older native addon). */
+	hpEmptyUnplaced1: number; hpEmptyUnplaced2: number;
 	fullSpurt1: number; fullSpurt2: number;   // fullSpurt === true count, per uma
 	fullSpurtN1: number; fullSpurtN2: number; // non-null fullSpurt count, per uma
 	rushSeeds1: number; rushSeeds2: number;       // seeds with rushingStartCount > 0
@@ -353,6 +373,7 @@ export function newAggregate(): CompareAggregate {
 		n: 0, margins: [], ties: 0, win2: 0, win1: 0,
 		placing1: new Array(9).fill(0), placing2: new Array(9).fill(0),
 		hpEmpty1: 0, hpEmpty2: 0, hpEmptyN1: 0, hpEmptyN2: 0,
+		hpEmptyLeft1: [], hpEmptyLeft2: [], hpEmptyUnplaced1: 0, hpEmptyUnplaced2: 0,
 		fullSpurt1: 0, fullSpurt2: 0, fullSpurtN1: 0, fullSpurtN2: 0,
 		rushSeeds1: 0, rushSeeds2: 0, rushStarts1: 0, rushStarts2: 0,
 		marginSum: 0, marginSumSq: 0, minMargin: Infinity, maxMargin: -Infinity,
@@ -378,8 +399,8 @@ export function addPair(agg: CompareAggregate, recA: SeedCompactRecord, recB: Se
 	const oA = recA.finishOrder as number, oB = recB.finishOrder as number;
 	if (oA >= 0 && oA < 9) agg.placing1[oA] += 1;
 	if (oB >= 0 && oB < 9) agg.placing2[oB] += 1;
-	countHpEmpty(agg, recA, 0);
-	countHpEmpty(agg, recB, 1);
+	countHpEmpty(agg, recA, 0, distanceM);
+	countHpEmpty(agg, recB, 1, distanceM);
 	countFullSpurt(agg, recA, 0);
 	countFullSpurt(agg, recB, 1);
 	if ((recA.rushingStartCount ?? 0) > 0) agg.rushSeeds1 += 1;
@@ -442,7 +463,7 @@ export function addPairH2H(
 			const placing = side ? agg.placing2 : agg.placing1;
 			const o = r.finishOrder as number;
 			if (o >= 0 && o < 9) placing[o] += 1;
-			countHpEmpty(agg, r, side);
+			countHpEmpty(agg, r, side, distanceM);
 		}
 	}
 	countFullSpurt(agg, raceA[0], 0);
@@ -466,10 +487,40 @@ export function addPairH2H(
 /** One record's HP verdict, counted against its own uma (side 0 = UMA 1).
  *  Each uma has its own denominator, so head-to-head (two races per uma per
  *  seed) and mob mode (one) both give that uma's share of its own races. */
-function countHpEmpty(agg: CompareAggregate, r: SeedCompactRecord, side: number): void {
+function countHpEmpty(agg: CompareAggregate, r: SeedCompactRecord, side: number, distanceM: number): void {
 	if (r.hpEmptyOnRace == null) return;
 	if (side) { agg.hpEmptyN2 += 1; if (r.hpEmptyOnRace) agg.hpEmpty2 += 1; }
 	else { agg.hpEmptyN1 += 1; if (r.hpEmptyOnRace) agg.hpEmpty1 += 1; }
+	if (!r.hpEmptyOnRace) return;
+	if (typeof r.hpEmptyPos !== 'number') {
+		if (side) agg.hpEmptyUnplaced2 += 1; else agg.hpEmptyUnplaced1 += 1;
+		return;
+	}
+	bump(side ? agg.hpEmptyLeft2 : agg.hpEmptyLeft1, Math.max(0, Math.floor(distanceM - r.hpEmptyPos)));
+}
+
+function bump(hist: number[], i: number): void {
+	while (hist.length <= i) hist.push(0);
+	hist[i] += 1;
+}
+
+function addHist(a: number[], b: number[]): number[] {
+	const out = new Array(Math.max(a.length, b.length)).fill(0);
+	for (let i = 0; i < a.length; i++) out[i] += a[i];
+	for (let i = 0; i < b.length; i++) out[i] += b[i];
+	return out;
+}
+
+/**
+ * Share of an uma's races where HP lasted until `metres` from the finish:
+ * running out inside the last `metres` counts as lasting. NaN when no race
+ * can be judged (no HP verdicts, or none with a position).
+ */
+export function hpSurvivalRate(left: number[], judged: number, metres: number): number {
+	if (!(judged > 0)) return NaN;
+	let out = 0;
+	for (let i = Math.max(0, Math.ceil(metres)); i < left.length; i++) out += left[i];
+	return (judged - out) / judged;
 }
 
 function countFullSpurt(agg: CompareAggregate, r: SeedCompactRecord, side: number): void {
@@ -487,6 +538,8 @@ export function mergeAggregates(a: CompareAggregate, b: CompareAggregate): Compa
 	for (let i = 0; i < 9; i++) { out.placing1[i] = a.placing1[i] + b.placing1[i]; out.placing2[i] = a.placing2[i] + b.placing2[i]; }
 	out.hpEmpty1 = a.hpEmpty1 + b.hpEmpty1; out.hpEmpty2 = a.hpEmpty2 + b.hpEmpty2;
 	out.hpEmptyN1 = a.hpEmptyN1 + b.hpEmptyN1; out.hpEmptyN2 = a.hpEmptyN2 + b.hpEmptyN2;
+	out.hpEmptyLeft1 = addHist(a.hpEmptyLeft1, b.hpEmptyLeft1); out.hpEmptyLeft2 = addHist(a.hpEmptyLeft2, b.hpEmptyLeft2);
+	out.hpEmptyUnplaced1 = a.hpEmptyUnplaced1 + b.hpEmptyUnplaced1; out.hpEmptyUnplaced2 = a.hpEmptyUnplaced2 + b.hpEmptyUnplaced2;
 	out.fullSpurt1 = a.fullSpurt1 + b.fullSpurt1; out.fullSpurt2 = a.fullSpurt2 + b.fullSpurt2;
 	out.fullSpurtN1 = a.fullSpurtN1 + b.fullSpurtN1; out.fullSpurtN2 = a.fullSpurtN2 + b.fullSpurtN2;
 	out.rushSeeds1 = a.rushSeeds1 + b.rushSeeds1; out.rushSeeds2 = a.rushSeeds2 + b.rushSeeds2;
@@ -547,6 +600,9 @@ export interface CompareSummary {
 	winRateUma1: number; winRateUma2: number; tieRate: number;   // fractions of n
 	placing1: number[]; placing2: number[];
 	hpEmptyRate1: number; hpEmptyRate2: number;                  // fractions of hpEmptyN1/N2
+	/** Where HP ran out (whole metres to go → races) and the races that can be judged by it. */
+	hpEmptyLeft1: number[]; hpEmptyLeft2: number[];
+	hpSurvivalN1: number; hpSurvivalN2: number;
 	fullSpurtRate1: number; fullSpurtRate2: number;              // fractions of fullSpurtN1/N2, NaN without verdicts
 	rushingRate1: number; rushingRate2: number;                   // fractions of n
 	methodCounts: CompareAggregate['methodCounts'];
@@ -585,6 +641,8 @@ export function summarizeAggregate(agg: CompareAggregate): CompareSummary {
 		placing1: agg.placing1.slice(), placing2: agg.placing2.slice(),
 		hpEmptyRate1: agg.hpEmptyN1 ? agg.hpEmpty1 / agg.hpEmptyN1 : NaN,
 		hpEmptyRate2: agg.hpEmptyN2 ? agg.hpEmpty2 / agg.hpEmptyN2 : NaN,
+		hpEmptyLeft1: agg.hpEmptyLeft1.slice(), hpEmptyLeft2: agg.hpEmptyLeft2.slice(),
+		hpSurvivalN1: agg.hpEmptyN1 - agg.hpEmptyUnplaced1, hpSurvivalN2: agg.hpEmptyN2 - agg.hpEmptyUnplaced2,
 		fullSpurtRate1: agg.fullSpurtN1 ? agg.fullSpurt1 / agg.fullSpurtN1 : NaN,
 		fullSpurtRate2: agg.fullSpurtN2 ? agg.fullSpurt2 / agg.fullSpurtN2 : NaN,
 		rushingRate1: n ? agg.rushSeeds1 / n : NaN,

@@ -191,6 +191,27 @@ test('final-leg heals: spurtHeals deepStrictEqual and present', async t => {
 	t.end();
 });
 
+// ── HP running out: where it happened ───────────────────────────────────────
+
+test('HP empty point: hpEmptyPos deepStrictEqual, present exactly when HP ran out', async t => {
+	// 300 stamina cannot carry a runner through 2500 m.
+	const h = new HorseState({
+		speed: 1100, stamina: 300, power: 900, guts: 400, wisdom: 900,
+		strategy: 'Senkou', distanceAptitude: 'A', surfaceAptitude: 'A', strategyAptitude: 'A', mood: 2,
+	}).set('skills', SkillSet(['100011']));
+	const built = buildCompareJobs(compareInput(h, h, { courseId: '10506', distance: 2500 }), Array.from({ length: N }, (_, i) => BASE_SEED + i), 'compact');
+	t.equal(built.errors.length, 0, `job build errors: ${built.errors.join(' | ')}`);
+	const job = built.jobs[0];
+	const viaWasm = await runCore(job.request, job.seeds, undefined, undefined, false, 2500);
+	const viaJs = await runCore(job.request, job.seeds, undefined, undefined, true, 2500);
+	t.deepEqual(viaWasm, viaJs, 'records with HP empty points bit-identical (wasm vs JS extraction)');
+	const empty = viaWasm.filter(r => r.hpEmptyOnRace === true);
+	t.ok(empty.length > 0, `HP ran out in some races (${empty.length}/${viaWasm.length})`);
+	t.ok(viaWasm.every(r => (r.hpEmptyOnRace === true) === (typeof r.hpEmptyPos === 'number')), 'hpEmptyPos exactly when the engine says HP ran out');
+	t.ok(empty.every(r => r.hpEmptyPos! > 0 && r.hpEmptyPos! < 2500), 'the point is on the course, before the finish');
+	t.end();
+});
+
 // ── chart mode: activation counting ──────────────────────────────────────────
 
 test('trackSkillId: activation counts match, and the skill really activates', async t => {

@@ -14,6 +14,7 @@
 import { h } from 'preact';
 import { Shuffle, Dices } from 'lucide-react';
 import { Tooltip } from './components';
+import { MAX_SAMPLES } from './storage';
 import { MAX_THREADS, serverAwareThreadCount } from './engines/globalsim/pool';
 import { lanePlanOf, lastJobLine } from './engines/globalsim/lanePlan';
 import type { GpuVerdict, LastJob } from './engines/globalsim/lanePlan';
@@ -77,7 +78,7 @@ export function SimCommonControls({
 	// default: clearing Samples used to load 500, and clearing Seed loaded 0.
 	const handleSamplesChange = (e: Event) => {
 		const val = parseInt((e.target as HTMLInputElement).value);
-		if (Number.isFinite(val)) setSamples(Math.max(1, Math.min(10000, val)));
+		if (Number.isFinite(val)) setSamples(Math.max(1, Math.min(MAX_SAMPLES, val)));
 	};
 	const handleSeedChange = (e: Event) => {
 		const val = parseInt((e.target as HTMLInputElement).value);
@@ -99,7 +100,7 @@ export function SimCommonControls({
 					disabled={samplesIgnored}
 					title={samplesIgnored ? 'The skill chart races a fixed 200 seeds per skill (50 in Fast mode), so Samples applies to Compare only.' : undefined}
 					min={1}
-					max={10000}
+					max={MAX_SAMPLES}
 				/>
 			</label>
 			<label class="v2-sim-label">
