@@ -294,6 +294,10 @@ struct RawGroup {
     /// Index into the payload's `requests` list.
     r: usize,
     seeds: Vec<i32>,
+    /// One gate per seed (the gated entry only): the request text is the
+    /// gate-0 field and each seed races at its own gate.
+    #[serde(default)]
+    gates: Option<Vec<i32>>,
     #[serde(default)]
     track_skill_id: String,
     #[serde(default = "minus_one")]
@@ -315,21 +319,40 @@ struct RawGroups {
 }
 
 /// Several setup keys in one compact launch. The payload is
-/// `{"requests": [text...], "groups": [{r, seeds, trackSkillId?, secondPlayerIndex?, distance?}...]}`:
+/// `{"requests": [text...], "groups": [{r, seeds, gates?, trackSkillId?, secondPlayerIndex?, distance?}...]}`:
 /// each request text prepares once however many groups name it, and the races
 /// of groups that agree on runner count and kept frame-row count launch
 /// together. Returns a JSON array of the same compact records
 /// gpuRunCompactBatch returns, in group order and seed order within a group
 /// (refused seeds as {seed, gpuFallback}), so the caller can split records back
 /// to each job positionally. A group whose request is refused flags only its
-/// own seeds.
+/// own seeds. A group carrying `gates` answers the ungated contract's refusal
+/// here, so an older caller never races a field it did not ask for.
 #[cfg(feature = "gpu")]
 #[napi(js_name = "gpuRunCompactGroups")]
 pub fn gpu_run_compact_groups(payload: String) -> Result<String> {
-    let parsed: RawGroups = serde_json::from_str(&payload)
-        .map_err(|e| Error::from_reason(format!("gpu groups: {e}")))?;
+    gpu_compact_groups(&payload, false).map_err(Error::from_reason)
+}
+
+/// `gpuRunCompactGroups` plus per-seed gates: one request text per build (the
+/// gate-0 field) and each seed rides its own gate, prepared once per gate the
+/// launch names. Records are byte-identical to a request prepared for that
+/// gate, the contract the engine's `run_gated` holds.
+#[cfg(feature = "gpu")]
+#[napi(js_name = "gpuRunCompactGatedGroups")]
+pub fn gpu_run_compact_gated_groups(payload: String) -> Result<String> {
+    gpu_compact_groups(&payload, true).map_err(Error::from_reason)
+}
+
+#[cfg(feature = "gpu")]
+fn gpu_compact_groups(payload: &str, gated: bool) -> std::result::Result<String, String> {
+    let parsed: RawGroups =
+        serde_json::from_str(payload).map_err(|e| format!("gpu groups: {e}"))?;
     if parsed.requests.is_empty() || parsed.groups.is_empty() {
         return Ok("[]".to_string());
+    }
+    if !gated && parsed.groups.iter().any(|group| group.gates.is_some()) {
+        return Err("gpu groups: per-seed gates need the gated entry".to_string());
     }
     let groups: Vec<globalsim_gpu::facade::CompactGroup> = parsed
         .groups
@@ -340,16 +363,22 @@ pub fn gpu_run_compact_groups(payload: String) -> Result<String> {
             track_skill_id: group.track_skill_id.clone(),
             second_player_index: group.second_player_index,
             distance: group.distance,
+            gates: group.gates.clone(),
         })
         .collect();
     let total: usize = groups.iter().map(|group| group.seeds.len()).sum();
-    let outcomes = gpu_lane::with_gpu(|gpu| gpu.run_compact_groups(&parsed.requests, &groups))
-        .map_err(Error::from_reason)?;
+    let outcomes = gpu_lane::with_gpu(|gpu| {
+        if gated {
+            gpu.run_compact_gated_groups(&parsed.requests, &groups)
+        } else {
+            gpu.run_compact_groups(&parsed.requests, &groups)
+        }
+    })?;
     if outcomes.len() != total {
-        return Err(Error::from_reason(format!(
+        return Err(format!(
             "gpu: group launch returned {} records for {total} seeds",
             outcomes.len()
-        )));
+        ));
     }
     let mut out = String::from("[");
     let mut at = 0usize;
@@ -363,18 +392,12 @@ pub fn gpu_run_compact_groups(payload: String) -> Result<String> {
             match (&outcome.record, &outcome.fallback) {
                 (Some(record), None) => out.push_str(record),
                 (_, Some(reason)) => {
-                    let text = serde_json::to_string(&serde_json::json!({
-                        "seed": seed,
-                        "gpuFallback": reason,
-                    }))
-                    .map_err(|e| Error::from_reason(e.to_string()))?;
+                    let text =
+                        serde_json::to_string(&serde_json::json!({ "seed": seed, "gpuFallback": reason }))
+                            .map_err(|e| e.to_string())?;
                     out.push_str(&text);
                 }
-                _ => {
-                    return Err(Error::from_reason(
-                        "gpu: group outcome with neither record nor fallback".to_string(),
-                    ))
-                }
+                _ => return Err("gpu: group outcome with neither record nor fallback".to_string()),
             }
         }
     }

@@ -149,6 +149,20 @@ function childMain(): void {
 						return mod.gpuRunCompactGroups(payload);
 					};
 				}
+				// The gated entries (route 1): one request text per build and a gate per
+				// seed. A lane that predates them never reports the capability, so the
+				// pool keeps its gated work on the CPU lanes instead of racing gate 0.
+				if (typeof mod.gpuRunCompactGatedGroups === 'function' && process.env.SIM_SERVER_GPU_BATCH !== '0') {
+					(PreparedRace.prototype as any).run_compact_gated_groups = function (this: any, payload: string): string {
+						return mod.gpuRunCompactGatedGroups(payload);
+					};
+					(PreparedRace.prototype as any).run_compact_gated_batch = function (this: any, seeds: number[], gates: number[], trackSkillId: string, secondPlayerIndex: number, distance: number): string {
+						return mod.gpuRunCompactGatedGroups(JSON.stringify({
+							requests: [this.requestJson],
+							groups: [{ r: 0, seeds, gates, trackSkillId, secondPlayerIndex, distance }],
+						}));
+					};
+				}
 				return {
 					register_geometry: (id: number, t: string) => mod.register_geometry(id, t),
 					PreparedRace,
@@ -218,11 +232,12 @@ interface Session {
 }
 
 // The gpu verdict: exactness gate, one guard race against the CPU engine, the
-// device's floor and slope, and whether the batch entry exists. One throwaway
-// child per server run, asynchronous so /ping never waits on it.
+// device's floor and slope, and whether the batch and gated entries exist. One
+// throwaway child per server run, asynchronous so /ping never waits on it.
 interface GpuProbe {
 	ok: boolean;
 	batch: boolean;
+	gated: boolean;
 	reasons: string[];
 	device: string | null;
 	floorMs: number | null;
@@ -232,7 +247,7 @@ interface GpuProbe {
 	pending?: boolean;
 }
 const GPU_PROBE_PENDING: GpuProbe = {
-	ok: false, batch: false, reasons: ['gpu check still running'], device: null,
+	ok: false, batch: false, gated: false, reasons: ['gpu check still running'], device: null,
 	floorMs: null, slopeMsPerRace: null, parityOk: null, pending: true,
 };
 let gpuProbe: GpuProbe | null = null;
@@ -252,11 +267,12 @@ function startGpuProbe(): Promise<GpuProbe> {
 	const script = 'const m = require(' + JSON.stringify(NATIVE_NODE) + ');'
 		+ 'const done = (r) => process.stdout.write("GPU_PROBE" + JSON.stringify(r));'
 		+ 'const batch = typeof m.gpuRunCompactGroups === "function" && process.env.SIM_SERVER_GPU_BATCH !== "0";'
+		+ 'const gated = typeof m.gpuRunCompactGatedGroups === "function" && process.env.SIM_SERVER_GPU_BATCH !== "0";'
 		+ 'const r = typeof m.gpuProbe === "function" ? (() => { try { return m.gpuProbe(); } catch (e) { return { ok: false, reasons: [String((e && e.message) || e)] }; } })()'
 		+ ' : typeof m.gpuAvailable !== "function"'
 		+ ' ? { ok: false, reasons: ["addon lacks gpu support (build with --features gpu)"] }'
 		+ ' : (() => { try { return m.gpuAvailable(); } catch (e) { return { ok: false, reasons: [String((e && e.message) || e)] }; } })();'
-		+ 'done({ ok: r.ok === true, reasons: Array.isArray(r.reasons) ? r.reasons : [], batch,'
+		+ 'done({ ok: r.ok === true, reasons: Array.isArray(r.reasons) ? r.reasons : [], batch, gated,'
 		+ ' device: typeof r.device === "string" ? r.device : null,'
 		+ ' floorMs: typeof r.floorMs === "number" ? r.floorMs : null,'
 		+ ' slopeMsPerRace: typeof r.slopeMsPerRace === "number" ? r.slopeMsPerRace : null,'
@@ -274,7 +290,7 @@ function startGpuProbe(): Promise<GpuProbe> {
 			try { j = hit ? JSON.parse(hit[1]) : null; } catch { j = null; }
 			if (j) {
 				settle({
-					ok: j.ok === true, batch: j.batch === true,
+					ok: j.ok === true, batch: j.batch === true, gated: j.gated === true,
 					reasons: Array.isArray(j.reasons) ? j.reasons : [],
 					device: typeof j.device === 'string' ? j.device : null,
 					floorMs: typeof j.floorMs === 'number' ? j.floorMs : null,
@@ -285,7 +301,7 @@ function startGpuProbe(): Promise<GpuProbe> {
 			}
 			const stderr = (err as any)?.stderr;
 			settle({
-				ok: false, batch: false, device: null, floorMs: null, slopeMsPerRace: null, parityOk: null,
+				ok: false, batch: false, gated: false, device: null, floorMs: null, slopeMsPerRace: null, parityOk: null,
 				reasons: [String(stderr || (err as any)?.message || 'gpu probe child printed no verdict').split('\n')[0]],
 			});
 		});
@@ -527,7 +543,7 @@ function masterMain(): void {
 					// The extra lane needs a device that is exact, passes the guard race
 					// AND answers the multi-request entry. A pending check reports ok:false.
 					gpu: {
-						ok: gpu.ok, batch: gpu.batch, reasons: gpu.reasons, device: gpu.device,
+						ok: gpu.ok, batch: gpu.batch, gated: gpu.gated, reasons: gpu.reasons, device: gpu.device,
 						floorMs: gpu.floorMs, slopeMsPerRace: gpu.slopeMsPerRace, parityOk: gpu.parityOk,
 						pending: gpu.pending === true,
 					},

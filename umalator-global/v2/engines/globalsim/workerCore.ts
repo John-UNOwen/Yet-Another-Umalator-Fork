@@ -108,6 +108,16 @@ export interface PreparedRaceInstance {
 	 * group order. Absent elsewhere, the worker runs a multi chunk per part.
 	 */
 	run_compact_groups?(payload: string): string;
+	/**
+	 * Per-seed gated compact batch (sim-server gpu backend, route 1): the handle
+	 * prepared the gate-0 field, `gates[i]` is the field seed i rides, and one
+	 * launch answers the chunk. Byte-identical to run_compact_gated per seed.
+	 * Absent on older pkg builds and on a lane without the gated entry.
+	 */
+	run_compact_gated_batch?(seeds: number[], gates: number[], trackSkillId: string, secondPlayerIndex: number, distance: number): string;
+	/** The multi-request form of run_compact_gated_batch: groups may carry
+	 *  per-seed `gates`. Absent wherever the gated entry is absent. */
+	run_compact_gated_groups?(payload: string): string;
 	free(): void;
 }
 
@@ -444,6 +454,11 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 	/** Held keys, most-recently-used first (what the pool mirrors). */
 	const heldKeys = (): string[] => Array.from(prepared.keys()).reverse();
 
+	/** True when this handle answers a gated chunk in one call. A lane without
+	 *  both entries keeps the pool's gated work on the CPU lanes. */
+	const gatedEntry = (race: PreparedRaceInstance): boolean =>
+		typeof race.run_compact_gated_batch === 'function' && typeof race.run_compact_gated_groups === 'function';
+
 	function freePrep(p: HeldPrep): void {
 		try { p.race.free(); } catch { /* already dead */ }
 	}
@@ -453,7 +468,7 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 		if (r.ok) {
 			// pipelined: this core answers a cold `run` carrying its request in
 			// one message, so the pool may skip the separate prepare round trip.
-			deps.postMessage({ type: 'prepared', id: m.id, setupKey: m.setupKey, ok: true, prepareMs: r.prepareMs, held: heldKeys(), multi: typeof r.prep.race.run_compact_groups === 'function', pipelined: true });
+			deps.postMessage({ type: 'prepared', id: m.id, setupKey: m.setupKey, ok: true, prepareMs: r.prepareMs, held: heldKeys(), multi: typeof r.prep.race.run_compact_groups === 'function', gated: gatedEntry(r.prep.race), pipelined: true });
 		} else {
 			deps.postMessage({ type: 'prepared', id: m.id, setupKey: m.setupKey, ok: false, error: r.error, dead: r.dead, held: heldKeys() });
 		}
@@ -549,12 +564,33 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 			}
 			return null;
 		}
-		// Gated arm: one gate-0 preparation runs every seed at its own gate. The
-		// per-seed call is the only shape the wrapper exposes, so the batch seam
-		// below is skipped. A missing entry fails the chunk loudly: the gate-0
-		// field would answer for a gate the caller did not ask to race.
+		// Gated arm: one gate-0 preparation, one gate per seed. The batch entry
+		// answers the chunk in one launch. Without a gated entry the chunk fails
+		// loudly, since the gate-0 field would answer for another gate.
 		if (gates) {
-			if (!compact || secondPlayerIndex >= 0 || typeof race.run_compact_gated !== 'function') {
+			if (!compact || secondPlayerIndex >= 0 || gates.length !== seeds.length) {
+				for (const seed of seeds) records.push({ seed, error: 'gated run needs the gated compact entry and no second player' });
+				return null;
+			}
+			if (typeof race.run_compact_gated_batch === 'function'
+				&& seeds.every((seed) => seed >= -2147483648 && seed <= 2147483647)) {
+				let text: string | null = null;
+				try {
+					text = race.run_compact_gated_batch(seeds, gates, trackSkillId, secondPlayerIndex, distance);
+				} catch (e: any) {
+					const msg = String(e && e.message || e);
+					if (isDeadlyError(msg)) return msg;
+				}
+				if (text != null) {
+					let recs: unknown;
+					try { recs = JSON.parse(text); } catch { recs = null; }
+					if (Array.isArray(recs) && recs.length === seeds.length && recs.every((r) => r && typeof r === 'object')) {
+						records.push(...(recs as any[]));
+						return null;
+					}
+				}
+			}
+			if (typeof race.run_compact_gated !== 'function') {
 				for (const seed of seeds) records.push({ seed, error: 'gated run needs the gated compact entry and no second player' });
 				return null;
 			}
@@ -675,6 +711,7 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 			return {
 				r,
 				seeds: part.seeds,
+				...(part.gates ? { gates: part.gates } : {}),
 				trackSkillId: part.trackSkillId ?? '',
 				secondPlayerIndex: part.secondPlayerIndex ?? -1,
 				distance: part.distance ?? 0,
@@ -714,11 +751,13 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 			// Multi-request seam: one call answers every part from one launch.
 			const total = parts.reduce((n, part) => n + part.seeds.length, 0);
 			const allI32 = parts.every((part) => part.seeds.every((seed) => seed >= -2147483648 && seed <= 2147483647));
-			const groupsCall = prep.race.run_compact_groups;
 			// The group entry has no per-runner field block, so a part that asks
 			// for one runs on its own below.
 			const wantsField = parts.some((part) => splitFieldFlag(part.request as Record<string, unknown>).field);
-			if (m.mode === 'compact' && allI32 && typeof groupsCall === 'function' && !wantsField && !parts.some((part) => part.gates != null)) {
+			const gatedParts = parts.some((part) => part.gates != null);
+			const gatesAligned = parts.every((part) => part.gates == null || part.gates.length === part.seeds.length);
+			const groupsCall = gatedParts ? prep.race.run_compact_gated_groups : prep.race.run_compact_groups;
+			if (m.mode === 'compact' && allI32 && gatesAligned && !wantsField && typeof groupsCall === 'function') {
 				try {
 					const text = groupsCall.call(prep.race, multiPayload(parts));
 					let recs: unknown;
@@ -804,7 +843,7 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 		deps.postMessage({
 			type: 'chunk', jobId: m.jobId, mode: m.mode, ok: true, records, runMs: nowMs() - t0,
 			// Inline preparation metadata: the pool mirrors the worker's LRU from it.
-			...(inlineMs != null ? { prepareMs: inlineMs, held: heldKeys(), multi: typeof prep.race.run_compact_groups === 'function' } : {}),
+			...(inlineMs != null ? { prepareMs: inlineMs, held: heldKeys(), multi: typeof prep.race.run_compact_groups === 'function', gated: gatedEntry(prep.race) } : {}),
 		});
 	}
 

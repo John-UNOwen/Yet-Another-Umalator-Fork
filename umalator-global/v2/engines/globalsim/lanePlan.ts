@@ -36,13 +36,18 @@ export function plannedNativeThreads(threads: number, cores: number, gpuOn: bool
 	return native < budget ? native : Math.max(1, native - 1);
 }
 
-/** Native threads with the Optimizer's device branch on. The branch restart
- *  and its session host run beside the CPU lanes, so two threads stay free.
- *  P5 step 1 measured the combined rate at 17 foreground threads on the
- *  20-thread test CPU: 1,541 races/s against 1,067 at 19 threads alone. */
+/** Cores the device session's own thread held during a G1 arm, measured on
+ *  career B (2026-12-02): 0.33 to 0.34 over the arm and 0.45 to 0.51 while a
+ *  branch launch was in flight. One thread covers it. */
+const BRANCH_HOST_THREADS = 1;
+
+/** Native threads with the Optimizer's device branch on. The restart itself
+ *  runs on the device, so only its session host stays free beside the CPU
+ *  lanes. P5 step 1 measured the combined rate at 17 foreground threads on
+ *  the 20-thread test CPU: 1,541 races/s against 1,067 at 19 threads alone. */
 export function plannedBranchThreads(threads: number, cores: number): number {
 	const budget = Math.max(1, Math.floor(cores) - 1);
-	return Math.max(1, Math.min(threads, budget) - 2);
+	return Math.max(1, Math.min(threads, budget) - BRANCH_HOST_THREADS);
 }
 
 

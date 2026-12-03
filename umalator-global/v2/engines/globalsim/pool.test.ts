@@ -1644,3 +1644,64 @@ test('gpu lane: a mixed batch gives the lane only ungated work', async t => {
 	pool.dispose();
 	t.end();
 });
+
+// ── the gated entry: one text per build, per-seed gates ─────────────────────
+
+/** A route-1 job: the build's gate-0 text and each seed's own gate. */
+function gateBatchJob(id: string, setupKey: string, seeds: number[]): PoolJob {
+	const horses = Array.from({ length: 9 }, (_, i) => ({ gateIndex: i }));
+	return {
+		...job(id, setupKey, seeds),
+		request: { courseId: '10504', horses },
+		gates: seeds.map((seed, i) => (seed + i) % 9),
+	};
+}
+
+test('gpu lane: a gated-entry lane takes the gate batch and every part keeps its gates', async t => {
+	// Route 1: one request text per build, one gate per seed. The lane answers
+	// the whole chunk in one call, so the pool packs parts (each with its own
+	// gates) into one multi-preparation message and splits the reply back
+	// positionally.
+	__testResetGpuFit();
+	const runs: any[] = [];
+	let sessions = 0;
+	const factory = () => {
+		const w = new FakeWorker(300 + ++sessions);
+		w.backend = 'gpu';
+		w.respond = (m, ww) => {
+			if (m.type === 'prepare') ww.fire({ ...preparedOk(m), held: [m.setupKey], multi: true, gated: true, pipelined: true });
+			else if (m.type === 'run') { runs.push(m); ww.fire({ ...chunkOk(m), runMs: 1800 + 1.3 * m.seeds.length, held: [m.setupKey], multi: true, gated: true }); }
+		};
+		return w;
+	};
+	const jobs = Array.from({ length: 40 }, (_, i) => gateBatchJob(`g${i}`, `B${i % 5}`, seedChunk(i * 20 + 1).slice(0, 20)));
+	const delivered: Array<{ id: string; n: number }> = [];
+	const pool = createGlobalsimPool({
+		factory, threads: 1, gatedLane: true, gpuBatchSeeds: 400,
+		onChunk: (j, records) => delivered.push({ id: j.id, n: records.length }),
+	});
+	const res = await pool.runJobs(jobs);
+	pool.dispose();
+	t.deepEqual(res.errors, [], 'no errors');
+	t.equal(delivered.length, jobs.length, 'every job delivers once');
+	t.equal(delivered.reduce((n, d) => n + d.n, 0), jobs.reduce((n, j) => n + j.seeds.length, 0), 'every seed answers once');
+	t.ok(runs.length > 0, 'the lane took the gate batch');
+	const packed = runs.filter(m => Array.isArray(m.parts));
+	t.ok(packed.length > 0, 'the lane packed several jobs into one launch');
+	// Seeds are disjoint across these jobs, so one map names every seed's gate.
+	const gateOf = new Map<number, number>();
+	for (const j of jobs) j.seeds.forEach((seed, i) => gateOf.set(seed, j.gates![i]));
+	let checked = 0;
+	for (const message of runs) {
+		for (const part of message.parts ?? []) {
+			t.ok(Array.isArray(part.gates), `part ${part.setupKey} carries its gates`);
+			t.equal(part.gates.length, part.seeds.length, 'one gate per seed in every part');
+			part.seeds.forEach((seed: number, i: number) => {
+				checked++;
+				t.equal(part.gates[i], gateOf.get(seed), `seed ${seed} keeps its gate in the packed message`);
+			});
+		}
+	}
+	t.equal(checked, jobs.reduce((n, j) => n + j.seeds.length, 0), 'every seed rode a packed part with its own gate');
+	t.end();
+});

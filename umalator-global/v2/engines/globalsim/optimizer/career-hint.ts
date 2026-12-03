@@ -5,9 +5,9 @@
 
 import type { EffortPreset } from './types';
 
-/** Offered skills at which the hint fires: 1.5x the 52-offered career where Standard
- *  measured +0.073 L. A 108-offered career gave +0.1756 L with the default focus on,
- *  and the threshold between the two is unmeasured. */
+/** Offered skills at which the hint fires: 78 is measured on career C (78 offered,
+ *  Standard minus Quick +0.158 L, t 3.13, 8 seeds), and career B (108 offered)
+ *  gives +0.176 L, t 4.41. */
 export const WIDE_CAREER_OPTIONS = 78;
 
 /** The pane's hint for a career that offers a wide pool, or null unless Quick is

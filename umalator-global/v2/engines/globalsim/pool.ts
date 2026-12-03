@@ -185,7 +185,7 @@ export interface WorkerLike {
 }
 export type WorkerFactory = () => WorkerLike;
 /** A gpu lane's factory, optionally able to open its session before a chunk is due. */
-export type GpuWorkerFactory = WorkerFactory & { prewarm?: () => void };
+export type GpuWorkerFactory = WorkerFactory & { prewarm?: () => void; gated?: boolean };
 
 export interface PoolJob {
 	id: string;
@@ -289,6 +289,14 @@ export interface PoolOptions {
 	 * never adds one.
 	 */
 	gpuLane?: 'auto' | 'eager' | 'off';
+	/**
+	 * Whether a device lane answers per-seed gated chunks in one call (the
+	 * server's `gated` verdict, mirrored on the gpu factory). False keeps every
+	 * gated job on the CPU lanes, which is the only safe routing for a lane
+	 * without the entry: the gate-0 field would answer for another gate.
+	 * Defaults to the gpu factory's own `gated` flag.
+	 */
+	gatedLane?: boolean;
 }
 
 /**
@@ -514,13 +522,18 @@ class JobQueue {
 	private seedsN = 0;
 	private laneN = 0;
 	private laneSeedN = 0;
+	/** Whether gated jobs count as work a device lane can run. Set by the pool
+	 *  from its gated-entry capability, so a lane without the entry keeps the
+	 *  old accounting (and never opens a session for gated-only work). */
+	laneGated = false;
 	get length(): number { return this.n; }
 	/** Seeds still queued (the gpu probe projection reads this). */
 	get seedCount(): number { return this.seedsN; }
-	/** Queued jobs a gpu lane can run: the device lane has no gated entry, so a
-	 *  job whose seeds name their own gate stays on the CPU lanes. */
+	/** Queued jobs a gpu lane can run. A job whose seeds name their own gate
+	 *  counts only when the lane answers the gated entry. */
 	get laneCount(): number { return this.laneN; }
 	get laneSeedCount(): number { return this.laneSeedN; }
+	private laneWork(job: PoolJob): boolean { return !job.gates || this.laneGated; }
 	push(q: Queued): void {
 		const e: QEntry = { q, taken: false };
 		this.all.push(e);
@@ -529,19 +542,19 @@ class JobQueue {
 		l.items.push(e);
 		this.n++;
 		this.seedsN += q.job.seeds.length;
-		if (!q.job.gates) { this.laneN++; this.laneSeedN += q.job.seeds.length; }
+		if (this.laneWork(q.job)) { this.laneN++; this.laneSeedN += q.job.seeds.length; }
 	}
 	/** A requeued chunk goes ahead of everything (exactly one requeue, §4.1). */
 	unshift(q: Queued): void {
 		this.front.unshift({ q, taken: false });
 		this.n++;
 		this.seedsN += q.job.seeds.length;
-		if (!q.job.gates) { this.laneN++; this.laneSeedN += q.job.seeds.length; }
+		if (this.laneWork(q.job)) { this.laneN++; this.laneSeedN += q.job.seeds.length; }
 	}
 	private take(e: QEntry): Queued {
 		e.taken = true;
 		this.seedsN -= e.q.job.seeds.length;
-		if (!e.q.job.gates) { this.laneN--; this.laneSeedN -= e.q.job.seeds.length; }
+		if (this.laneWork(e.q.job)) { this.laneN--; this.laneSeedN -= e.q.job.seeds.length; }
 		// Drained: drop the lazily-cleared arrays so finished jobs (and the
 		// requests they reference) do not live on for the rest of the run.
 		if (--this.n === 0) this.clear();
@@ -779,6 +792,10 @@ export function createGlobalsimPool(opts: PoolOptions): GlobalsimPool {
 	let gpuPrewarmStarted = false;
 	const gpuLaneMode = opts.gpuLane ?? 'auto';
 	const gpuHostReserve = Math.max(0, Math.floor(opts.gpuHostReserve ?? 1));
+	/** The lane answers per-seed gated chunks in one call. The caller names it
+	 *  from the server's verdict, before any lane exists to report it. */
+	const laneGated = opts.gatedLane ?? (gpuFactory as { gated?: boolean } | undefined)?.gated === true;
+	queue.laneGated = laneGated;
 	/** SimWorker mirrors the sim-server backend onto the worker. */
 	const backendOf = (slot: Slot): string | undefined =>
 		(slot.worker as { backend?: unknown } | null)?.backend as string | undefined;
@@ -1056,8 +1073,9 @@ export function createGlobalsimPool(opts: PoolOptions): GlobalsimPool {
 		if (gpuFactory == null || gpuLaneMode === 'off' || gpuSlotStarted) return;
 		if (!adaptiveSizing) { startGpuSlot(); return; }
 		if (!(nonGpuRateSum() > 0)) return;   // no measured CPU rate yet: hold
-		// The device lane has no gated entry, so a batch of only gated work must not
-		// open the session: those jobs stay on the CPU lanes.
+		// A batch of only work the lane cannot run must not open the session:
+		// those jobs stay on the CPU lanes (gated work counts when the lane
+		// answers the gated entry).
 		if (queue.laneCount === 0) return;
 		// A batch this big pays the open anyway, so start the session now and let
 		// the open run beside the drain instead of before it.
@@ -1165,7 +1183,10 @@ export function createGlobalsimPool(opts: PoolOptions): GlobalsimPool {
 	function runMsg(slot: Slot): unknown {
 		const parts = slot.parts ?? [slot.inflight!];
 		const head = parts[0].job;
-		const samePrep = parts.every(p => p.job.setupKey === head.setupKey && p.job.mode === head.mode && p.job.trackSkillId === head.trackSkillId);
+		// A gated part carries its seeds' own gates, and only the per-part form
+		// can name them once several jobs share one message.
+		const gated = parts.some(p => p.job.gates != null);
+		const samePrep = !(gated && parts.length > 1) && parts.every(p => p.job.setupKey === head.setupKey && p.job.mode === head.mode && p.job.trackSkillId === head.trackSkillId);
 		slot.multiRun = !samePrep;
 		if (samePrep) {
 			return {
@@ -1182,6 +1203,7 @@ export function createGlobalsimPool(opts: PoolOptions): GlobalsimPool {
 				setupKey: p.job.setupKey,
 				request: p.job.request,
 				seeds: p.job.seeds,
+				...(p.job.gates ? { gates: p.job.gates } : {}),
 				trackSkillId: p.job.trackSkillId,
 				secondPlayerIndex: p.job.secondPlayerIndex,
 				distance: p.job.distance,
@@ -1193,7 +1215,7 @@ export function createGlobalsimPool(opts: PoolOptions): GlobalsimPool {
 	 *  (one run message can always name one setupKey), then, when the worker
 	 *  reports the group lane, compatible jobs of any other setup key. */
 	function gatherParts(slot: Slot, head: Queued, parts: Queued[], target: number): void {
-		const laneOnly = (q: Queued): boolean => !isGpuLane(slot) || !q.job.gates;
+		const laneOnly = (q: Queued): boolean => !isGpuLane(slot) || !q.job.gates || laneGated;
 		let seeds = parts.reduce((n, part) => n + part.job.seeds.length, 0);
 		while (seeds < target) {
 			const more = queue.takeMatching(head.job.setupKey, q =>
@@ -1218,9 +1240,9 @@ export function createGlobalsimPool(opts: PoolOptions): GlobalsimPool {
 	 *  the group lane, gathered up to the lane's adaptive chunk target. Null
 	 *  keeps the ordinary one-job chunk. */
 	function batchParts(slot: Slot, head: Queued): Queued[] | null {
-		// A gated job's seeds each name their own gate, so there is nothing to
-		// gather: the job already carries the whole build's batch.
-		if (head.job.gates) return null;
+		// A gated job merges only through the per-part form, which names each
+		// part's gates. A single-preparation message would drop them.
+		if (head.job.gates && !(laneGated && slot.multi)) return null;
 		const target = chunkSeeds(slot);
 		if (!(target > head.job.seeds.length)) return null;
 		const parts: Queued[] = [head];
@@ -1569,7 +1591,8 @@ export function createGlobalsimPool(opts: PoolOptions): GlobalsimPool {
 	 *  shrink within the same pass. */
 	function dispatch(): void {
 		if (!running || disposed || aborted) return;
-		const laneJob = (q: Queued): boolean => !q.job.gates;
+		// A lane takes gated work only when it answers the gated entry.
+		const laneJob = (q: Queued): boolean => !q.job.gates || laneGated;
 		// The lane decides on the measured CPU rate, so give it the first look:
 		// when it opens it owns a slot budget the cpu growth must respect.
 		maybeStartGpuLane();

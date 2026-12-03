@@ -681,6 +681,58 @@ function recordingFactory(): { factory: WorkerFactory; runs: any[] } {
 	return { factory: f, runs };
 }
 
+// ── device branch shape ─────────────────────────────────────────────────────
+
+/** Branch factory whose workers report the gpu backend, optionally gated. */
+function branchFactory(gated: boolean): { factory: WorkerFactory & { gated?: boolean }; runs: any[] } {
+	const runs: any[] = [];
+	const f: WorkerFactory & { gated?: boolean } = () => {
+		const w = factory();
+		(w as any).backend = 'gpu';
+		const post = w.postMessage.bind(w);
+		w.postMessage = (m: any) => { if (m && m.type === 'run') runs.push(m); return post(m); };
+		return w;
+	};
+	if (gated) f.gated = true;
+	return { factory: f, runs };
+}
+
+test('a gated branch sends one text per build and the records match the per-gate branch', async t => {
+	// The branch restart's ladder asks for many builds at few seeds each, so the
+	// per-gate shape names nine texts per build. A lane with the gated entries
+	// takes one text per build with a gate per seed instead.
+	const openConds: any = { ...conds };
+	delete openConds.fixedGate;
+	const openScenarios: ScenarioSpec[] = [{ id: '0', label: 'test', conds: openConds, mobPreset }];
+	const mk = (branch?: WorkerFactory) => createEvaluator({
+		workerFactory: factory, threads: 2, space, baseHorse: horse, scenarios: openScenarios,
+		baseSeed: BASE_SEED, skillData: mergedTable,
+		...(branch ? { gpuBranchFactory: branch, gpuBranchThreads: 1 } : {}),
+	});
+	const req = [{ ns: NS_SEARCH, scenarioIdx: 0, build: base, positions }];
+	const partsOf = (m: any) => (Array.isArray(m.parts) ? m.parts : [m]);
+	const seedCount = (runs: any[]) => runs.reduce((n, m) => n + partsOf(m).reduce((k: number, p: any) => k + p.seeds.length, 0), 0);
+
+	const gated = branchFactory(true);
+	const evG = mk(gated.factory);
+	const rg = await evG.ensureBackground(req);
+	t.deepEqual(rg.jobErrors, [], 'the gated branch ran');
+	t.ok(gated.runs.length >= 1, 'the gated branch sent run messages');
+	t.ok(gated.runs.every(m => partsOf(m).every((p: any) => Array.isArray(p.gates))), 'every branch part carries per-seed gates');
+	t.equal(seedCount(gated.runs), positions.length, 'every seed runs once on the gated branch');
+
+	const split = branchFactory(false);
+	const evS = mk(split.factory);
+	const rs = await evS.ensureBackground(req);
+	t.deepEqual(rs.jobErrors, [], 'the per-gate branch ran');
+	t.ok(split.runs.length > 1, 'without the gated entry the branch splits per gate');
+	t.ok(split.runs.every(m => partsOf(m).every((p: any) => !p.gates)), 'no gated part is built for it');
+	t.deepEqual(evG.slots(NS_SEARCH, 0, base.id), evS.slots(NS_SEARCH, 0, base.id), 'gated branch records match the per-gate branch');
+	evG.dispose();
+	evS.dispose();
+	t.end();
+});
+
 test('foreground jobs split per gate when the pool has a device lane', async t => {
 	// The device lane has no gated compact entry, so a gated chunk sent there
 	// answers per-seed errors. With a lane the evaluator must build per-gate

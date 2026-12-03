@@ -57,7 +57,7 @@ import assert from 'node:assert/strict';
 
 import { HorseState, SkillSet } from '../../../../components/HorseDefTypes';
 import { GroundCondition, Weather, Season, Time, Grade } from '../../../../uma-skill-tools/RaceParameters';
-import { runGlobalsimSkillChart } from './chart';
+import { buildGlobalsimChartJobs, runGlobalsimSkillChart } from './chart';
 import { buildCompareJobs, globalsimSeedList } from './compare';
 import { parseMobPresets } from './mobs';
 import { createGlobalsimPool, PoolJob, WorkerFactory } from './pool';
@@ -611,6 +611,69 @@ test('gpu group lane: 18 compare setup keys in one launch, records byte-identica
 		assert.deepEqual([...gpu.records.keys()].sort(), [...cpu.records.keys()].sort(), 'same (setupKey, seed) set on gpu and wasm');
 		for (const [key, json] of gpu.records) assert.equal(cpu.records.get(key), json, `record JSON differs for ${key}`);
 		console.log(`[gpu-group] 180 races, 18 setup keys: gpu run messages=${gpu.chunks} (one launch per 18 keys instead of 18)`);
+	} finally {
+		stop(proc);
+		await waitPortFree(Number(new URL(url).port));
+	}
+});
+
+/** The optimizer's foreground shape: one gate-0 text per build and each seed's
+ *  own gate, so the whole batch rides one request text. */
+function gateBatchJob(): any {
+	const seeds = globalsimSeedList(BASE_SEED, 18);
+	const built = buildGlobalsimChartJobs({
+		courseId: COURSE, distance: DISTANCE,
+		ground: GroundCondition.Good, weather: Weather.Sunny, season: Season.Spring, time: Time.Midday,
+		grade: Grade.G1, knownSkillIds, skillData: mergedTable, courseIds, mobPreset,
+		paired: true, gateBatch: true,
+	}, 'gated-acc', horse(), seeds, { idTag: 'gated-acc.' });
+	assert.equal(built.errors.length, 0, `gate batch build errors: ${built.errors.join(' | ')}`);
+	assert.equal(built.jobs.length, 1, 'one job per build: 18 seeds fit one chunk');
+	const job = built.jobs[0];
+	assert.ok(Array.isArray(job.gates) && job.gates.length === 18, 'the job carries one gate per seed');
+	return job;
+}
+
+/** runBatch's gated form: the run message names each seed's gate. */
+async function runGatedBatch(url: string, engine: 'wasm' | 'gpu', job: any): Promise<{ backend: string; records: any[] }> {
+	const open = await fetch(`${url}/session`, { method: 'POST', body: JSON.stringify({ engine }) });
+	assert.equal(open.status, 200, 'POST /session');
+	const s = await open.json() as any;
+	try {
+		await postMsg(url, s.sessionId, { type: 'skillData', skillData: mergedTable });
+		await postMsg(url, s.sessionId, { type: 'prepare', id: 'p1', setupKey: job.setupKey, request: job.request, distance: job.distance });
+		const prepMsgs = await pollOut(url, s.sessionId, (m) => m.type === 'prepared' && m.setupKey === job.setupKey, 180_000, 'prepared');
+		assert.ok(prepMsgs.find((m: any) => m.type === 'prepared').ok, 'prepare ok');
+		await postMsg(url, s.sessionId, { type: 'run', jobId: 'j1', setupKey: job.setupKey, seeds: job.seeds, gates: job.gates, mode: 'compact' });
+		const runMsgs = await pollOut(url, s.sessionId, (m) => m.type === 'chunk' && m.jobId === 'j1', 300_000, 'chunk');
+		const chunk = runMsgs.find((m: any) => m.type === 'chunk' && m.jobId === 'j1');
+		assert.ok(chunk.ok, `chunk failed: ${chunk.error}`);
+		return { backend: s.backend, records: chunk.records };
+	} finally {
+		await fetch(`${url}/session/${s.sessionId}`, { method: 'DELETE' }).catch(() => { /* gone */ });
+	}
+}
+
+test('gated entry: one text per build and a gate per seed, byte-identical to wasm', { skip: gpuSkip }, async () => {
+	// Route 1: the server advertises the gated entry, so a pool may hand the
+	// device the optimizer's gate batch instead of one text per gate. The
+	// reference is the same batch on a wasm session, whose gated arm runs
+	// run_compact_gated per seed from the engine's own gate preparation.
+	const job = gateBatchJob();
+	const { proc, url } = await spawnMaster('wasm,gpu');
+	try {
+		const verdict = await waitGpuVerdict(url);
+		assert.equal(verdict.gated, true, 'the startup check reports the gated entry');
+		const gpu = await runGatedBatch(url, 'gpu', job);
+		assert.equal(gpu.backend, 'gpu');
+		assert.ok(gpu.records.every((r: any) => !r.error && !r.gpuFallback), `gpu lane ran every seed: ${JSON.stringify(gpu.records.map((r: any) => r.gpuFallback ?? r.error ?? 'ok'))}`);
+		const wasm = await runGatedBatch(url, 'wasm', job);
+		assert.equal(wasm.backend, 'wasm');
+		assert.equal(gpu.records.length, job.seeds.length, 'one record per seed');
+		const gates = new Set(job.gates);
+		assert.ok(gates.size > 1, `the batch spans several gates (${gates.size})`);
+		assertSameRecords(bySeed(wasm.records), bySeed(gpu.records), 'gated gpu vs wasm');
+		console.log(`[gpu-gated] ${job.seeds.length} races over ${gates.size} gates from one request text: records byte-identical`);
 	} finally {
 		stop(proc);
 		await waitPortFree(Number(new URL(url).port));

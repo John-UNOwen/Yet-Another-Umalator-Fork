@@ -55,11 +55,11 @@ test('lane plan: a server without a gpu field reports no lane', t => {
 	t.end();
 });
 
-test('branch plan: two threads stay free for the device restart', t => {
-	t.equal(plannedBranchThreads(20, 20), 17, 'the top of the budget keeps two threads for the branch');
-	t.equal(plannedBranchThreads(12, 20), 10, 'a smaller request still reserves two');
-	t.equal(plannedBranchThreads(3, 20), 1, 'never below one thread');
-	t.equal(plannedBranchThreads(20, 4), 1, 'a small machine keeps one thread');
+test('branch plan: one thread stays free for the device session host', t => {
+	t.equal(plannedBranchThreads(20, 20), 18, 'the top of the budget keeps one thread for the branch host');
+	t.equal(plannedBranchThreads(12, 20), 11, 'a smaller request still reserves one');
+	t.equal(plannedBranchThreads(3, 20), 2, 'a 3-thread setting gives two to the lanes');
+	t.equal(plannedBranchThreads(20, 4), 2, 'a small machine keeps two of its three budget threads');
 	t.ok(plannedBranchThreads(6, 20) <= 6, 'a 6-thread setting stays at most 6');
 	t.ok(plannedBranchThreads(2, 20) >= 1, 'a 2-thread setting still runs the branch');
 	const plan = lanePlanOf({

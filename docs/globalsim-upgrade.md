@@ -4,9 +4,9 @@ How to bump the vendored engine (`vendor/GlobalSim` submodule) from one release
 to the next (currently **v77**, commit `27a4d13`). Every step has a Windows
 PowerShell form and a Linux/CI form. Run one form or the other, not both.
 
-Before bumping: the submodule currently tracks the fork's `paired-draws`
+Before bumping: the submodule currently tracks the fork's `engine/pipeline-pin`
 branch, not an upstream tag. Read
-[Fork deviation: the paired-draws submodule](#fork-deviation-the-paired-draws-submodule)
+[Fork deviation: the engine fork's branch](#fork-deviation-the-engine-forks-branch)
 first.
 
 The invariants this runbook protects (integration plan §7): the only engine edits
@@ -269,12 +269,12 @@ chore: upgrade GlobalSim to vNN (submodule, profile, goldens)
 
 Then open the PR. CI is the gate.
 
-## Fork deviation: the paired-draws submodule
+## Fork deviation: the engine fork's branch
 
 `vendor/GlobalSim` does not sit on an upstream tag. It tracks the
-**`paired-draws` branch of `John-UNOwen/GlobalSim`** (this fork's engine
-fork), built on top of the pinned v77 commit `27a4d13`. Step 1's
-"never track a branch" rule is about upstream tags. This branch is the
+**`engine/pipeline-pin` branch of `John-UNOwen/GlobalSim`** (this fork's engine
+fork), pinned at commit `89c4c86` and built on top of the v77 commit `27a4d13`.
+Step 1's "never track a branch" rule is about upstream tags. This branch is the
 fork's own work, so the branch pin is deliberate.
 
 To read what the branch changes:

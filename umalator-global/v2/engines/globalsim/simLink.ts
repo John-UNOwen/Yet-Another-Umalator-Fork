@@ -46,6 +46,9 @@ export interface PingResult {
 	gpu?: {
 		ok: boolean;
 		batch: boolean;
+		/** The gated entries exist (one text per build, per-seed gates). Absent
+		 *  on a server that predates them, which reads as false. */
+		gated?: boolean;
 		reasons: string[];
 		device?: string | null;
 		floorMs?: number | null;
@@ -155,6 +158,7 @@ export async function pingSimServer(
 			? {
 				ok: j.gpu.ok === true,
 				batch: j.gpu.batch === true,
+				gated: j.gpu.gated === true,
 				reasons: Array.isArray(j.gpu.reasons) ? j.gpu.reasons as string[] : [],
 				device: typeof j.gpu.device === 'string' ? j.gpu.device as string : null,
 				floorMs: typeof j.gpu.floorMs === 'number' ? j.gpu.floorMs as number : null,
@@ -773,15 +777,18 @@ export function prewarmGpuLane(url: string, token = '', onOpen?: (openMs: number
 
 /** A factory a pool may ask to open its lane early. The session then loads while
  *  the batch drains, so the start gate must not charge that open as a serial cost. */
-export type GpuLaneFactory = (() => SimLaneWorker) & { prewarm?: () => void };
+export type GpuLaneFactory = (() => SimLaneWorker) & { prewarm?: () => void; gated?: boolean };
 
 /** The extra lane's worker factory: one pinned gpu session per call, taken from
  *  the warm cache when one is idle. Build it only when /ping reports a
- *  batch-capable gpu, so a pool never opens a session the server would refuse. */
-export function simGpuFactory(url: string, token: string): GpuLaneFactory {
+ *  batch-capable gpu, so a pool never opens a session the server would refuse.
+ *  `gated` rides the server's verdict: a pool routes gated jobs to this lane
+ *  only when the server's addon answers the gated entries. */
+export function simGpuFactory(url: string, token: string, gated = false): GpuLaneFactory {
 	const key = laneKey(url, token);
 	const factory: GpuLaneFactory = () => takeWarmLane(key) ?? new WarmLane(key, new SimWorker(url, token, 'gpu')).take();
 	factory.prewarm = () => prewarmGpuLane(url, token);
+	factory.gated = gated;
 	return factory;
 }
 

@@ -1,11 +1,14 @@
 /**
- * The device branch's deadline behaviour (§G1, review findings 5 to 7).
+ * The device branch's deadline behaviour (§G1, review findings 5 to 7) and the
+ * Stage G device split (GPU-3).
  *
  * A branch batch can be capped or skipped when the time left cannot pay for it.
  * That must close the ladder rather than look like a completed round, and a
  * branch that never answers must not hold the run past restartsEnd. The tests
  * drive the real runOptimizer with a synthetic evaluator whose foreground
- * ensure is instant and whose background ensure never settles.
+ * ensure is instant and whose background ensure never settles. The Stage G
+ * tests use a count-mode run, where the same evaluator answers both lanes, so
+ * the split must leave the result byte-identical.
  */
 
 // HorseDefTypes reads the build-time define at module scope (via evaluator →
@@ -17,8 +20,8 @@ import test from 'tape';
 import { banditVsIncumbent, raceWave } from './bandit';
 import { CLIMB_TARGET_SEEDS, EffortConfig } from './config';
 import { BuildRefLite, EnsureReq, objectiveOf, pairedOf, SearchEvaluator, statsOf } from './evaluator';
-import { NS_SEARCH } from './cache';
-import { createController, runOptimizer } from './search';
+import { NS_SEARCH, NS_VERIFY } from './cache';
+import { createController, runOptimizer, splitStageG } from './search';
 import { BuildSpace, OptOption, simIdentity } from './space';
 import { OptimizerProgress, SeedSlot, SeedValue } from './types';
 
@@ -207,5 +210,93 @@ test('branch: the run pins one incumbent per restart in flight', async t => {
 	t.ok(ev.pins.length > 0, 'the run registered pin sets');
 	const last = ev.pins[ev.pins.length - 1];
 	t.ok(last.includes(res.best.build.id), 'the last pin set holds the recommended build (Stage G entry)');
+	t.end();
+});
+
+/** Both lanes write the same table, like the evaluator's shared cache. */
+class StageGDeviceEval implements SearchEvaluator {
+	private table = new Map<string, SeedSlot[]>();
+	races = 0;
+	bgRaces = 0;
+	bgCalls = 0;
+	seeds(_ns: string, _si: number, n: number): number[] { return Array.from({ length: n }, (_, i) => i); }
+	private fill(reqs: EnsureReq[], background: boolean) {
+		for (const r of reqs) {
+			const key = `${r.ns}|${r.build.id}`;
+			let arr = this.table.get(key);
+			if (!arr) { arr = []; this.table.set(key, arr); }
+			const mu = muOf(r.build.selection);
+			for (const p of r.positions) {
+				if (arr[p] === undefined) {
+					arr[p] = { lead: mu + 0.2 * gauss(p * 11), win: 0, top3: 0, placing: 5, hpEmpty: 0, rushed: 0 };
+					this.races++;
+					if (background) this.bgRaces++;
+				}
+			}
+		}
+		return { jobErrors: [] };
+	}
+	async ensure(reqs: EnsureReq[]) { return this.fill(reqs, false); }
+	async ensureBackground(reqs: EnsureReq[]) { this.bgCalls++; return this.fill(reqs, true); }
+	slots(ns: string, _si: number, id: string): SeedSlot[] { return this.table.get(`${ns}|${id}`) ?? []; }
+	racesRun(route?: 'foreground' | 'background'): number {
+		return route === 'background' ? this.bgRaces : route === 'foreground' ? this.races - this.bgRaces : this.races;
+	}
+	stats(ns: string, _si: number, b: BuildRefLite) { const arr = this.slots(ns, 0, b.id); return arr.some(s => s != null) ? statsOf(arr) : null; }
+	paired(ns: string, _si: number, a: BuildRefLite, b: BuildRefLite, pick: (v: SeedValue) => number | null) {
+		return pairedOf(this.slots(ns, 0, a.id), this.slots(ns, 0, b.id), pick);
+	}
+	objective(ns: string, _si: number, b: BuildRefLite, o: Parameters<SearchEvaluator['objective']>[3], vs?: BuildRefLite) {
+		const st = this.stats(ns, 0, b);
+		if (!st) return null;
+		const gain = o === 'gainVsCurrent' && vs ? this.paired(ns, 0, b, vs, v => v.lead) : null;
+		return objectiveOf(st, o, gain);
+	}
+	dispose(): void { this.table.clear(); }
+}
+
+/** Count mode: a fixed race budget and no clock, so two runs of one seed with
+ *  the same evaluator data must end on the same numbers. */
+const COUNT_CFG: EffortConfig = {
+	...CFG, timeBudgetMs: Infinity, raceBudget: 2500, concurrentRestarts: false,
+};
+
+test('stage G device: the split gives the device whole requests and keeps one on the CPU', t => {
+	const reqs: EnsureReq[] = Array.from({ length: 5 }, (_, i) => ({
+		ns: NS_VERIFY, scenarioIdx: 0, build: { id: `build${i}`, selection: [] }, positions: [0, 1, 2, 3],
+	}));
+	const [cpu, dev] = splitStageG(reqs);
+	const ids = (rs: EnsureReq[]) => rs.flatMap(r => r.positions.map(p => `${r.build.id}|${p}`));
+	const all = [...ids(cpu), ...ids(dev)].sort();
+	t.deepEqual(all, ids(reqs).sort(), 'the two halves hold exactly the requested positions');
+	t.equal(new Set(all).size, all.length, 'no position is raced twice');
+	t.equal(dev.length, 1, 'one of the five requests goes to the device');
+	t.equal(cpu.length, 4, 'the other four stay on the CPU');
+	const many: EnsureReq[] = Array.from({ length: 20 }, (_, i) => ({
+		ns: NS_SEARCH, scenarioIdx: 0, build: { id: `drop${i}`, selection: [] }, positions: [0, 1],
+	}));
+	const [cpuMany, devMany] = splitStageG(many);
+	t.equal(devMany.length, 3, 'a twenty request batch gives the device three');
+	t.equal(cpuMany.length, 17, 'and the CPU seventeen');
+	const [cpuOne, devOne] = splitStageG([many[0]]);
+	t.equal(devOne.length, 0, 'a single request never goes to the device');
+	t.equal(cpuOne.length, 1, 'it stays on the CPU');
+	t.end();
+});
+
+test('stage G device: a count-mode run with the split returns the same result', async t => {
+	const space = makeSpace();
+	const input = { space, scenarioIdx: 0, objective: 'meanLead' as const, aggregation: 'mean' as const, bookStarts: [] };
+	const cpu = new StageGDeviceEval();
+	const resCpu = await runOptimizer(cpu, { ...input, effort: COUNT_CFG }, createController(), (_p: OptimizerProgress) => undefined);
+	const dev = new StageGDeviceEval();
+	const resDev = await runOptimizer(dev, { ...input, effort: { ...COUNT_CFG, stageGOnDevice: true } }, createController(), (_p: OptimizerProgress) => undefined);
+	t.ok(dev.bgCalls > 0, 'Stage G asked the device for work');
+	t.ok(dev.bgRaces > 0, `the device raced ${dev.bgRaces} of ${dev.races} seeds`);
+	t.equal(resDev.best.build.id, resCpu.best.build.id, 'same recommended build');
+	t.deepEqual(resDev.best.selection, resCpu.best.selection, 'same skills');
+	t.equal(resDev.verificationSeeds, resCpu.verificationSeeds, 'same verify depth');
+	t.deepEqual(resDev.shortlist.map(r => [r.build.id, r.obj.mean]), resCpu.shortlist.map(r => [r.build.id, r.obj.mean]), 'same shortlist and objectives');
+	t.deepEqual(resDev.contributions, resCpu.contributions, 'same skill worth numbers');
 	t.end();
 });

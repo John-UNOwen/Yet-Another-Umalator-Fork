@@ -367,6 +367,9 @@ function App() {
   // The server's gpu verdict: the extra lane opens only when /ping reports a
   // usable (exact and batch-capable) device.
   const [simServerGpu, setSimServerGpu] = useState(false);
+  // Whether that lane answers per-seed gated chunks, which decides the
+  // optimizer's foreground shape and where its gated jobs may run.
+  const [simServerGated, setSimServerGated] = useState(false);
   const [simServerGpuPlan, setSimServerGpuPlan] = useState<GpuVerdict | null>(null);
   // The last finished GlobalSim run, shown under the lane plan in settings.
   const [lastSimJob, setLastSimJob] = useState<LastJob | null>(null);
@@ -378,6 +381,7 @@ function App() {
     setSimServerOnline(r.ok);
     setSimServerCores(r.cores);
     setSimServerGpu(!!(r.gpu?.ok && r.gpu.batch));
+    setSimServerGated(!!(r.gpu?.ok && r.gpu.batch && r.gpu.gated));
     setSimServerGpuPlan(r.gpu ?? null);
     setSimServerTokenRejected(r.tokenRequired === true && r.authed === false);
     if (opts?.gesture) setSimAccess(await simAccessState());
@@ -1170,12 +1174,12 @@ function App() {
 
   // The extra gpu lane's factory: one pinned gpu session, offered only when the
   // server reported a usable GPU. Without it the pools stay all-CPU.
-  const globalsimGpuFactory: (WorkerFactory & { prewarm?: () => void }) | undefined = useMemo(
+  const globalsimGpuFactory: (WorkerFactory & { prewarm?: () => void; gated?: boolean }) | undefined = useMemo(
     () =>
       simServerOnline && simServerGpu
-        ? simGpuFactory(simServerUrl, simServerToken)
+        ? simGpuFactory(simServerUrl, simServerToken, simServerGated)
         : undefined,
-    [simServerOnline, simServerGpu, simServerUrl, simServerToken],
+    [simServerOnline, simServerGpu, simServerGated, simServerUrl, simServerToken],
   );
 
   // Candidate skills for the Skill tab and the Skill Optimizer: one split for

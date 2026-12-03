@@ -314,6 +314,32 @@ function filled(ev: SearchEvaluator, ns: string, si: number, b: BuildRefLite): n
 	return n;
 }
 
+/** GPU-3: share of a Stage G batch the device takes, in whole requests. The
+ *  device's server path measured 250 to 322 races/s on these batches against
+ *  the 19-lane pool's 1,050 to 1,300, so 15 percent of the requests keeps the
+ *  two lanes on one finishing time. Whole requests matter: splitting a
+ *  request's positions multiplies the texts to prepare and drops the device to
+ *  about 200 races/s. */
+export const STAGE_G_DEVICE_SHARE = 0.15;
+
+/** Give the device `share` of Stage G's requests and the CPU the rest. Whole
+ *  requests only: both lanes then run the same build and seed shapes, and the
+ *  records are the same races either way. One request always stays on the CPU. */
+export function splitStageG(reqs: readonly EnsureReq[], share = STAGE_G_DEVICE_SHARE): [EnsureReq[], EnsureReq[]] {
+	const n = reqs.length;
+	if (n < 2) return [[...reqs], []];
+	const want = Math.round(n * Math.max(0, Math.min(1, share)));
+	const nDev = Math.max(1, Math.min(n - 1, want));
+	const step = Math.max(1, Math.round(n / nDev));
+	const cpu: EnsureReq[] = [];
+	const dev: EnsureReq[] = [];
+	reqs.forEach((r, i) => {
+		if (dev.length < nDev && i % step === 0) dev.push(r);
+		else cpu.push(r);
+	});
+	return [cpu, dev];
+}
+
 /** Spearman rank correlation (average ranks for ties). */
 function spearman(xs: number[], ys: number[]): number {
 	const ranks = (xs: number[]) => {
@@ -604,6 +630,19 @@ async function runSingleScenario(
 			pinSearch();
 		}
 		const rowsOf = (b: BuildRefLite) => ({ obj: ev.objective(NS_VERIFY, si, b, objective, vs), stats: ev.stats(NS_VERIFY, si, b) });
+		// GPU-3: Stage G is the run's tail, so the device can take a quarter of
+		// every verify and worth batch beside the CPU pool. The two halves run at
+		// once and race the same positions either way, so the result cannot move.
+		const ensureG = cfg.stageGOnDevice === true && typeof ev.ensureBackground === 'function'
+			? async (reqs: EnsureReq[]) => {
+				const [cpuReqs, devReqs] = splitStageG(reqs);
+				const [cpuRes, devRes] = await Promise.all([ev.ensure(cpuReqs), ev.ensureBackground!(devReqs)]);
+				return {
+					jobErrors: [...cpuRes.jobErrors, ...devRes.jobErrors],
+					truncated: cpuRes.truncated === true || devRes.truncated === true,
+				};
+			}
+			: (reqs: EnsureReq[]) => ev.ensure(reqs);
 		// A rate objective that is exactly 0 for every verified build (a uma that
 		// never wins or places against this field) cannot order them: every pair
 		// ties, the loop grows to the cap, and the tie rule then hands back the
@@ -633,7 +672,7 @@ async function runSingleScenario(
 		for (;;) {
 			emit('verify', `verifying ${n}/${nCap} seeds`);
 			const positions = Array.from({ length: n }, (_, i) => i);
-			await ev.ensure(pool.map(b => ({ ns: NS_VERIFY, scenarioIdx: si, build: b, positions })));
+			await ensureG(pool.map(b => ({ ns: NS_VERIFY, scenarioIdx: si, build: b, positions })));
 			// One build has no #2 to resolve, so more races cannot change anything.
 			if (pool.length < 2) break;
 			const ranked = rankedOf();
@@ -714,7 +753,7 @@ async function runSingleScenario(
 				if (thin.length) {
 					emit('verify', `measuring skill worth · build ${i + 1} of ${worthRows.length}`);
 					const positions = Array.from({ length: contribSeeds }, (_, k) => k);
-					await ev.ensure([r.build, ...thin.map(dropOf)].map(b => ({ ns: NS_SEARCH, scenarioIdx: si, build: b, positions })));
+					await ensureG([r.build, ...thin.map(dropOf)].map(b => ({ ns: NS_SEARCH, scenarioIdx: si, build: b, positions })));
 				}
 			}
 			r.contributions = contributionsOf(r.build.selection, (id) => {

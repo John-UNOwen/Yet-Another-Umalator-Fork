@@ -293,6 +293,10 @@ export function createEvaluator(o: EvaluatorOptions): Evaluator {
 	// arithmetic), so only cache keys carry the mode.
 	const paired = o.paired !== false;
 	const gateSplit = o.gateSplit ?? (o.gpuFactory != null && o.gpuBranchFactory == null);
+	// A branch lane that answers the gated entries takes one text per build with
+	// a gate per seed. The per-gate shape costs it about twice the device time
+	// per record (S0, 2026-11-26).
+	const branchGated = (): boolean => (o.gpuBranchFactory as { gated?: boolean } | undefined)?.gated === true;
 	const completeBatches = o.completeBatches === true;
 	const cns = (ns: string): string => nsWithMode(ns, paired);
 	// "Must include" locks (space.ts): implicit in every identity, never in a
@@ -416,6 +420,8 @@ export function createEvaluator(o: EvaluatorOptions): Evaluator {
 				threads: o.gpuBranchThreads ?? 1,
 				skillData: o.skillData,
 				gpuLane: 'off',
+				// Gated jobs are lane work only when the branch lane answers them.
+				gatedLane: branchGated(),
 				onChunk: (job, records) => currentBranchChunk?.(job, records as unknown[]),
 				onJobError: () => { /* recorded in runJobs' errors */ },
 			});
@@ -469,9 +475,10 @@ export function createEvaluator(o: EvaluatorOptions): Evaluator {
 			// The evaluator's stream mode pins the request flag on every race
 			// (its setupKey also carries the mode tag, so a mode never reuses another).
 			// A foreground batch prepares one gate-0 field per build and runs
-			// every seed at its own gate. The background branch stays gate-split,
-			// since the device lane merges request texts rather than seed gates.
-			const built = buildGlobalsimChartJobs({ ...o.scenarios[req.scenarioIdx].conds, paired, gateBatch: route === 'foreground' && !gateSplit }, variantKey, horse, seeds, { idTag });
+			// every seed at its own gate. The branch does the same when its lane
+			// answers the gated entries, else it stays gate-split.
+			const gateBatch = route === 'foreground' ? !gateSplit : branchGated();
+			const built = buildGlobalsimChartJobs({ ...o.scenarios[req.scenarioIdx].conds, paired, gateBatch }, variantKey, horse, seeds, { idTag });
 			if (built.errors.length) throw new Error(`optimizer job build failed: ${built.errors.join('; ')}`);
 			for (const job of built.jobs) {
 				jobs.push(job);

@@ -60,6 +60,10 @@ import { track } from './analytics';
  *  Until then every run keeps the foreground lane and the full thread count. */
 const PAIR_RESTARTS_ON_DEVICE: boolean = false;
 
+/** GPU-3: Stage G's verify and worth batches split between the CPU pool and the
+ *  device. Measured, not shipped: off keeps every run on the CPU lanes. */
+const STAGE_G_ON_DEVICE: boolean = false;
+
 export interface OptimizerPaneProps {
 	/** GlobalSim worker-pool factory (app-v2 globalsimWorkerFactory). */
 	workerFactory: WorkerFactory;
@@ -768,19 +772,19 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 			// (re-filtered to today's roster).
 			const key = bookKeyNow()!;
 			const bookStarts = useBook ? selectStarts(space, key) : [];
-			// GPU-2's gate: restarts pair on the device only once a time-bound run
-			// measured it. While PAIR_RESTARTS_ON_DEVICE is off, no run takes the
-			// branch, so every run keeps the full thread count instead of
-			// reserving two threads for an idle device. The app passes no
-			// gpuFactory here, so an Optimizer run is CPU-only either way.
-			const branchFactory = PAIR_RESTARTS_ON_DEVICE && props.gpuBranchFactory
-				&& branchCanPair(effort, bookStarts.length) ? props.gpuBranchFactory : undefined;
+			// GPU-2 pairs restarts on the device and GPU-3 races Stage G there. Both
+			// flags are off, and the app passes no gpuFactory here, so an Optimizer
+			// run is CPU-only either way.
+			const deviceFactory = (PAIR_RESTARTS_ON_DEVICE || STAGE_G_ON_DEVICE) && props.gpuBranchFactory
+				? props.gpuBranchFactory : undefined;
+			const branchFactory = PAIR_RESTARTS_ON_DEVICE && deviceFactory
+				&& branchCanPair(effort, bookStarts.length) ? deviceFactory : undefined;
 			ev = createEvaluator({
 				workerFactory, cpuFactory: props.cpuFactory, gpuFactory: props.gpuFactory,
-				// The branch pool owns the device when it exists, so the foreground
-				// pool keeps two threads free for the branch and its host.
-				...(branchFactory
-					? { gpuBranchFactory: branchFactory, gpuBranchThreads: 1, threads: plannedBranchThreads(resolveThreadCount(), branchCores) }
+				// The branch restart runs during the search, so its pool keeps one
+				// thread free for its host. A Stage G only device needs none.
+				...(deviceFactory
+					? { gpuBranchFactory: deviceFactory, gpuBranchThreads: 1, ...(branchFactory ? { threads: plannedBranchThreads(resolveThreadCount(), branchCores) } : {}) }
 					: {}),
 				space, baseHorse, scenarios, baseSeed: seedUse, skillData,
 				// Every optimizer race runs paired: the search is a chain of paired
@@ -815,6 +819,8 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 						...effort,
 						// With a device branch the restarts pair up.
 						...(branchFactory ? { concurrentRestarts: true } : {}),
+						// GPU-3: Stage G splits with the device pool when one exists.
+						stageGOnDevice: STAGE_G_ON_DEVICE && deviceFactory != null,
 					},
 					wideSearch, wideSearchSeed: seedUse, runSeed: seedUse,
 				},

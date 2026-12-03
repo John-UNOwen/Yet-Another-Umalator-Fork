@@ -69,6 +69,10 @@ export interface EffortConfig {
 	 *  Only time-bounded runs use it: a race budget needs sequential restarts to
 	 *  stay deterministic. */
 	concurrentRestarts?: boolean;
+	/** GPU-3: split Stage G's verify and worth batches between the CPU pool and
+	 *  the background device pool. The seeds and records do not change, only
+	 *  the lane that races each one. Measured, not shipped: off by default. */
+	stageGOnDevice?: boolean;
 	/** Wall-clock guidance in ms (Infinity for Until stopped and count mode).
 	 *  The pipeline prefers finishing a stage over hard-cancelling mid-comparison. */
 	timeBudgetMs: number;
