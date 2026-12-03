@@ -11,7 +11,9 @@
  *      retried and a dropped message POST is re-sent, while a poll that stays
  *      down reports its reason once,
  *  (e) a POST whose response is lost is delivered once: the retry repeats its
- *      message number and the server drops the repeat.
+ *      message number and the server drops the repeat,
+ *  (f) an engine-less POST /session gets native when the addon loads, wasm
+ *      when it does not, and an explicit engine still picks its backend.
  *
  * The master is spawned as a real child process on an ephemeral port
  * (port=0 → the listening line reports it) and killed by PID at the end.
@@ -41,6 +43,11 @@ import { isRepeatMsgSeq } from './sim-server';
 const REPO = path.resolve(__dirname, '..', '..', '..', '..');
 const SERVER = path.join(__dirname, 'sim-server.ts');
 const TS_NODE = path.join(REPO, 'node_modules', 'ts-node', 'dist', 'bin.js');
+const NATIVE_NODE = path.join(REPO, 'globalsim-native', 'globalsim_native.node');
+// The native-default case needs the addon, which a fresh clone does not have.
+let nativeSkip = '';
+try { require(NATIVE_NODE); } catch (e: any) { nativeSkip = `native addon not loadable: ${String(e?.message || e).split('\n')[0]}`; }
+if (nativeSkip) console.log(`[sim-server-acceptance] skipped native-default cases: ${nativeSkip}`);
 const mergedTable = require(path.join(REPO, 'globalsim/skills.json'));
 const knownSkillIds = new Set<string>(Object.keys(mergedTable));
 const mobPresets = require('./mob-presets.json');
@@ -77,19 +84,19 @@ function bridgeFactory(): WorkerFactory {
 
 // ── real master ──────────────────────────────────────────────────────────────
 
-function spawnMaster(extraArgs: string[]): Promise<{ proc: ChildProcess; url: string }> {
+function spawnMaster(extraArgs: string[], env: Record<string, string> = {}): Promise<{ proc: ChildProcess; url: string; out: () => string }> {
 	return new Promise((resolve, reject) => {
 		const proc = spawn(process.execPath, [
 			TS_NODE, '--transpile-only',
 			'--compiler-options', JSON.stringify({ moduleResolution: 'node', module: 'commonjs' }),
 			SERVER, '--port=0', ...extraArgs,
-		], { cwd: REPO, stdio: ['ignore', 'pipe', 'pipe'] });
+		], { cwd: REPO, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } });
 		let buf = '';
 		const t = setTimeout(() => { try { proc.kill(); } catch { /* gone */ } reject(new Error(`sim-server did not bind:\n${buf}`)); }, 60_000);
 		proc.stdout!.on('data', (d: Buffer) => {
 			buf += d.toString();
 			const m = /listening on (https?:\/\/[^ ]+) /.exec(buf);
-			if (m) { clearTimeout(t); resolve({ proc, url: m[1] }); }
+			if (m) { clearTimeout(t); resolve({ proc, url: m[1], out: () => buf }); }
 		});
 		proc.stderr!.on('data', (d) => { if (process.env.SIMSRV_DEBUG) console.error('[server]', d.toString()); });
 		proc.on('exit', () => { clearTimeout(t); reject(new Error(`sim-server exited:\n${buf}`)); });
@@ -134,6 +141,40 @@ test('token server: ping public, session 401 without the token', async () => {
 		assert.equal(open.status, 401);
 		const open2 = await fetch(`${url}/session`, { method: 'POST', headers: { 'x-sim-token': 's3cret' }, body: '{}' });
 		assert.equal(open2.status, 200);
+	} finally { stop(proc); }
+});
+
+test('engine-less session defaults to native when the addon loads, and an explicit engine still wins', { skip: nativeSkip ? nativeSkip : false }, async () => {
+	const { proc, url, out } = await spawnMaster([], { SIM_SERVER_BACKENDS: '', SIM_SERVER_NATIVE_ADDON: NATIVE_NODE });
+	try {
+		const open = async (body: string): Promise<any> => {
+			const r = await fetch(`${url}/session`, { method: 'POST', body });
+			assert.equal(r.status, 200);
+			return r.json();
+		};
+		const def = await open('{}');
+		assert.equal(def.backend, 'native', 'an engine-less session gets native when the addon loads');
+		const wasm = await open(JSON.stringify({ engine: 'wasm' }));
+		assert.equal(wasm.backend, 'wasm', 'an explicit wasm engine is respected');
+		const native = await open(JSON.stringify({ engine: 'native' }));
+		assert.equal(native.backend, 'native', 'an explicit native engine is respected');
+		assert.ok(out().includes('[sim-server] engine-less sessions: native (native addon loaded)'),
+			'the startup log reports the native default');
+		for (const s of [def, wasm, native]) await fetch(`${url}/session/${s.sessionId}`, { method: 'DELETE' });
+	} finally { stop(proc); }
+});
+
+test('engine-less session falls back to wasm when the native addon cannot load', async () => {
+	const missing = path.join(REPO, 'globalsim-native', 'missing-native-addon.node');
+	const { proc, url, out } = await spawnMaster([], { SIM_SERVER_BACKENDS: '', SIM_SERVER_NATIVE_ADDON: missing });
+	try {
+		const r = await fetch(`${url}/session`, { method: 'POST', body: '{}' });
+		assert.equal(r.status, 200);
+		const s = await r.json() as any;
+		assert.equal(s.backend, 'wasm', 'the addon check failed, so the rotation falls back to wasm');
+		assert.ok(out().includes('[sim-server] engine-less sessions: wasm (native addon unavailable'),
+			'the startup log names the wasm fallback');
+		await fetch(`${url}/session/${s.sessionId}`, { method: 'DELETE' });
 	} finally { stop(proc); }
 });
 

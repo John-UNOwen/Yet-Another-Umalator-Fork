@@ -117,9 +117,9 @@ It checks the toolchain, builds the addon with `--features gpu`, runs the device
 
 What stays safe on a fresh clone with nothing set:
 
-- `globalsim_native.node` is gitignored, and the sim server with `NATIVE_ENGINE` unset loads only the wasm pkg. It never needs the addon to exist.
+- `globalsim_native.node` is gitignored, so the addon is optional: the server loads it once at startup, and an engine-less session gets native when it loads and wasm when it does not.
 - The cargo `gpu` feature stays off by default, so CI never links OpenCL. The gpu path dep points inside the vendored engine tree, so a cargo command inside `globalsim-native/` needs nothing outside the repo.
-- A session with no explicit engine gets wasm. `gpu` enters rotation only when `SIM_SERVER_BACKENDS` names it, and an unavailable gpu (missing addon or gate refusal) is filtered out at startup with the log line `[sim-server] gpu backend unavailable (...) — rotating CPU backends only`.
+- `gpu` enters rotation only when `SIM_SERVER_BACKENDS` names it, and an unavailable gpu (missing addon or gate refusal) is filtered out at startup with the log line `[sim-server] gpu backend unavailable (...) — rotating CPU backends only`. `SIM_SERVER_BACKENDS` set to a CPU list replaces the native-first default.
 - `POST /session` with `{"engine":"gpu"}` answers 503 with the probe's reason while the gate refuses.
 
 A compact seed chunk goes to one `gpuRunCompactBatch` facade call. Each launch pays about 430 ms of race-kernel device time for the v77 1461-tick field, so bigger same-setup chunks amortize that floor (measured 10.8 ms/seed at 96-seed chunks). `SIM_SERVER_GPU_BATCH=0` opts back to one call per seed.

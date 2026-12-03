@@ -329,7 +329,7 @@ export class SimWorker implements WorkerLike {
 	private readonly mux: SimMux;
 
 	/** engine pins the session's backend (pool gpuFallback rerun lane uses 'native');
-	 *  omitted lets SIM_SERVER_BACKENDS rotation pick it. */
+	 *  omitted lets the server's rotation pick it (native when the addon loads). */
 	constructor(base: string, private readonly token: string = '', readonly engine?: SimEngine) {
 		this.base = base.replace(/\/+$/, '');
 		this.mux = SimMux.for(this.base, token);

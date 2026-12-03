@@ -2,12 +2,13 @@
  * Mixed-backend acceptance test (SIM_SERVER_BACKENDS):
  *
  * With SIM_SERVER_BACKENDS=wasm,native the server rotates backends across
- * sessions that carry no explicit engine, an explicit {"engine":...} body
- * picks one without consuming a rotation slot, and both children log their
- * backend once. On top of that the two backends must agree exactly: the same
- * results-only batch (course 10504, 24 seeds, run_compact) driven through the
- * real HTTP API produces byte-identical per-seed record JSON on wasm and on
- * native. The napi addon is the wasm pkg in native clothing.
+ * sessions that carry no explicit engine, over the server's own native-first
+ * default, an explicit {"engine":...} body picks one without consuming a
+ * rotation slot, and both children log their backend once. On top of that the
+ * two backends must agree exactly: the same results-only batch (course 10504,
+ * 24 seeds, run_compact) driven through the real HTTP API produces
+ * byte-identical per-seed record JSON on wasm and on native. The napi addon is
+ * the wasm pkg in native clothing.
  *
  * The master is spawned as a real child process on an ephemeral port and
  * killed by PID at the end. It owns its children, which exit on disconnect.
@@ -167,6 +168,8 @@ test('rotated backends report, rotate and repeat: 24-seed compact batch is byte-
 
 		// Both children printed their backend exactly once loadWasm ran.
 		const log = out();
+		assert.ok(log.includes('[sim-server] engine-less sessions: wasm,native (SIM_SERVER_BACKENDS)'),
+			'SIM_SERVER_BACKENDS overrides the native-first default');
 		assert.ok(log.includes('[sim-server] engine backend: wasm'), 'wasm child reported its backend');
 		assert.ok(log.includes('[sim-server] engine backend: native'), 'native child reported its backend');
 

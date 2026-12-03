@@ -16,11 +16,9 @@ times 1000 races each):
 
     node globalsim-native/test/parity-and-timing.mjs
 
-Enable: start the sim server with NATIVE_ENGINE=1 to load this addon. Unset, it
-loads the wasm pkg unchanged.
-
-    $env:NATIVE_ENGINE = '1'
-    npx ts-node --transpile-only --compiler-options "{\"moduleResolution\":\"node\",\"module\":\"commonjs\"}" umalator-global/v2/engines/globalsim/sim-server.ts
+Enable: an engine-less sim-server session gets this addon when it loads at
+server startup, and wasm when it does not. Pin one session with
+`{"engine":"native"}`, or pin the whole server with `SIM_SERVER_BACKENDS`.
 
 ## GPU lane (--features gpu)
 

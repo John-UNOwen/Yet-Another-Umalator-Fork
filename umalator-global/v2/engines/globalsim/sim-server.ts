@@ -9,15 +9,18 @@
  *
  *   master (this file)  plain node http server, zero deps:
  *     GET    /ping                 → {ok, cores, tokenRequired, authed}
- *     POST   /session              → {sessionId,backend}  (forks ONE child;
+ *     POST   /session              → {sessionId,backend}  (forks ONE child,
  *                                    optional body {"engine":"wasm"|"native"|
- *                                    "gpu"}; SIM_SERVER_BACKENDS=wasm,native
+ *                                    "gpu"}. SIM_SERVER_BACKENDS=wasm,native
  *                                    rotates the backend when the body has no
- *                                    engine; gpu is filtered out of rotation
- *                                    when the device or gpu-built addon is
- *                                    missing, and a batch-capable gpu lane
- *                                    takes one session, first, while the CPU
- *                                    backends rotate around it)
+ *                                    engine, and with it unset an engine-less
+ *                                    session gets native when the addon loads
+ *                                    and wasm when it does not. gpu is filtered
+ *                                    out of rotation when the device or
+ *                                    gpu-built addon is missing, and a
+ *                                    batch-capable gpu lane takes one session,
+ *                                    first, while the CPU backends rotate
+ *                                    around it)
  *     POST   /session/:id/msg      → 202                   (forward to child)
  *     GET    /multiplex?ids=a,b    → {msgs:[{s,m}]} long-poll ALL sessions on
  *                                    ONE connection (browser per-host socket
@@ -76,7 +79,11 @@ const HERE = __dirname;
 const REPO_ROOT = path.resolve(HERE, '..', '..', '..', '..');
 const GEOM_DIR = path.join(REPO_ROOT, 'vendor', 'GlobalSim', 'data', 'course_geometry');
 const WASM_PKG = path.join(REPO_ROOT, 'globalsim-wasm', 'pkg');
-const NATIVE_NODE = path.join(REPO_ROOT, 'globalsim-native', 'globalsim_native.node');
+/** The napi addon. SIM_SERVER_NATIVE_ADDON points the check and the children at
+ *  another build. */
+const NATIVE_NODE = path.resolve(
+	process.env.SIM_SERVER_NATIVE_ADDON || path.join(REPO_ROOT, 'globalsim-native', 'globalsim_native.node'),
+);
 /** The built web app to serve from this origin, when the launcher ships one. */
 const staticDir = process.env.SIM_SERVER_STATIC ? path.resolve(process.env.SIM_SERVER_STATIC) : null;
 const STATIC_TYPES: Record<string, string> = {
@@ -317,6 +324,17 @@ export function isRepeatMsgSeq(lastSeq: number, seq: number): boolean {
 	return Number.isInteger(seq) && seq > 0 && seq <= lastSeq;
 }
 
+/** Load the addon once. A native default whose child cannot load it has no
+ *  wasm fallback, so the startup check decides the default. */
+function nativeAddonVerdict(): { ok: boolean; reason: string } {
+	try {
+		require(NATIVE_NODE);
+		return { ok: true, reason: '' };
+	} catch (e: any) {
+		return { ok: false, reason: String(e?.message || e).split('\n')[0] };
+	}
+}
+
 function masterMain(): void {
 	// Number(x) || fallback would turn the ephemeral `--port=0` into 8765.
 	const portArg = Number(flag('port', '8765'));
@@ -327,9 +345,22 @@ function masterMain(): void {
 	const sessions = new Map<string, Session>();
 	let nextId = 1;
 	// SIM_SERVER_BACKENDS=wasm,native rotates the backend for sessions with no
-	// explicit engine. Unset keeps every child on wasm.
-	let backends: Backend[] = (process.env.SIM_SERVER_BACKENDS ?? '')
+	// explicit engine. Unset, the rotation is native when the addon loads and
+	// wasm when it does not, so a fresh clone still runs.
+	const namedBackends: Backend[] = (process.env.SIM_SERVER_BACKENDS ?? '')
 		.split(',').map(b => b.trim()).filter((b): b is Backend => b === 'wasm' || b === 'native' || b === 'gpu');
+	let backends: Backend[];
+	let defaultSource: string;
+	if (namedBackends.length > 0) {
+		backends = namedBackends;
+		defaultSource = 'SIM_SERVER_BACKENDS';
+	} else {
+		const addon = nativeAddonVerdict();
+		backends = [addon.ok ? 'native' : 'wasm'];
+		defaultSource = addon.ok ? 'native addon loaded' : `native addon unavailable, ${addon.reason}`;
+	}
+	const rotated = backends.filter(b => b !== 'gpu');
+	console.log(`[sim-server] engine-less sessions: ${rotated.length ? rotated.join(',') : 'wasm'} (${defaultSource})`);
 	let backendTurn = 0;
 	// The race program's disk cache binds source bytes, device and driver, so an
 	// image from another build is a miss and never a wrong load. It defaults under

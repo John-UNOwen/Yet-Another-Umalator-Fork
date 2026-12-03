@@ -125,7 +125,7 @@ console.log('Turn the lane on (PowerShell, per shell):');
 console.log("  $env:SIM_SERVER_BACKENDS = 'wasm,gpu'");
 console.log('  npm run sim-server');
 console.log('  npm run test:globalsim-backend-gpu');
-console.log('Without SIM_SERVER_BACKENDS every session stays wasm, and the test skips with a reason when the device gate refuses.');
+console.log('Without SIM_SERVER_BACKENDS the gpu lane stays off and engine-less sessions take the CPU default (native when the addon loads), and the test skips with a reason when the device gate refuses.');
 if (gate.ok !== true) {
   fail('the addon is built, but this machine fails the device gate: gpu sessions stay 503 until a gate-passing GPU is attached');
 }
