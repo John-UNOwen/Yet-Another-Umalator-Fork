@@ -25,7 +25,7 @@ import { bookCount, bookKey, clearBook, saveBook, selectStarts } from './engines
 import { wideCareerHint } from './engines/globalsim/optimizer/career-hint';
 import {
 	applyTuning, CUSTOM_STARTS_MAX, DEFAULT_CUSTOM, DEFAULT_OBJECTIVE, DEFAULT_WORTH_RACES, effortConfig, isCountEffort, KICK_GROW_AFTER, KICKS_PER_VISIT,
-	loadEffortMode, loadWorthRaces, MAX_SP_BUDGET, saveEffortMode, saveWorthRaces, SearchTuning, TUNING_LIMITS,
+	loadEffortMode, loadWorthRaces, MAX_SP_BUDGET, saveEffortMode, saveWorthRaces, SearchTuning, timeAsRacesRequested, TUNING_LIMITS,
 } from './engines/globalsim/optimizer/config';
 import { SPREAD_MIN_DIFF_PICKS, SPREAD_NOISE } from './engines/globalsim/optimizer/knapsack';
 import { pushRateSample, raceRateOf, waitLeftMs } from './engines/globalsim/optimizer/wait';
@@ -791,8 +791,9 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 				// comparisons, and paired draws cut σΔ(ℓ) about 10×.
 				paired: true,
 				// Count mode's decisions must not read a batch that a failed job
-				// left short: every race the search asked for comes back first.
-				completeBatches: isCountEffort(effort),
+				// left short: every race the search asked for comes back first. A timed run
+				// priced in races makes the same decisions once it converts.
+				completeBatches: isCountEffort(effort) || timeAsRacesRequested(effort),
 				// The Q3 fork is on exactly for a count effort.
 				effort,
 			});
@@ -1169,7 +1170,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 			{running && (
 				<section class="v2-opt-card v2-opt-progress">
 					{progress ? <ProgressView progress={progress} objective={objective} untilStopped={preset === 'untilStopped'}
-						limitMs={cfgNow.timeBudgetMs} fixedWork={fixedWork} />
+						limitMs={cfgNow.timeBudgetMs} />
 						: <div class="v2-opt-muted">Starting the engine…</div>}
 					<div class="v2-opt-muted">Press STOP to end the run early and check what it has found.</div>
 				</section>
@@ -1197,12 +1198,13 @@ type LiveProgress = OptimizerProgress & { receivedAt: number; raceRate?: number 
 /** Live progress: the stage, a bar of time spent against the estimated total,
  *  timing and the provisional best build. The clock and the time left tick
  *  every second between events. Until stopped has no end, so its bar only
- *  names the stage. A fixed-work run shows the races still ahead instead of a
- *  clock, estimated from the same recent-batch rate. The search moves back and
- *  forth between the testing and improving stages for every starting build, so
- *  the step shows where it is now, not how much is done. */
-function ProgressView(props: { progress: LiveProgress; objective: ObjectiveKind; untilStopped: boolean; limitMs: number; fixedWork: boolean }) {
-	const { progress, objective, untilStopped, limitMs, fixedWork } = props;
+ *  names the stage. A count run, and a timed run priced in races, show the
+ *  races still ahead instead of a clock, estimated from the same recent-batch
+ *  rate. The search moves back and forth between the testing and improving
+ *  stages for every starting build, so the step shows where it is now, not how
+ *  much is done. */
+function ProgressView(props: { progress: LiveProgress; objective: ObjectiveKind; untilStopped: boolean; limitMs: number }) {
+	const { progress, objective, untilStopped, limitMs } = props;
 	const [now, setNow] = useState(() => Date.now());
 	useEffect(() => {
 		const id = window.setInterval(() => setNow(Date.now()), 1000);
@@ -1213,11 +1215,11 @@ function ProgressView(props: { progress: LiveProgress; objective: ObjectiveKind;
 	// Before two events are a second apart the run's own average is the only rate.
 	const rate = progress.raceRate && progress.raceRate > 0 ? progress.raceRate
 		: progress.elapsedMs >= 1000 && progress.racesRun > 0 ? progress.racesRun / (progress.elapsedMs / 1000) : null;
-	const countLeft = fixedWork && progress.racesLeft != null && rate
+	const countLeft = progress.racesLeft != null && rate
 		? waitLeftMs(progress.racesLeft, rate, since) : null;
-	// Fixed work has no clock estimate of its own: its wait is the races left
+	// A race budget has no clock estimate of its own: its wait is the races left
 	// over the measured rate, and nothing until that is known.
-	const left = fixedWork ? countLeft : (progress.etaMs != null ? Math.max(0, progress.etaMs - since) : null);
+	const left = progress.racesLeft != null ? countLeft : (progress.etaMs != null ? Math.max(0, progress.etaMs - since) : null);
 	const step = STAGE_ORDER.indexOf(progress.stage);
 	const done = progress.stage === 'done';
 	const frac = done ? 1 : left != null ? Math.min(0.99, elapsed / Math.max(1, elapsed + left)) : null;
@@ -1230,7 +1232,7 @@ function ProgressView(props: { progress: LiveProgress; objective: ObjectiveKind;
 					{step >= 0 ? `step ${step + 1} of ${STAGE_ORDER.length} · ` : ''}
 					{progress.racesRun.toLocaleString()} races · {fmtDuration(elapsed)}
 					{left != null ? ` of about ${fmtEstimate(elapsed + left)} · ${left < 5000 ? 'finishing' : `about ${fmtEstimate(left)} left`}` : ''}
-					{fixedWork && progress.racesLeft != null ? ` · ${progress.racesLeft.toLocaleString()} races left` : ''}
+					{progress.racesLeft != null ? ` · ${progress.racesLeft.toLocaleString()} races left` : ''}
 				</span>
 			</div>
 			<div class={`v2-opt-progressbar${frac == null ? ' indeterminate' : ''}`} role="progressbar"
@@ -1272,6 +1274,11 @@ function OptimizerResults(props: {
 	const selected = builds[Math.min(sel, builds.length - 1)] ?? builds[0];
 	const best = builds[0];
 	const bestSet = new Set(best?.build.selection ?? []);
+	// A timed run priced in races reports count mode, since the race budget is
+	// what bounded it, so the footnote names the conversion and its budget.
+	const modeLabel = result.timeAsRaces?.converted ? 'Timed, priced in races'
+		: result.run?.mode === 'count' ? 'Fixed work' : 'Timed';
+	const budgetLabel = result.run?.raceBudget != null ? ` · ${result.run.raceBudget.toLocaleString()} search races` : '';
 
 	// Win rate and top-3 rate can only rank builds that sometimes win or place.
 	// An end-of-career uma with nothing bought often does neither against a
@@ -1365,7 +1372,7 @@ function OptimizerResults(props: {
 
 			<div class="v2-opt-footnote">
 				{result.run
-					? `${result.run.mode === 'count' ? 'Fixed work' : 'Timed'} · ${presetLabel(result.run.preset)}${result.run.seed != null ? ` · seed ${result.run.seed}` : ''} · `
+					? `${modeLabel} · ${presetLabel(result.run.preset)}${result.run.seed != null ? ` · seed ${result.run.seed}` : ''}${budgetLabel} · `
 					: ''}
 				{result.verificationSeeds.toLocaleString()} checking races per build · race noise σΔ {fmtSig(result.noise.sigmaDeltaLead)} L
 				{leftOut > 0 ? ` · ${leftOut} skill${leftOut === 1 ? '' : 's'} left the pool before the search` : ''}
@@ -1441,3 +1448,4 @@ function BuildBreakdown(props: {
 		</div>
 	);
 }
+

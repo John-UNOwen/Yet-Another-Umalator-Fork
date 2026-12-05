@@ -26,7 +26,7 @@ import { NS_SEARCH } from './cache';
 import { buildSpace, simIdentity } from './space';
 import { ScenarioSpec } from './types';
 import { FORK_MIN_GROUP, forkChargeOf, ghostOrderOf, planEnsureForks } from './fork';
-import { STANDARD, STANDARD_COUNT } from './config';
+import { QUICK, STANDARD_COUNT } from './config';
 import type { EffortConfig } from './config';
 
 const repoRoot = path.resolve(__dirname, '../../../../../');
@@ -217,9 +217,10 @@ test('a forked batch lands the same cache values as the ordinary path', async t 
 	t.end();
 });
 
-test('a timed effort keeps the fork off', async t => {
-	const off = await apply(false, STANDARD);
-	const timed = await apply(undefined, STANDARD);
+test('a timed effort on its clock keeps the fork off', async t => {
+	// Quick keeps the shipped timed schedule, so it never opens the gate.
+	const off = await apply(false, QUICK);
+	const timed = await apply(undefined, QUICK);
 	try {
 		t.equal(timed.stats.groups, 0, 'a timed effort plans no group');
 		t.equal(timed.stats.variants, 0, 'and no variant');

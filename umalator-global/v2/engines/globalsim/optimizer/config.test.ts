@@ -89,12 +89,13 @@ test('the Q3 fork is on exactly for a count effort', t => {
 	try {
 		t.equal(forkRacesEnabled(STANDARD_COUNT), true, 'Standard count: on');
 		t.equal(forkRacesEnabled(QUICK_COUNT), true, 'Quick count: on');
-		t.equal(forkRacesEnabled(STANDARD), false, 'Standard timed: off');
+		t.equal(forkRacesEnabled(STANDARD), true, 'Standard timed: on, it prices its limit in races');
+		t.equal(forkRacesEnabled(effortConfig('quick')), false, 'Quick timed: off, it keeps the timed schedule');
 		t.equal(forkRacesEnabled(UNTIL_STOPPED), false, 'Until stopped: off');
 		t.equal(forkRacesEnabled({ ...STANDARD, timeBudgetMs: Infinity }), false, 'no race budget: off even without a clock');
 		t.equal(forkRacesEnabled(undefined), false, 'no effort: off');
 		(globalThis as any).OPT_FORK = true;
-		t.equal(forkRacesEnabled(STANDARD), true, 'OPT_FORK=true turns a timed run on');
+		t.equal(forkRacesEnabled(effortConfig('quick')), true, 'OPT_FORK=true turns a timed run on');
 		(globalThis as any).OPT_FORK = false;
 		t.equal(forkRacesEnabled(STANDARD_COUNT), false, 'OPT_FORK=false turns a count run off');
 		(globalThis as any).OPT_FORK = undefined;

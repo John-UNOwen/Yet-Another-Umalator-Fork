@@ -12,10 +12,11 @@
 import { banditVsIncumbent, BanditOpts, BanditOutcome, betaOf, raceWave } from './bandit';
 import {
 	BANDIT_CHUNK_SIZE, BANDIT_MAX_ALIVE, BANDIT_RUNG_MIN_SEEDS, BANDIT_START_SEEDS, CLIMB_NMAX_FACTOR, CLIMB_PATIENCE, CLIMB_POLISH_LEVELS, CLIMB_POLISH_SHARE, CLIMB_STAGE_D_SHARE, CLIMB_TARGET_SEEDS, CLIMB_TARGET_SEEDS_MULTI, CLIMB_WIDTH_UNIT, CLIMB_WAVE,
-	CONTRIB_SEEDS, DEAD_SKILL_MIN_SEEDS,
+	CONTRIB_SEEDS, countSchedule, DEAD_SKILL_MIN_SEEDS,
 	EffortConfig, isCountEffort, KAPPA, KICKS_PER_VISIT, kickLevelOf, kickSizeRange, LAMBDA_MAXIMIN, PRUNE_KAPPA, SEQ_ADOPT_Z,
-	SURROGATE_MIN_FIT, SURROGATE_MIN_R2, SURROGATE_PAIR_CAP, SURROGATE_PAIR_MIN_COOC, SURROGATE_REFIT_EVERY,
+	SURROGATE_MIN_FIT, SURROGATE_MIN_R2, SURROGATE_PAIR_CAP, SURROGATE_PAIR_MIN_COOC, SURROGATE_REFIT_EVERY, timeAsRacesRequested,
 } from './config';
+import { projectRaceBudget, repriceForWall, TimeAsRacesPreset, timeAsRacesPlan, WALL_MIN_SAMPLE_MS, WALL_MIN_SAMPLE_RACES } from './timeAsRaces';
 import { BuildRefLite, calibrateNoise, objectiveOf, pairedOf, PairedDiff, SearchEvaluator, SEED_LIST_SIZE, statsOf } from './evaluator';
 import { NS_SEARCH, NS_VERIFY } from './cache';
 import { currentGpuFit, gpuOpenCostMs } from '../pool';
@@ -25,7 +26,7 @@ import { affordable, affordableAdds, assertFeasible, assertOnePerGroup, BuildSpa
 import { fitSurrogate, SurrogateModel, SurrogateSample } from './surrogate';
 import {
 	ActivationTelemetry, AggregationKind, BuildStats, MeanSem, NoiseInfo, ObjectiveKind, OptimizerProgress,
-	OptimizerResult, ScoredBuild, SeedSlot, SeedValue,
+	OptimizerResult, ScoredBuild, SeedSlot, SeedValue, TimeAsRacesRepricing, TimeAsRacesRunInfo,
 } from './types';
 
 /** F1: how much of the time left a branch batch must not spend, so it lands
@@ -211,6 +212,11 @@ export interface SearchInput {
 	 *  restart points. They only seed the search; every decision is still made
 	 *  by simulation (P1). Affordability is re-checked against the current space. */
 	bookStarts?: readonly string[][];
+	/** `OPT_TIME_AS_RACES` for this run. Absent means the preset's own default,
+	 *  which the flag overrides. The multi-scenario paths pass false: the time
+	 *  limit belongs to the whole run, so each scenario pricing it in full would
+	 *  run several limits over. */
+	timeAsRaces?: boolean;
 	/** Wider search, off by default. Starting builds are held further apart
 	 *  and half come from a knapsack on shuffled values (mckpSpreadStarts), and
 	 *  ILS kicks swap more skills the longer they keep failing (kickSizeRange),
@@ -254,6 +260,40 @@ const isTie = (ci: [number, number]) => !(Number.isFinite(ci[0]) && Number.isFin
  *  diff under two common seeds has no SEM and never counts as significant. */
 const seqLo = (d: PairedDiff): number => (d.n >= 2 && Number.isFinite(d.sem) ? d.mean - SEQ_ADOPT_Z * d.sem : -Infinity);
 const seqHi = (d: PairedDiff): number => (d.n >= 2 && Number.isFinite(d.sem) ? d.mean + SEQ_ADOPT_Z * d.sem : Infinity);
+
+/**
+ * `OPT_LEADER_PICK`: Stage G recommends its verification leader, the build
+ * with the best measured objective, instead of the most-SP-left build of the
+ * leader's tie group. The SP-left rule then only breaks exact ties in that
+ * objective. On for a timed run that converted to a race budget, where the
+ * A/B gained +0.0436 L on career B and +0.0407 L on career A (PERF-PLAN
+ * Phase 4 leader pick). Off for count mode: its replay of the same rule was
+ * flat (+0.0091 L over 32 seeds, 4 cells below t -1). A timed run on its clock
+ * keeps the shipped pick too. `globalThis.OPT_LEADER_PICK` overrides it for a
+ * run.
+ */
+export function leaderPickOn(converted: boolean): boolean {
+	const v = (globalThis as { OPT_LEADER_PICK?: unknown }).OPT_LEADER_PICK;
+	return typeof v === 'boolean' ? v : converted;
+}
+
+/**
+ * The Stage G recommendation from rows ranked by the measured objective
+ * (`rows[0]` is the leader). Count mode and a timed run: the most SP left
+ * inside the leader's tie group, then fewer skills (§G). A converted run
+ * (`OPT_LEADER_PICK`): the leader itself, with the same SP-left order only
+ * breaking exact ties in `keyOf`.
+ */
+export function chooseRecommendation(
+	rows: ScoredBuild[], keyOf: (r: ScoredBuild) => number, spLeft: (a: ScoredBuild, b: ScoredBuild) => number,
+	converted = false,
+): ScoredBuild {
+	const leader = rows[0];
+	const group = leaderPickOn(converted)
+		? rows.filter(r => keyOf(r) === keyOf(leader))
+		: rows.filter(r => r.tiedWithBest || r.build.id === leader.build.id);
+	return group.slice().sort(spLeft)[0];
+}
 
 /** Harness-gated trace (the oracle test toggles it for one instance). */
 const dbg = (...a: unknown[]) => { if ((globalThis as any).OPT_DBG) console.error('[opt]', ...a); };
@@ -370,25 +410,161 @@ async function runSingleScenario(
 	ctrl: SearchController,
 	onProgress: (p: OptimizerProgress) => void,
 ): Promise<OptimizerResult> {
-	const { space, scenarioIdx: si, objective, effort: cfg } = input;
+	const { space, scenarioIdx: si, objective, effort: effortIn } = input;
+	/** `OPT_TIME_AS_RACES`: a timed preset starts on its clock and switches to
+	 *  its count schedule once Stage B has measured the rate (Phase 4 round 3).
+	 *  The plan is captured once. `cfg` is the copy the run mutates. */
+	const asRaces = input.timeAsRaces === false ? null
+		: timeAsRacesRequested(effortIn) ? timeAsRacesPlan(effortIn.preset as TimeAsRacesPreset) : null;
+	const cfg: EffortConfig = asRaces ? { ...effortIn } : effortIn;
+	/** The limit the caller gave, before a conversion replaces the clock. */
+	const timeLimitMs = cfg.timeBudgetMs;
 	/** Count mode: a fixed race budget and no clock, so nothing here may depend
-	 *  on machine speed. */
-	const countMode = isCountEffort(cfg);
+	 *  on machine speed. A timed run priced in races becomes one at conversion. */
+	let countMode = isCountEffort(cfg);
+	// Conversion state, read by the gates below and reported on the result.
+	let converted = false;
+	let fellBack = false;
+	let hardStopAt = Infinity;
+	let wallStopped = false;
+	let asRacesInfo: TimeAsRacesRunInfo | undefined;
+	/** The run's own clock and race count when the conversion priced it, so the
+	 *  climb lane's steady rate can be read apart from the screening spike. */
+	let convertAt = 0;
+	let convertRaces = 0;
+	/** Climb-lane rate of the last counted restart, in evaluations per second. */
+	let lastClimbRate = 0;
+	/** Every wall reprice, in order, reported on the result. */
+	const repricingEvents: TimeAsRacesRepricing[] = [];
 	const t0 = Date.now();
 	/** Past the preset time budget (never for Until stopped or count mode). Every
 	 *  ladder and the verify and worth tail check it, not only the loop
-	 *  boundaries, so a long wave cannot run the clock several times over. */
-	const overTime = (): boolean => !countMode && Date.now() - t0 > cfg.timeBudgetMs;
+	 *  boundaries, so a long wave cannot run the clock several times over. Once
+	 *  converted the count schedule has no clock. This becomes the hard wall
+	 *  that a machine slowing mid-run would need. */
+	const overTime = (): boolean => {
+		if (converted) {
+			if (Date.now() <= hardStopAt) return false;
+			if (!wallStopped) { wallStopped = true; dbg('fixed work: hard wall stop at', Date.now() - t0, 'ms'); }
+			return true;
+		}
+		return !countMode && Date.now() - t0 > cfg.timeBudgetMs;
+	};
 	/** Count-gated mode: one search race budget instead of the wall clock. The
 	 *  verify tail still runs after it, as Stage G does past the time budget. */
-	const budgetRaces = input.scenarioRaceBudget ?? cfg.raceBudget ?? Infinity;
+	let budgetRaces = input.scenarioRaceBudget ?? cfg.raceBudget ?? Infinity;
 	const races0 = ev.racesRun();
-	const overBudget = (): boolean => overTime()
-		|| (Number.isFinite(budgetRaces) && ev.racesRun() - races0 >= budgetRaces);
+	const overBudget = (): boolean => {
+		if (asRaces && !converted && !fellBack) maybeConvert();
+		return overTime()
+			|| (Number.isFinite(budgetRaces) && ev.racesRun() - races0 >= budgetRaces);
+	};
 	/** The search's work is over, so Stage G tops up only the recommended
 	 *  build's worth. Count mode has spent its fixed budget by then, which is
 	 *  the rule a timed run uses past its limit. */
 	const searchSpent = (): boolean => countMode || overTime();
+	/**
+	 * Price the limit in races, then take the count schedule or keep the clock.
+	 * Reads the rate the pipeline itself produced (Stage 0 and Stage B are
+	 * already spent and count toward the budget), which is what the measured
+	 * 3.4 percent bias was calibrated on. Called at the end of Stage B and from
+	 * every gate after it, so a slow screening converts at the first gate past
+	 * the plan's warm-up instead of missing its moment.
+	 */
+	const maybeConvert = (): void => {
+		if (!asRaces || converted || fellBack) return;
+		const elapsedMs = Date.now() - t0;
+		if (elapsedMs < asRaces.warmupMs) return;
+		const races = ev.racesRun() - races0;
+		if (races <= 0) return;
+		const schedule = countSchedule(cfg, 0);
+		const tailSeeds = (cfg.shortlistSize ?? 5) + (input.current ? 1 : 0);
+		const p = projectRaceBudget(asRaces, {
+			races, elapsedMs, limitMs: timeLimitMs, tailRaces: tailSeeds * schedule.gSeedsCap,
+		});
+		asRacesInfo = {
+			preset: cfg.preset, converted: false, reason: p.reason,
+			races: p.races, elapsedMs: p.elapsedMs, ratePerSecond: p.ratePerSecond,
+			projectedTotal: p.projectedTotal, correctedTotal: p.correctedTotal,
+			tailRaces: p.tailRaces, reserveRaces: p.reserveRaces, budget: p.budget,
+			floor: asRaces.floor, finalBudget: p.budget, repricing: repricingEvents,
+		};
+		if (!p.usable) {
+			fellBack = true;
+			emit('local', `keeping the timed schedule: ${Math.round(p.budget).toLocaleString()} races is under the ${asRaces.floor.toLocaleString()} floor at this rate`);
+			return;
+		}
+		Object.assign(cfg, countSchedule(cfg, p.budget));
+		budgetRaces = p.budget;
+		countMode = true;
+		converted = true;
+		convertAt = Date.now();
+		convertRaces = races;
+		hardStopAt = t0 + timeLimitMs * asRaces.hardStopFactor;
+		finalPolish = false;
+		searchEnd = Infinity;
+		restartsEnd = Infinity;
+		asRacesInfo.converted = true;
+		asRacesInfo.hardStopMs = hardStopAt - t0;
+		emit('local', `fixed work: ${p.budget.toLocaleString()} races from ${Math.round(p.ratePerSecond).toLocaleString()}/s (${p.races.toLocaleString()} in ${(p.elapsedMs / 1000).toFixed(1)} s)`);
+	};
+	/** The Stage G tail still to run after the search: verify seeds plus the
+	 *  worth reserve, at the count schedule's cap. */
+	const wallTailRaces = (): number => {
+		if (!asRaces) return 0;
+		const tailSeeds = (cfg.shortlistSize ?? 5) + (input.current ? 1 : 0);
+		return tailSeeds * cfg.gSeedsCap + asRaces.worthRaces;
+	};
+	/**
+	 * Price the rest of the run from the measured climb rate: shrink the fixed
+	 * budget when the projection is past the wall, grow it toward the wall when
+	 * the projection is short and this is a restart-end check, or end the
+	 * search when the remainder is too small to matter. `ratePerSecond` is a
+	 * climb-lane sample (steady state), not the screening rate the first budget
+	 * used. Returns true when no search races are left. The final budget is an
+	 * upper bound recorded on the result: the search after the last reprice is
+	 * a plain count schedule on it.
+	 */
+	const wallGuard = (trigger: TimeAsRacesRepricing['trigger'], ratePerSecond: number, canGrow: boolean): boolean => {
+		if (!converted || !asRacesInfo || !(ratePerSecond > 0)) return false;
+		const now = Date.now();
+		const races = ev.racesRun() - races0;
+		const r = repriceForWall({
+			limitMs: timeLimitMs, elapsedMs: now - t0, racesUsed: races, budget: budgetRaces,
+			tailRaces: wallTailRaces(), ratePerSecond,
+			tolerance: asRaces!.wallTolerance, target: asRaces!.wallTarget,
+			roundTo: 1000, minRemainingRaces: asRaces!.wallMinRemainingRaces,
+			growBelow: canGrow ? asRaces!.wallGrowBelow : 0,
+			maxBudget: canGrow ? asRacesInfo.budget * asRaces!.wallGrowthCap : budgetRaces,
+			minGrowthRaces: asRaces!.wallMinGrowthRaces,
+		});
+		if (!r.repriced && !r.ended) return false;
+		const from = budgetRaces;
+		budgetRaces = r.budget;
+		asRacesInfo.steadyRatePerSecond = ratePerSecond;
+		asRacesInfo.finalBudget = budgetRaces;
+		asRacesInfo.repriced = true;
+		if (repricingEvents.length < 64) {
+			repricingEvents.push({
+				trigger, direction: r.grew ? 'grow' : 'shrink', atMs: now - t0, races, ratePerSecond,
+				projectedFinishMs: r.projectedFinishMs, fromBudget: from, toBudget: budgetRaces,
+				tailRaces: wallTailRaces(), ended: r.ended,
+			});
+		}
+		dbg('wall guard', trigger, r.grew ? 'grow' : 'shrink', 'at', now - t0, 'ms', from, '->', budgetRaces, 'races, project', Math.round(r.projectedFinishMs), 'ms');
+		emit('local', r.ended
+			? `wall guard: ${Math.round(ratePerSecond).toLocaleString()}/s projects ${(r.projectedFinishMs / 1000).toFixed(0)} s, search ends and Stage G runs`
+			: `wall guard: ${Math.round(ratePerSecond).toLocaleString()}/s projects ${(r.projectedFinishMs / 1000).toFixed(0)} s, budget ${from.toLocaleString()} to ${budgetRaces.toLocaleString()} races`);
+		return budgetRaces <= races;
+	};
+	/** A climb-lane or post-conversion rate for the reprice after a restart. */
+	const restartRate = (): number => {
+		if (lastClimbRate > 0) return lastClimbRate;
+		if (!convertAt) return 0;
+		const ms = Date.now() - convertAt;
+		const races = ev.racesRun() - races0 - convertRaces;
+		return ms > 0 && races > 0 ? (races / ms) * 1000 : 0;
+	};
 	// A wider pool has more moves to screen before the clock binds, so the climb
 	// race budget grows with the option count. Rounding to 1,000 keeps the budget
 	// a plain number and reproduces the arms that measured the rule.
@@ -486,6 +662,12 @@ async function runSingleScenario(
 	let verifyRacesLeft: (() => number) | null = null; // Stage G's own count, once it runs
 	const endless = !Number.isFinite(cfg.timeBudgetMs) && !Number.isFinite(cfg.kicks); // Until stopped
 	const race = (input.climb ?? 'race') === 'race';
+	// Declared before Stage B because the race conversion there replaces them.
+	// The count schedule has no clock, so a converted run has no final polish
+	// slot and no restart slices.
+	let finalPolish = race && Number.isFinite(cfg.timeBudgetMs) && Number.isFinite(cfg.kicks);
+	let searchEnd = t0 + cfg.timeBudgetMs;
+	let restartsEnd = finalPolish ? t0 + cfg.timeBudgetMs * (1 - CLIMB_POLISH_SHARE) : searchEnd;
 	// The climb's record over the run (OptimizerResult.climbStats).
 	const climbStats = { targetL: 0, waves: 0, adoptions: 0, stalls: 0 };
 	// A race climb's restart ends its climb here: the time left shared by the
@@ -496,6 +678,8 @@ async function runSingleScenario(
 	const searchMsLeft = (now: number, msPerRace: number): { ms: number; capped: boolean } | undefined => {
 		if (verifyRacesLeft) return { ms: 0, capped: false };
 		if (endless) return undefined;
+		// A converted run reports the races left on its budget, not a clock ETA.
+		if (converted) return undefined;
 		const prior = perRestartPlan();
 		const avg = restartMs.length
 			? restartMs.reduce((a, b) => a + b, 0) / restartMs.length
@@ -650,7 +834,7 @@ async function runSingleScenario(
 		// ordered, tied and resolved by the lead instead, the search's own signal.
 		let byLead = false;
 		const vpick = (v: SeedValue): number | null => (byLead ? v.lead : pick(v));
-		const keyOf = (x: { obj: MeanSem | null; stats: BuildStats | null }): number =>
+		const keyOf = (x: { obj: MeanSem | null; stats?: BuildStats | null }): number =>
 			byLead ? (x.stats?.lead.mean ?? -Infinity) : x.obj!.mean;
 		const rankedOf = () => {
 			const rs = pool
@@ -702,11 +886,11 @@ async function runSingleScenario(
 				tiedWithBest: b.id !== ranked[0].b.id && isTie(pairedCiVs(b)),
 			};
 		});
-		// Recommendation inside the tie group: more SP left, then fewer skills (§G).
-		const group = rows.filter(r => r.tiedWithBest || r.build.id === ranked[0].b.id);
-		const best = group.sort((a, b) =>
+		// Recommendation: SP left inside the tie group, or the leader on a converted run.
+		const best = chooseRecommendation(rows, keyOf, (a, b) =>
 			b.leftover - a.leftover || a.skillCount - b.skillCount || b.obj.mean - a.obj.mean
-			|| (byLead ? (b.stats?.lead.mean ?? -Infinity) - (a.stats?.lead.mean ?? -Infinity) : 0) || (a.build.id < b.build.id ? -1 : 1))[0];
+			|| (byLead ? (b.stats?.lead.mean ?? -Infinity) - (a.stats?.lead.mean ?? -Infinity) : 0)
+			|| (a.build.id < b.build.id ? -1 : 1), converted);
 		rows = [best, ...rows.filter(r => r.build.id !== best.build.id)];
 		for (const r of rows) {
 			if (r.build.id === best.build.id) { r.tiedWithBest = false; continue; }
@@ -787,6 +971,7 @@ async function runSingleScenario(
 			reference,
 			rankedByLead: byLead || undefined,
 			climbStats: { mode: race ? 'race' : 'certify', ...climbStats, targetL: race ? climbStats.targetL : cfg.deltaMinL },
+			...(asRacesInfo ? { timeAsRaces: { ...asRacesInfo, ...(wallStopped ? { stoppedByWall: true } : {}) } } : {}),
 		};
 	};
 
@@ -830,6 +1015,9 @@ async function runSingleScenario(
 	}
 	dbg('v0', [...v0.entries()].map(([k, v]) => k + ':' + v.mean.toFixed(2) + '±' + v.sem.toFixed(2)).join(' '));
 	if (ctrl.stopped()) return withEnds(await verify(await shortlistBy(ev, si, evaluated, restartEnds, objective, vs, stopK, space, fillSkip, cfg.shortlistSize != null), Math.min(1000, cfg.gSeedsCap), Math.min(1000, cfg.gSeedsCap), true));
+	// OPT_TIME_AS_RACES: Stage 0 and Stage B have spent the warm-up, so the rate
+	// here is the one the projection was calibrated on.
+	if (asRaces) maybeConvert();
 
 	// ── Stage C: starting builds by multiple-choice knapsack ──────────────────
 	emit('knapsack');
@@ -929,9 +1117,6 @@ async function runSingleScenario(
 	// best restart end at finer targets. The deep look is paid for once, for
 	// the build most likely to be recommended. Without a time limit each
 	// restart has its own race budget, so each polishes its own peak instead.
-	const finalPolish = race && Number.isFinite(cfg.timeBudgetMs) && Number.isFinite(cfg.kicks);
-	const searchEnd = t0 + cfg.timeBudgetMs;
-	const restartsEnd = finalPolish ? t0 + cfg.timeBudgetMs * (1 - CLIMB_POLISH_SHARE) : searchEnd;
 	let polishIdx = -1; // the final polish's slot in startBuilds, once queued
 	let pendingBranch: Promise<void> | null = null; // §G1: the branch restart still running
 	/** The restart end with the best mean search value on its seeds. */
@@ -1006,7 +1191,7 @@ async function runSingleScenario(
 			}
 		};
 		for (let it = 0; it < (isPolish ? 0 : cfg.dMaxIters); it++) {
-			if (overBudget() || Date.now() > dDeadline) break;
+			if (overBudget() || (!converted && Date.now() > dDeadline)) break;
 			// §E: sell known-dead skills before weighing the round (free).
 			X = sellDead(X);
 			pinSearch(s, X); // §K: the incumbent of this round's ladders is pinned
@@ -1128,7 +1313,7 @@ async function runSingleScenario(
 				ns: NS_SEARCH, scenarioIdx: si, incumbent: X,
 				candidates: cands.sort((a, b) => (a.id < b.id ? -1 : 1)), pick: searchPick, cfg,
 				prior: diffPrior(surrogate, X), // the raw fit, not the r2-gated one (see diffPrior)
-				stopped: () => ctrl.stopped() || overBudget() || Date.now() > dDeadline,
+				stopped: () => ctrl.stopped() || overBudget() || (!converted && Date.now() > dDeadline),
 			});
 			if (bres.truncated) { dbg('  D batch truncated, the branch window is over'); break; }
 			if (bres.priorCut) dbg('  prior-cut', bres.priorCut, 'of', cands.length, 'candidates (Δ-SE bound under δ_min)');
@@ -1255,6 +1440,7 @@ async function runSingleScenario(
 		// lowest-value owned × the 8 best free options, §C's final-
 		// recommendation check) before Stage G.
 		const climbRaces0 = sev.racesRun();
+		const climbAt = Date.now();
 		// The preset climbRaces, raised per climb so it buys at least TWO full
 		// first-rung screens of the N1 the climb starts from (one adopting
 		// round + one certifying round). At Standard, 80k races is only ~1,600
@@ -1263,15 +1449,25 @@ async function runSingleScenario(
 		// preset time budget still bounds the run.
 		let climbBudget = climbRacesFor(cfg.climbRaces);
 		const restartRaces0 = sev.racesRun();
-		const climbOut = (): boolean => ctrl.stopped() || overBudget() || Date.now() > clock.deadline
-			|| sev.racesRun() - climbRaces0 >= climbBudget;
+		// A converted run's wall is checked inside the climb too: the first
+		// restart can otherwise spend the whole budget before any boundary sees
+		// the wall. The sample starts at the climb, past the cheap Stage D.
+		const climbOut = (): boolean => {
+			if (ctrl.stopped() || overBudget()) return true;
+			if (converted) {
+				const races = sev.racesRun() - climbRaces0;
+				const ms = Date.now() - climbAt;
+				if (races >= WALL_MIN_SAMPLE_RACES && ms >= WALL_MIN_SAMPLE_MS && wallGuard('wall-guard', (races / ms) * 1000, false)) return true;
+			}
+			return (!converted && Date.now() > clock.deadline) || sev.racesRun() - climbRaces0 >= climbBudget;
+		};
 
 		/** Races this restart's climb may still run: its race budget, and the
 		 *  time left in its slice at this restart's own rate. A fresh restart has
 		 *  no rate yet, so the race budget alone decides until one is measured. */
 		const climbRoom = (): number => {
 			const byRaces = climbBudget - (sev.racesRun() - climbRaces0);
-			if (!Number.isFinite(clock.deadline)) return byRaces;
+			if (converted || !Number.isFinite(clock.deadline)) return byRaces;
 			const measured = sev.racesRun() - restartRaces0;
 			if (measured <= 0) return byRaces;
 			const rate = measured / Math.max(1, Date.now() - clock.at);
@@ -1609,6 +1805,13 @@ async function runSingleScenario(
 		if (polishLater && (peak.g ?? 0) > cfg.deltaMinL && !climbOut()) {
 			peak = await climbToPeak(peak.X, `${tagOf(s)} polish`, 1, levelCap);
 		}
+		// The climb lane's rate: steady-state work, past the screening spike and
+		// the cache-heavy Stage D. Wall repricing and the guard read it.
+		{
+			const climbed = ev.racesRun() - climbRaces0;
+			const climbedMs = Date.now() - climbAt;
+			if (climbed >= WALL_MIN_SAMPLE_RACES && climbedMs >= WALL_MIN_SAMPLE_MS) lastClimbRate = (climbed / climbedMs) * 1000;
+		}
 		X = peak.X;
 		remember(X);
 		if (!restartEnds.some(e => e.id === X.id)) restartEnds.push(X);
@@ -1695,6 +1898,10 @@ async function runSingleScenario(
 			restartMs.push(Date.now() - at); // §K time left: and its duration
 			restartAt = null;
 		}
+		// Plan the rest of the run on the climb-lane rate: the first restart's
+		// check is what this iteration exists for, later ones catch a falling
+		// rate.
+		if (converted && !ctrl.stopped()) wallGuard(s === 0 ? 'first-restart' : 'restart-end', restartRate(), true);
 		// Until stopped: the pass is over, so queue its peaks for another pass.
 		// A pass that ran no new races found nothing left to try (every move is
 		// cached), so the search ends there and Stage G takes over.
@@ -1726,7 +1933,7 @@ async function runSingleScenario(
 
 	// ── Stage G: verification on fresh seeds (the only numbers reported) ──────
 	const short = await shortlistBy(ev, si, evaluated, restartEnds, objective, vs, shortK, space, fillSkip, cfg.shortlistSize != null);
-	return withEnds(await verify(short, cfg.gSeedsMin, cfg.gSeedsCap, false));
+	return withEnds(await verify(short, cfg.gSeedsMin, cfg.gSeedsCap, wallStopped));
 }
 
 /**
@@ -1897,7 +2104,22 @@ export async function runOptimizer(
 		mode: isCountEffort(input.effort) ? 'count' : 'timed', preset: input.effort.preset,
 		...(input.runSeed == null ? {} : { seed: input.runSeed }),
 	};
-	const withRun = (r: OptimizerResult): OptimizerResult => ({ ...r, run });
+	const withRun = (r: OptimizerResult): OptimizerResult => {
+		// A timed preset priced in races ran the count schedule: the race budget
+		// is what bounded it, and the projection is on the result too.
+		const tar = r.timeAsRaces;
+		if (tar && tar.converted) {
+			return {
+				...r,
+				run: {
+					...run, mode: 'count', preset: tar.preset,
+					raceBudget: tar.finalBudget ?? tar.budget,
+					ratePerSecond: tar.steadyRatePerSecond ?? tar.ratePerSecond,
+				},
+			};
+		}
+		return { ...r, run };
+	};
 	if (sidxs.length <= 1) {
 		return withRun(await runSingleScenario(ev, { ...input, scenarioIdx: sidxs[0] ?? 0, scenarioIdxs: undefined }, ctrl, onProgress));
 	}
@@ -1926,7 +2148,7 @@ export async function runOptimizer(
 		// The adapter has already applied the §F currency per scenario and
 		// combined it by the aggregation, so the pipeline reads its slots as-is.
 		const agg = await runSingleScenario(
-			aggEv, { ...input, scenarioIdx: 0, scenarioIdxs: undefined, searchCurrency: 'lead', climbTargetSeeds: CLIMB_TARGET_SEEDS_MULTI }, ctrl, onProgress);
+			aggEv, { ...input, scenarioIdx: 0, scenarioIdxs: undefined, searchCurrency: 'lead', climbTargetSeeds: CLIMB_TARGET_SEEDS_MULTI, timeAsRaces: false }, ctrl, onProgress);
 		// One search measured every candidate in every scenario, so each
 		// scenario's own champion among them costs nothing to name. Stage G
 		// sees those too: the pool would otherwise be only what the aggregated
@@ -1953,7 +2175,7 @@ export async function runOptimizer(
 	const share = sidxs.length > 1 && typeof budget === 'number' && Number.isFinite(budget)
 		? Math.floor(budget / sidxs.length) : undefined;
 	for (const si of sidxs) {
-		per.push(await runSingleScenario(ev, { ...input, scenarioIdx: si, scenarioIdxs: undefined, scenarioRaceBudget: share, climbTargetSeeds: CLIMB_TARGET_SEEDS_MULTI }, ctrl, onProgress));
+		per.push(await runSingleScenario(ev, { ...input, scenarioIdx: si, scenarioIdxs: undefined, scenarioRaceBudget: share, climbTargetSeeds: CLIMB_TARGET_SEEDS_MULTI, timeAsRaces: false }, ctrl, onProgress));
 		ranIdxs.push(si);
 		if (ctrl.stopped()) break; // Stop: aggregate on what finished (anytime, P5)
 	}
@@ -2035,9 +2257,8 @@ async function verifyAcross(
 				tiedWithBest: b.id !== ranked[0].b.id && tieInAnyVs(ranked[0].b, b),
 			};
 		});
-		const group = rows.filter(r => r.tiedWithBest || r.build.id === ranked[0].b.id);
-		best = group.sort((a, b) => b.leftover - a.leftover || a.skillCount - b.skillCount
-			|| b.obj.mean - a.obj.mean || (a.build.id < b.build.id ? -1 : 1))[0];
+		best = chooseRecommendation(rows, r => r.obj.mean, (a, b) => b.leftover - a.leftover || a.skillCount - b.skillCount
+			|| b.obj.mean - a.obj.mean || (a.build.id < b.build.id ? -1 : 1));
 		rows = [best, ...rows.filter(r => r.build.id !== best.build.id)];
 		for (const r of rows) r.tiedWithBest = r.build.id === best.build.id ? false : tieInAnyVs(best.build, r.build);
 		// Resolve the top two on the aggregation before stopping (§G).
@@ -2376,3 +2597,5 @@ function mulberry32(seed: number): () => number {
 		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 	};
 }
+
+

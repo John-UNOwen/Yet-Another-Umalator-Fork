@@ -33,6 +33,7 @@
  */
 
 import type { AggregationKind, EffortMode, EffortPreset, ObjectiveKind } from './types';
+import { timeAsRacesOn } from './timeAsRaces';
 
 export interface EffortConfig {
 	preset: EffortPreset;
@@ -261,6 +262,34 @@ export function effortConfig(preset: EffortPreset, custom: CustomEffort = DEFAUL
  *  race budget keeps its clock, so this stays false for it. */
 export function isCountEffort(cfg: EffortConfig): boolean {
 	return Number.isFinite(cfg.raceBudget ?? Infinity) && !Number.isFinite(cfg.timeBudgetMs);
+}
+
+/** The timed presets that have a count counterpart to be priced in races. */
+export const TIME_AS_RACES_PRESETS: readonly EffortPreset[] = ['quick', 'standard', 'thorough'];
+
+/** `OPT_TIME_AS_RACES`: a timed preset switches to its count schedule once the
+ *  run has measured its own rate (timeAsRaces.ts), by default for Standard
+ *  only. False for a count effort, a Custom or Until stopped preset, and a
+ *  timed preset that already carries a race budget. */
+export function timeAsRacesRequested(cfg?: EffortConfig): boolean {
+	if (!cfg || !TIME_AS_RACES_PRESETS.includes(cfg.preset)) return false;
+	if (!(Number.isFinite(cfg.timeBudgetMs) && !Number.isFinite(cfg.raceBudget ?? Infinity))) return false;
+	return timeAsRacesOn(cfg.preset);
+}
+
+/** The count schedule for a timed preset at `raceBudget` races: no clock,
+ *  sequential restarts, and the count preset's verification seeds unless the
+ *  user set their own (applyTuning runs after effortConfig). Every other field,
+ *  climbRaces included, stays the timed preset's, as the count presets do. */
+export function countSchedule(cfg: EffortConfig, raceBudget: number): EffortConfig {
+	const timed = effortConfig(cfg.preset);
+	const counter = effortConfig(cfg.preset, DEFAULT_CUSTOM, 'count');
+	const userSeeds = cfg.gSeedsMin !== timed.gSeedsMin || cfg.gSeedsCap !== timed.gSeedsCap;
+	return {
+		...cfg, timeBudgetMs: Infinity, raceBudget, concurrentRestarts: false,
+		gSeedsMin: userSeeds ? cfg.gSeedsMin : counter.gSeedsMin,
+		gSeedsCap: userSeeds ? cfg.gSeedsCap : counter.gSeedsCap,
+	};
 }
 
 /** localStorage key: the pane's Timed / Fixed work choice. */
@@ -552,13 +581,14 @@ export const FORK_MAX_GHOSTS = 64;
  * (variant, seed) jobs by (incumbent, seed) and fork groups of at least
  * FORK_MIN_GROUP. Count mode keeps counting candidate evaluations, so a fork
  * only shortens wall time and a count run returns the same build either way.
- * On exactly for a count effort. Timed runs keep it off: the timed A/B lost
- * held-out quality. `globalThis.OPT_FORK` overrides it for a run.
+ * On for a count effort, and for a timed preset priced in races, which runs
+ * the count schedule. Off for a timed run: the timed A/B lost held-out
+ * quality. `globalThis.OPT_FORK` overrides it for a run.
  */
 export function forkRacesEnabled(effort?: EffortConfig): boolean {
 	const v = (globalThis as { OPT_FORK?: unknown }).OPT_FORK;
 	if (typeof v === 'boolean') return v;
-	return effort !== undefined && isCountEffort(effort);
+	return effort !== undefined && (isCountEffort(effort) || timeAsRacesRequested(effort));
 }
 
 /** Defaults the pane pre-selects. Margin vs winner is the goal every measured

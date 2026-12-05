@@ -231,8 +231,77 @@ export interface OptimizerResult {
 	restartEnds?: { id: string; selection: string[] }[];
 	/** What bounded the run and where it came from: the mode (a clock or a race
 	 *  budget), the preset and the run seed, so a saved or shared result can be
-	 *  reproduced. The seed is absent when the caller ran without one. */
-	run?: { mode: EffortMode; preset: EffortPreset; seed?: number };
+	 *  reproduced. The seed is absent when the caller ran without one. A timed
+	 *  preset priced in races reports `count` here, with the final budget (after
+	 *  any wall reprice) and the steady rate it chose, and the full projection
+	 *  in `timeAsRaces`. */
+	run?: { mode: EffortMode; preset: EffortPreset; seed?: number; raceBudget?: number; ratePerSecond?: number };
+	/** `OPT_TIME_AS_RACES`: the timed preset's limit priced in races. Present on
+	 *  a run that measured its rate. A run below the floor records the
+	 *  projection and keeps the timed schedule (`converted` false). */
+	timeAsRaces?: TimeAsRacesRunInfo;
+}
+
+/** One timed run's conversion to the count schedule (PERF-PLAN Phase 4 round
+ *  3). The projection is the pure timeAsRaces.ts arithmetic on the rate the
+ *  run measured after Stage B's screening. */
+export interface TimeAsRacesRunInfo {
+	/** The timed preset that was priced. */
+	preset: EffortPreset;
+	converted: boolean;
+	reason: 'ok' | 'below-floor';
+	/** Evaluations and wall time the rate rests on. */
+	races: number;
+	elapsedMs: number;
+	ratePerSecond: number;
+	/** rate × limit, before the measured bias correction. */
+	projectedTotal: number;
+	/** After the bias correction: what the limit should buy. */
+	correctedTotal: number;
+	/** Verify races plus the worth reserve the budget set aside. */
+	tailRaces: number;
+	reserveRaces: number;
+	/** The search budget the projection chose, rounded down. */
+	budget: number;
+	/** The preset's fallback floor. */
+	floor: number;
+	/** Wall-clock hard stop, set once converted, in ms after the start. */
+	hardStopMs?: number;
+	/** The hard stop ended the search (Stage G still ran its floor). */
+	stoppedByWall?: boolean;
+	/** The climb-lane rate the wall guard last measured, in evaluations per
+	 *  second. The screening rate above prices the first budget, this one
+	 *  prices the rest of the run. */
+	steadyRatePerSecond?: number;
+	/** The budget in force after the last reprice. `budget` is the first
+	 *  Stage B projection, this is what the search actually ran on. */
+	finalBudget?: number;
+	/** A wall check shrank the budget or ended the search. */
+	repriced?: boolean;
+	/** Every reprice, in order (the first restart's check and any in-climb
+	 *  guard stop). The search after the last one is a plain count schedule on
+	 *  `finalBudget`, so a rerun with that budget reproduces the work. */
+	repricing?: TimeAsRacesRepricing[];
+}
+
+/** One wall check on a converted run (Phase 4 iteration 2). */
+export interface TimeAsRacesRepricing {
+	/** What asked for the check: the end of the first counted restart, the end
+	 *  of a later one, or a climb that projected past the wall. */
+	trigger: 'first-restart' | 'restart-end' | 'wall-guard';
+	/** The budget moved toward the target wall: down from an overrun, or up
+	 *  from a finish that would leave the wall unused. */
+	direction: 'shrink' | 'grow';
+	atMs: number;
+	races: number;
+	ratePerSecond: number;
+	/** Finish projected at the budget before the check. */
+	projectedFinishMs: number;
+	fromBudget: number;
+	toBudget: number;
+	tailRaces: number;
+	/** The check left less than the minimum search, so the search ended. */
+	ended: boolean;
 }
 
 /** §7.3 noise calibration output. */
