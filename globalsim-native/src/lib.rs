@@ -68,6 +68,14 @@ impl PreparedRace {
         race.run_compact_gated(seed, gate, &track_skill_id, second_player_index, distance).map_err(Error::from_reason)
     }
 
+    #[napi(js_name = "run_fork_compact")]
+    pub fn run_fork_compact(&mut self, seed: i32, gate: i32, variants_json: String,
+        track_skill_id: String, second_player_index: i32, distance: f64) -> Result<String> {
+        let race = self.inner.as_mut().ok_or_else(|| Error::from_reason(DEAD))?;
+        race.run_fork_compact(seed, gate, &variants_json, &track_skill_id, second_player_index, distance)
+            .map_err(Error::from_reason)
+    }
+
     #[napi]
     pub fn free(&mut self) {
         drop(self.inner.take());

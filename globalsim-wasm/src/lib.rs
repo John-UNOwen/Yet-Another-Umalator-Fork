@@ -41,6 +41,20 @@ fn panic_text(payload: &dyn Any) -> String {
     }
 }
 
+/// The fork entry's incumbent record must equal a plain run's record, so the
+/// ghost tick fields a ghostSkills request adds are removed. Re-serializing is
+/// byte-safe because compact_record builds a sorted map too.
+fn strip_ghost_ticks(record: &str) -> String {
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(record) else {
+        return record.to_string();
+    };
+    if let Some(map) = value.as_object_mut() {
+        map.remove("ghostTicks");
+        map.remove("skillFirstFire");
+    }
+    serde_json::to_string(&value).unwrap_or_else(|_| record.to_string())
+}
+
 /// One prepared race plus per-thread scratch buffers for JSON replies.
 /// Confined to the thread (worker) that created it; run every seed of one
 /// setup through the same handle.
@@ -144,6 +158,78 @@ impl PreparedRace {
             simulation.into_binary(meta, packet);
             let record = compact_record(meta, packet, seed as f64, track_skill_id, second_player_index, distance)?;
             Ok(with_field(meta, record))
+        }));
+        match result {
+            Ok(Ok(text)) => Ok(text),
+            Ok(Err(error)) => Err(error),
+            Err(payload) => {
+                drop(self.race.take());
+                self.reply.clear();
+                meta.clear();
+                packet.clear();
+                Err(panic_text(payload.as_ref()))
+            }
+        }
+    }
+
+    /// One incumbent race plus one forked compact record per variant. The
+    /// engine entry runs the incumbent once to learn every candidate's first
+    /// fire tick, replays the shared prefix to the last fork tick, and resumes
+    /// each variant from its snapshot. Every `record` string is byte-identical
+    /// to what `run_compact` answers for that variant's own skill set. A
+    /// variant whose changed skills never fire copies the incumbent's record
+    /// and charges no race. A variant the design cannot fork exactly runs a
+    /// full race and reports `fallback`. `gate` < 0 races the preparation's
+    /// own field, otherwise that gate from a gate-0 preparation. When the seed
+    /// cannot be forked at all (no ghost tick data, a field-level skill count
+    /// the ghosts would change) the reply is `{seed, forkFallback}` and the
+    /// caller must use the ordinary entry.
+    #[wasm_bindgen(js_name = "run_fork_compact")]
+    pub fn run_fork_compact(&mut self, seed: i32, gate: i32, variants_json: &str,
+        track_skill_id: &str, second_player_index: i32, distance: f64) -> Result<String, String> {
+        let i64_seed = i64::from(seed);
+        let race = self.race.as_mut().ok_or_else(|| "handle is dead; create a new one".to_string())?;
+        let meta = &mut self.meta;
+        let packet = &mut self.packet;
+        let result = catch_unwind(AssertUnwindSafe(|| -> Result<String, String> {
+            let replies = if gate >= 0 {
+                race.run_fork_gated(i64_seed, gate, variants_json, true, true)?
+            } else {
+                race.run_fork(i64_seed, variants_json, true, true)?
+            };
+            if let Some(reason) = &replies.fallback {
+                return Ok(serde_json::json!({"seed": seed, "forkFallback": reason}).to_string());
+            }
+            let mut out = serde_json::Map::new();
+            out.insert("seed".into(), serde_json::json!(seed));
+            out.insert("races".into(), serde_json::json!(replies.races));
+            if let Some(incumbent) = &replies.incumbent {
+                let record = compact_record(&incumbent.meta, &incumbent.packet, seed as f64,
+                    track_skill_id, second_player_index, distance)?;
+                out.insert("incumbent".into(), serde_json::Value::String(strip_ghost_ticks(&record)));
+            }
+            let mut variants = Vec::with_capacity(replies.variants.len());
+            for variant in replies.variants {
+                let record = match &variant.reply {
+                    Some(reply) => compact_record(&reply.meta, &reply.packet, seed as f64,
+                        track_skill_id, second_player_index, distance)?,
+                    None => {
+                        meta.clear();
+                        packet.clear();
+                        String::new()
+                    }
+                };
+                variants.push(serde_json::json!({
+                    "id": variant.id,
+                    "forkTick": variant.fork_tick,
+                    "copied": variant.copied,
+                    "fallback": variant.fallback,
+                    "races": variant.races,
+                    "record": record,
+                }));
+            }
+            out.insert("variants".into(), serde_json::Value::Array(variants));
+            Ok(serde_json::Value::Object(out).to_string())
         }));
         match result {
             Ok(Ok(text)) => Ok(text),
@@ -505,6 +591,12 @@ pub fn compact_record(meta: &str, packet: &[u8], seed: f64, track_skill_id: &str
         out.insert("skillActivations".into(), serde_json::Value::Object(map));
         if !track_skill_id.is_empty() { out.insert("activations".into(), serde_json::json!(n)); }
     }
+
+    // Ghost tick report (request key ghostSkills): the player's ghost would-fire
+    // ticks and owned first-fire ticks, copied through so the optimizer reads
+    // them from the same compact record as everything else.
+    if let Some(ticks) = v.get("ghostTicks") { out.insert("ghostTicks".into(), ticks.clone()); }
+    if let Some(ticks) = v.get("skillFirstFire") { out.insert("skillFirstFire".into(), ticks.clone()); }
 
     Ok(serde_json::to_string(&serde_json::Value::Object(out)).unwrap_or_else(|_| format!(r#"{{"seed":{},"error":"compact: serialize failed"}}"#, seed)))
 }

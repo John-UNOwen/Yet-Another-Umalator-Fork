@@ -25,12 +25,15 @@
 import { Map as ImmMap } from 'immutable';
 import type { HorseState } from '../../../../../components/HorseDefTypes';
 import skillmeta from '../../../../../skill_meta.json';
+import { canonicalSkillOrder, toGlobalSimRunner } from '../adapter';
 import { buildGlobalsimChartJobs } from '../chart';
-import { globalsimSeedList } from '../compare';
+import { globalsimSeedList, hashString64 } from '../compare';
+import { deriveGate } from '../mobs';
 import { ci95, leadMarginL, SeedCompactRecord } from '../metrics';
 import { createGlobalsimPool, GlobalsimPool, PoolJob, PoolTiming, resolveThreadCount, WorkerFactory } from '../pool';
-import { CACHE_CAP_BYTES, CACHE_PIN_TOP, EffortConfig, SEED_LIST_SIZE, VERIFY_SALT } from './config';
+import { CACHE_CAP_BYTES, CACHE_PIN_TOP, EffortConfig, FORK_MAX_GHOSTS, FORK_MIN_GROUP, forkRacesEnabled, SEED_LIST_SIZE, VERIFY_SALT } from './config';
 import { EvalCache, NS_SEARCH, NS_VERIFY, nsWithMode } from './cache';
+import { ForkGroupPlan, forkChargeOf, ghostOrderOf, planEnsureForks } from './fork';
 import { BuildSpace, forcedOptions } from './space';
 import {
 	ActivationTelemetry, BuildStats, MeanSem, NoiseInfo, ObjectiveKind, ScenarioSpec, SeedSlot, SeedValue,
@@ -49,6 +52,21 @@ export interface PairedDiff {
 	sem: number;
 	n: number;
 	ci95: [number, number];
+}
+
+/** Q3 fork accounting. `chargedRaces` is what the engine entry reports, which
+ *  is not what count mode budgets: count mode counts candidate evaluations
+ *  (`racesRun`), so a fork only shortens wall time there. */
+export interface ForkStats {
+	groups: number;
+	variants: number;
+	forked: number;
+	copied: number;
+	fallback: number;
+	chargedRaces: number;
+	fallbackSeeds: number;
+	/** Incumbent slots the fork reply filled (they were requested and missing). */
+	incumbentRecords: number;
 }
 
 export interface EvaluatorOptions {
@@ -96,6 +114,9 @@ export interface EvaluatorOptions {
 	 *  reads a short prefix adopts a different move. Timed runs keep the holes
 	 *  for their next pass, which only costs races they have to spare. */
 	completeBatches?: boolean;
+	/** The run's effort. The Q3 fork is on exactly for a count effort, so a
+	 *  timed run never pays for it. */
+	effort?: EffortConfig;
 }
 
 export interface EnsureReq {
@@ -106,6 +127,12 @@ export interface EnsureReq {
 	build: BuildRefLite;
 	/** Seed LIST POSITIONS to make sure are evaluated (not raw seeds). */
 	positions: number[];
+	/**
+	 * The build this request is paired against, when the caller knows it. A
+	 * batch's uncached (variant, seed) slots are grouped by (incumbent, seed)
+	 * for the fork entry. Omit it and the request takes the ordinary path.
+	 */
+	incumbent?: BuildRefLite;
 }
 
 /**
@@ -165,6 +192,8 @@ export interface SearchEvaluator {
 export interface Evaluator extends SearchEvaluator {
 	seedPosition(ns: string, scenarioIdx: number, seed: number): number;
 	cacheStats(): ReturnType<EvalCache['stats']>;
+	/** Q3: what the fork entry answered and what it charged, accumulated. */
+	forkStats(): ForkStats;
 	/** §H: the pool's worker-reported prepare/run timing ledger (zeros before
 	 *  the first ensure; re-zeroed when a new pool is created after abort()). */
 	poolTiming(): PoolTiming;
@@ -316,6 +345,11 @@ export function createEvaluator(o: EvaluatorOptions): Evaluator {
 	// JOB_FAIL_ATTEMPTS failed jobs does it become a permanent 'err'.
 	const failCount = new Map<string, number>(); // `${cacheKey}#${pos}` → failed jobs
 	const errorLog = new Map<string, number>();   // message → occurrences
+	// Q3 fork accounting. `chargedRaces` is the engine's own count, kept apart
+	// from `races`, which stays one per candidate evaluation so count-mode
+	// budgets keep their meaning and a fork run returns the same build.
+	const forkTotals: ForkStats = { groups: 0, variants: 0, forked: 0, copied: 0, fallback: 0, chargedRaces: 0, fallbackSeeds: 0, incumbentRecords: 0 };
+	const forkBanned = new Set<string>(); // deterministic seed-level refusals
 	// The pool takes onChunk at CREATION; each ensure() swaps in its mapping
 	// through this hop (one batch runs at a time per pool). The background
 	// branch has its own hop and pool, so it never waits on the CPU batch.
@@ -327,6 +361,15 @@ export function createEvaluator(o: EvaluatorOptions): Evaluator {
 
 	const listKey = (ns: string, si: number) => `${ns}|${si}`;
 	const sid = (si: number) => String(si);
+	const forkBanKey = (ns: string, si: number, incumbentId: string, seed: number) => `${cns(ns)}\u0001${si}\u0001${incumbentId}\u0001${seed}`;
+	const dbgFork = (why: string) => { if ((globalThis as { OPT_DBG?: unknown }).OPT_DBG) console.error('[opt] fork skipped:', why); };
+
+	/** The build's wire skill list, the same encoding the adapter sends. */
+	function wireOf(horse: HorseState, conds: { knownSkillIds?: ReadonlySet<string> }): Array<{ skillId: string; level: number }> | null {
+		const res = toGlobalSimRunner(horse, 0, { knownSkillIds: conds.knownSkillIds });
+		if (res.ok !== true) return null;
+		return res.value.skills.map(s => ({ skillId: s.skillId, level: s.level }));
+	}
 
 	// §K: what cache.evict must never touch, registered through pinBuilds and
 	// composed through keyFor (the cache keys carry the stream-mode namespace,
@@ -450,6 +493,16 @@ export function createEvaluator(o: EvaluatorOptions): Evaluator {
 		return next;
 	}
 
+	interface ForkJobMeta {
+		ns: string;
+		si: number;
+		position: number;
+		seed: number;
+		incumbentId: string;
+		incumbent: { req: EnsureReq; entry: ReturnType<EvalCache['ensure']>; wanted: Set<number> } | null;
+		variants: Map<string, { req: EnsureReq; entry: ReturnType<EvalCache['ensure']>; wanted: Set<number> }>;
+	}
+
 	/** The one batch body: build the missing jobs, run them on the route's pool
 	 *  and fold records into the shared cache. */
 	async function runEnsureOnce(reqs: EnsureReq[], route: 'foreground' | 'background'): Promise<{ jobErrors: Array<{ jobId: string; error: string }>; truncated?: boolean }> {
@@ -457,45 +510,214 @@ export function createEvaluator(o: EvaluatorOptions): Evaluator {
 		const jobReq = new Map<string, { req: EnsureReq; seeds: number[] }>();
 		// One tag for this pool batch: the builder puts it in every job id.
 		const idTag = `b${++batchSeq}.`;
+		interface Unit { key: string; req: EnsureReq; positions: Set<number>; horse?: HorseState; }
+		const byKey = new Map<string, Unit>();
 		for (const req of reqs) {
-			const list = getList(req.ns, req.scenarioIdx);
+			const key = `${req.ns}\u0001${req.scenarioIdx}\u0001${req.build.id}`;
+			let u = byKey.get(key);
+			if (!u) { u = { key, req: { ...req, positions: [...req.positions] }, positions: new Set() }; byKey.set(key, u); }
+			else if (!u.req.incumbent && req.incumbent) u.req.incumbent = req.incumbent;
+			for (const p of req.positions) u.positions.add(p);
+		}
+		const units: Unit[] = [];
+		for (const u of byKey.values()) {
+			const list = getList(u.req.ns, u.req.scenarioIdx);
+			const positions = [...u.positions].sort((a, b) => a - b);
 			let maxPos = -1;
-			for (const p of req.positions) if (p > maxPos) maxPos = p;
-			if (maxPos >= list.length) throw new Error(`optimizer: position ${maxPos} beyond ${req.ns} list`);
-			const entry = cache.ensure(cns(req.ns), sid(req.scenarioIdx), req.build.id, maxPos + 1);
-			const missing = req.positions.filter(p => entry.values[p] === null);
-			if (!missing.length) continue;
-			let horse = horses.get(req.build.id);
-			if (!horse) { horse = applySelection(req.build.selection); horses.set(req.build.id, horse); }
-			const seeds = missing.map(p => list[p]);
-			// Job ids must be unique per (batch, ns, scenario, identity, gate, chunk):
-			// variantKey carries ns + scenario, the builder appends gate/chunk, and
-			// idTag names the batch.
-			const variantKey = `${req.ns}${req.scenarioIdx}|${req.build.id}`;
-			// The evaluator's stream mode pins the request flag on every race
-			// (its setupKey also carries the mode tag, so a mode never reuses another).
-			// A foreground batch prepares one gate-0 field per build and runs
-			// every seed at its own gate. The branch does the same when its lane
-			// answers the gated entries, else it stays gate-split.
-			const gateBatch = route === 'foreground' ? !gateSplit : branchGated();
-			const built = buildGlobalsimChartJobs({ ...o.scenarios[req.scenarioIdx].conds, paired, gateBatch }, variantKey, horse, seeds, { idTag });
+			for (const p of positions) if (p > maxPos) maxPos = p;
+			if (maxPos >= list.length) throw new Error(`optimizer: position ${maxPos} beyond ${u.req.ns} list`);
+			const entry = cache.ensure(cns(u.req.ns), sid(u.req.scenarioIdx), u.req.build.id, maxPos + 1);
+			u.req.positions = positions.filter(p => entry.values[p] === null);
+			if (!u.req.positions.length) continue;
+			let horse = horses.get(u.req.build.id);
+			if (!horse) { horse = applySelection(u.req.build.selection); horses.set(u.req.build.id, horse); }
+			u.horse = horse;
+			units.push(u);
+		}
+		if (!units.length) return { jobErrors: [] };
+		const unitByKey = new Map(units.map(u => [u.key, u]));
+		const plainByKey = new Map<string, Array<{ position: number; seed: number }>>();
+		for (const u of units) plainByKey.set(u.key, []);
+		const pathKey = (ns: string, si: number, id: string) => `${ns}\u0001${si}\u0001${id}`;
+		const gateBatch = route === 'foreground' ? !gateSplit : branchGated();
+		const condsOf = (si: number) => o.scenarios[si].conds as {
+			distance: number; fixedGate?: number; knownSkillIds?: ReadonlySet<string>;
+			[x: string]: unknown;
+		};
+
+		// ── Q3 fork plan: uncached (variant, seed) slots by (incumbent, seed) ──
+		const forkJobs: PoolJob[] = [];
+		const forkMeta = new Map<string, ForkJobMeta>();
+		const retry = new Map<string, Set<number>>(); // unit key → positions to race the ordinary way
+		const addRetry = (req: EnsureReq, position: number) => {
+			const key = pathKey(req.ns, req.scenarioIdx, req.build.id);
+			let set = retry.get(key);
+			if (!set) { set = new Set(); retry.set(key, set); }
+			set.add(position);
+		};
+		const restoreGroups = (groups: ForkGroupPlan[]) => {
+			for (const g of groups) {
+				for (const id of g.variantIds) {
+					const u = unitByKey.get(pathKey(g.ns, g.scenarioIdx, id));
+					if (u) plainByKey.get(u.key)!.push({ position: g.position, seed: g.seed });
+				}
+				const iu = unitByKey.get(pathKey(g.ns, g.scenarioIdx, g.incumbent.id));
+				if (iu && iu.req.positions.includes(g.position)) plainByKey.get(iu.key)!.push({ position: g.position, seed: g.seed });
+			}
+		};
+		const forkedThisBatch = forkRacesEnabled(o.effort) && route === 'foreground';
+		if (forkedThisBatch) {
+			const plan = planEnsureForks(
+				units.map(u => ({
+					key: u.key, ns: u.req.ns, scenarioIdx: u.req.scenarioIdx,
+					buildId: u.req.build.id, incumbent: u.req.incumbent, pending: u.req.positions.map(p => ({ position: p, seed: getList(u.req.ns, u.req.scenarioIdx)[p] })),
+				})),
+				FORK_MIN_GROUP,
+				(ns, si, incId, seed) => !forkBanned.has(forkBanKey(ns, si, incId, seed)),
+			);
+			for (const p of plan.plain) plainByKey.get(p.key)!.push(...p.pending);
+			interface Scope { ns: string; si: number; inc: BuildRefLite; groups: ForkGroupPlan[]; }
+			const scopes = new Map<string, Scope>();
+			for (const g of plan.groups) {
+				const key = pathKey(g.ns, g.scenarioIdx, g.incumbent.id);
+				let s = scopes.get(key);
+				if (!s) { s = { ns: g.ns, si: g.scenarioIdx, inc: g.incumbent, groups: [] }; scopes.set(key, s); }
+				s.groups.push(g);
+			}
+			for (const scope of scopes.values()) {
+				const fail = (why: string) => {
+					dbgFork(why);
+					restoreGroups(scope.groups);
+				};
+				const conds = condsOf(scope.si);
+				const incHorse = horses.get(scope.inc.id) ?? applySelection(scope.inc.selection);
+				horses.set(scope.inc.id, incHorse);
+				const incWire = wireOf(incHorse, conds);
+				if (!incWire) { fail('incumbent wire skills'); continue; }
+				const incIds = new Set(incWire.map(s => s.skillId));
+				const variantWire = new Map<string, Array<{ skillId: string; level: number }>>();
+				const variantAdds = new Map<string, string[]>();
+				let ok = true;
+				for (const g of scope.groups) {
+					for (const id of g.variantIds) {
+						if (variantWire.has(id)) continue;
+						const u = unitByKey.get(pathKey(scope.ns, scope.si, id));
+						if (!u) { ok = false; break; }
+						const wire = wireOf(u.horse!, conds);
+						if (!wire) { ok = false; break; }
+						variantWire.set(id, wire);
+						variantAdds.set(id, [...new Set(wire.map(s => s.skillId))].filter(x => !incIds.has(x)));
+					}
+					if (!ok) break;
+				}
+				if (!ok) { fail('variant wire skills'); continue; }
+				// Ghost seats: a single-add variant's wire index is the candidate's,
+				// so that tick is exact. A skill only seen in a multi-change move
+				// sits in the incumbent-plus-adds order, and forks one tick early.
+				const ghostById = new Map<string, { skillId: string; level: number; order: number }>();
+				for (const id of variantWire.keys()) {
+					const adds = variantAdds.get(id)!;
+					if (adds.length !== 1 || ghostById.has(adds[0])) continue;
+					const sid0 = adds[0];
+					const wire = variantWire.get(id)!;
+					const at = wire.findIndex(s => s.skillId === sid0);
+					ghostById.set(sid0, { skillId: sid0, level: wire[at]?.level ?? 1, order: ghostOrderOf(wire.map(s => s.skillId), sid0, incWire.length) });
+				}
+				const multiOnly: string[] = [];
+				for (const id of variantWire.keys()) {
+					for (const sid0 of variantAdds.get(id)!) if (!ghostById.has(sid0) && !multiOnly.includes(sid0)) multiOnly.push(sid0);
+				}
+				if (multiOnly.length) {
+					const canonical = canonicalSkillOrder([...incIds, ...multiOnly]);
+					for (const sid0 of multiOnly) {
+						let level = 1;
+						for (const wire of variantWire.values()) { const e = wire.find(s => s.skillId === sid0); if (e) { level = e.level; break; } }
+						ghostById.set(sid0, { skillId: sid0, level, order: ghostOrderOf(canonical, sid0, incWire.length) });
+					}
+				}
+				if (ghostById.size > FORK_MAX_GHOSTS) { fail(`ghost list ${ghostById.size} > ${FORK_MAX_GHOSTS}`); continue; }
+				const ghostSkills = [...ghostById.values()].sort((a, b) => a.order - b.order || Number(a.skillId) - Number(b.skillId));
+				const built = buildGlobalsimChartJobs(
+					{ ...conds, paired, fixedGate: 0 },
+					`fkbase|${scope.si}|${hashString64(scope.inc.id)}`,
+					incHorse, [scope.groups[0].seed], { idTag },
+				);
+				if (built.errors.length || !built.jobs.length) { fail(`incumbent request: ${built.errors.join('; ') || 'no job'}`); continue; }
+				const base = built.jobs[0];
+				const request = { ...(base.request as Record<string, unknown>), ghostSkills };
+				const setupKey = `${base.setupKey}|fk${hashString64(JSON.stringify(ghostSkills))}`;
+				scope.groups.forEach((g, gi) => {
+					const jobId = `${idTag}fk|${scope.si}|${hashString64(scope.inc.id)}|${gi}`;
+					const variants = g.variantIds.map(id => ({
+						id,
+						skills: variantWire.get(id)!.map(s => ({ skillId: s.skillId, level: s.level })),
+					}));
+					forkJobs.push({
+						id: jobId, setupKey, request, seeds: [g.seed], mode: 'compact', cpuOnly: true,
+						fork: { seed: g.seed, gate: conds.fixedGate ?? deriveGate(g.seed), variants },
+						distance: conds.distance,
+					});
+					const incUnit = unitByKey.get(pathKey(scope.ns, scope.si, scope.inc.id));
+					const variantsMeta = new Map<string, { req: EnsureReq; entry: ReturnType<EvalCache['ensure']>; wanted: Set<number> }>();
+					for (const id of g.variantIds) {
+						const u = unitByKey.get(pathKey(scope.ns, scope.si, id))!;
+						variantsMeta.set(id, { req: u.req, entry: cache.ensure(cns(u.req.ns), sid(u.req.scenarioIdx), u.req.build.id, 0), wanted: new Set(u.req.positions) });
+					}
+					forkMeta.set(jobId, {
+						ns: scope.ns, si: scope.si, position: g.position, seed: g.seed, incumbentId: scope.inc.id,
+						incumbent: incUnit
+							? { req: incUnit.req, entry: cache.ensure(cns(incUnit.req.ns), sid(incUnit.req.scenarioIdx), incUnit.req.build.id, 0), wanted: new Set(incUnit.req.positions) }
+							: null,
+						variants: variantsMeta,
+					});
+				});
+			}
+		} else {
+			for (const u of units) for (const p of u.req.positions) plainByKey.get(u.key)!.push({ position: p, seed: getList(u.req.ns, u.req.scenarioIdx)[p] });
+		}
+
+		// ── ordinary jobs for every slot the fork did not take ──
+		for (const u of units) {
+			const pending = plainByKey.get(u.key)!;
+			if (!pending.length) continue;
+			const list = getList(u.req.ns, u.req.scenarioIdx);
+			const seeds = pending.map(p => list[p.position]);
+			const variantKey = `${u.req.ns}${u.req.scenarioIdx}|${u.req.build.id}`;
+			const built = buildGlobalsimChartJobs({ ...condsOf(u.req.scenarioIdx), paired, gateBatch }, variantKey, u.horse!, seeds, { idTag });
 			if (built.errors.length) throw new Error(`optimizer job build failed: ${built.errors.join('; ')}`);
 			for (const job of built.jobs) {
+				jobReq.set(job.id, { req: u.req, seeds: job.seeds });
 				jobs.push(job);
-				jobReq.set(job.id, { req, seeds: job.seeds });
 			}
 		}
-		if (!jobs.length) return { jobErrors: [] };
 		// Feed the pool grouped by setupKey so workers reuse preparations.
 		jobs.sort((a, b) => (a.setupKey < b.setupKey ? -1 : a.setupKey > b.setupKey ? 1 : 0));
-		const p = route === 'background' ? ensureBranchPool() : ensurePool();
-		const chunk = (job: PoolJob, records: unknown[]) => {
+		// Fork calls first: their incumbent passes are the batch's most expensive
+		// preparations, and the ordinary jobs fill every other worker meanwhile.
+		const batchJobs = [...forkJobs, ...jobs];
+		if (!batchJobs.length) return { jobErrors: [] };
+
+		const distanceOf = (si: number) => condsOf(si).distance;
+		const fillFrom = (req: EnsureReq, entry: ReturnType<EvalCache['ensure']>, rec: SeedCompactRecord, wanted: Set<number>): boolean => {
+			const idx = indexes.get(listKey(req.ns, req.scenarioIdx))!;
+			const pos = idx.get(rec.seed);
+			if (pos === undefined || !wanted.has(pos)) return false;
+			const wasMissing = entry.values[pos] === null;
+			const v = seedValueOf(rec, distanceOf(req.scenarioIdx));
+			if (wasMissing) { races++; if (route === 'background') racesBg++; else racesFg++; }
+			cache.set(cns(req.ns), sid(req.scenarioIdx), req.build.id, pos, v);
+			if (wasMissing && v !== 'err' && rec.skillActivations) {
+				cache.foldActivations(cns(req.ns), sid(req.scenarioIdx), req.build.id, rec.skillActivations);
+			}
+			return wasMissing;
+		};
+		const foldPlain = (job: PoolJob, records: unknown[]) => {
 			const m = jobReq.get(job.id);
 			if (!m) return;
 			const { req } = m;
 			const entry = cache.ensure(cns(req.ns), sid(req.scenarioIdx), req.build.id, 0);
 			const idx = indexes.get(listKey(req.ns, req.scenarioIdx))!;
-			const distance = o.scenarios[req.scenarioIdx].conds.distance;
+			const distance = distanceOf(req.scenarioIdx);
 			for (const raw of records) {
 				const rec = raw as SeedCompactRecord;
 				const pos = idx.get(rec.seed);
@@ -512,21 +734,50 @@ export function createEvaluator(o: EvaluatorOptions): Evaluator {
 				}
 			}
 		};
+		const chargedForkJobs = new Set<string>();
+		const foldFork = (job: PoolJob, fm: ForkJobMeta, records: unknown[]) => {
+			let groupRaces: number | null = null;
+			for (const raw of records) {
+				const rec = raw as Record<string, any>;
+				if (!rec || typeof rec !== 'object') continue;
+				if (typeof rec.forkFallback === 'string') {
+					// The seed cannot fork: an ordinary gated race per variant.
+					forkTotals.fallbackSeeds++;
+					forkBanned.add(forkBanKey(fm.ns, fm.si, fm.incumbentId, fm.seed));
+					for (const v of fm.variants.values()) addRetry(v.req, fm.position);
+					if (fm.incumbent?.wanted.has(fm.position)) addRetry(fm.incumbent.req, fm.position);
+					continue;
+				}
+				if (typeof rec.forkGroupRaces === 'number' && Number.isFinite(rec.forkGroupRaces)) groupRaces = rec.forkGroupRaces;
+				if (rec.forkRole === 'incumbent') {
+					if (fm.incumbent && fillFrom(fm.incumbent.req, fm.incumbent.entry, rec, fm.incumbent.wanted)) forkTotals.incumbentRecords++;
+					continue;
+				}
+				if (rec.forkRole !== 'variant') continue;
+				const v = fm.variants.get(String(rec.forkId));
+				if (!v) continue;
+				if (rec.copied === true) forkTotals.copied++;
+				else if (typeof rec.forkVariantFallback === 'string' && rec.forkVariantFallback) forkTotals.fallback++;
+				else forkTotals.forked++;
+				forkTotals.variants++;
+				fillFrom(v.req, v.entry, rec, v.wanted);
+			}
+			if (groupRaces != null && !chargedForkJobs.has(job.id)) {
+				chargedForkJobs.add(job.id);
+				forkTotals.groups++;
+				forkTotals.chargedRaces += groupRaces;
+			}
+		};
+		const chunk = (job: PoolJob, records: unknown[]) => {
+			const fm = forkMeta.get(job.id);
+			if (fm) foldFork(job, fm, records);
+			else foldPlain(job, records);
+		};
 		if (route === 'background') currentBranchChunk = chunk; else currentChunk = chunk;
-		let res: { errors: Array<{ jobId: string; error: string }> };
-		try {
-			res = await p.runJobs(jobs);
-		} finally {
-			if (route === 'background') currentBranchChunk = null; else currentChunk = null;
-		}
-		// A failed job's holes stay null (retried next pass) until the same
-		// seed has failed JOB_FAIL_ATTEMPTS times, only then is it 'err'
-		// (never refetched, never counted). Per-seed engine errors inside a
-		// successful chunk are already 'err' via seedValueOf.
-		for (const { jobId, error } of res.errors) {
+		const recordFailure = (jobId: string, error: string) => {
 			errorLog.set(error, (errorLog.get(error) ?? 0) + 1);
 			const m = jobReq.get(jobId);
-			if (!m) continue;
+			if (!m) return;
 			const idx = indexes.get(listKey(m.req.ns, m.req.scenarioIdx))!;
 			const ck = cache.keyFor(cns(m.req.ns), sid(m.req.scenarioIdx), m.req.build.id);
 			for (const s of m.seeds) {
@@ -542,6 +793,51 @@ export function createEvaluator(o: EvaluatorOptions): Evaluator {
 					failCount.set(fk, n);
 				}
 			}
+		};
+		const errors: Array<{ jobId: string; error: string }> = [];
+		let res: { errors: Array<{ jobId: string; error: string }> };
+		try {
+			res = await (route === 'background' ? ensureBranchPool() : ensurePool()).runJobs(batchJobs);
+			errors.push(...res.errors);
+			// A fork job that failed as a job (a refused or poisoned call) puts
+			// its seed back on the ordinary path, like a seed-level fallback.
+			for (const { jobId, error } of res.errors) {
+				const fm = forkMeta.get(jobId);
+				if (!fm) continue;
+				errorLog.set(`fork fallback: ${error}`, (errorLog.get(`fork fallback: ${error}`) ?? 0) + 1);
+				forkTotals.fallbackSeeds++;
+				forkBanned.add(forkBanKey(fm.ns, fm.si, fm.incumbentId, fm.seed));
+				for (const v of fm.variants.values()) addRetry(v.req, fm.position);
+				if (fm.incumbent?.wanted.has(fm.position)) addRetry(fm.incumbent.req, fm.position);
+			}
+			// A failed ordinary job's holes stay null (retried next pass) until
+			// the seed has failed JOB_FAIL_ATTEMPTS times, then 'err'. Per-seed
+			// engine errors inside a chunk are already 'err' via seedValueOf.
+			for (const { jobId, error } of res.errors) {
+				if (!forkMeta.has(jobId)) recordFailure(jobId, error);
+			}
+			if (retry.size) {
+				const retryJobs: PoolJob[] = [];
+				for (const [key, positions] of retry) {
+					const u = unitByKey.get(key);
+					if (!u) continue;
+					const list = getList(u.req.ns, u.req.scenarioIdx);
+					const seeds = [...positions].sort((a, b) => a - b).map(p => list[p]);
+					const built = buildGlobalsimChartJobs({ ...condsOf(u.req.scenarioIdx), paired, gateBatch }, `${u.req.ns}${u.req.scenarioIdx}|${u.req.build.id}`, u.horse!, seeds, { idTag: `${idTag}r.` });
+					if (built.errors.length) { errorLog.set(`optimizer retry job build failed: ${built.errors.join('; ')}`, 1); continue; }
+					for (const job of built.jobs) {
+						jobReq.set(job.id, { req: u.req, seeds: job.seeds });
+						retryJobs.push(job);
+					}
+				}
+				if (retryJobs.length) {
+					const res2 = await (route === 'background' ? ensureBranchPool() : ensurePool()).runJobs(retryJobs);
+					errors.push(...res2.errors);
+					for (const { jobId, error } of res2.errors) recordFailure(jobId, error);
+				}
+			}
+		} finally {
+			if (route === 'background') currentBranchChunk = null; else currentChunk = null;
 		}
 		// Keep the table bounded; the search pins what it must not evict
 		// (incumbent, restart ends, shortlist — §K). Nor may this pass
@@ -553,7 +849,7 @@ export function createEvaluator(o: EvaluatorOptions): Evaluator {
 		const keep = new Set(pinKeys);
 		for (const req of reqs) keep.add(cache.keyFor(cns(req.ns), sid(req.scenarioIdx), req.build.id));
 		cache.evict(keep);
-		return { jobErrors: res.errors };
+		return { jobErrors: errors };
 	}
 
 	/** Positions of these requests the cache still lacks (an 'err' slot is an
@@ -610,6 +906,7 @@ export function createEvaluator(o: EvaluatorOptions): Evaluator {
 		pinBuilds(ns, si, identities) { setPins(ns, si, identities); },
 		racesRun(route) { return route === 'foreground' ? racesFg : route === 'background' ? racesBg : races; },
 		cacheStats: () => cache.stats(),
+		forkStats: () => ({ ...forkTotals }),
 		jobErrorLog: () => [...errorLog].map(([error, count]) => ({ error, count })),
 		poolTiming: () => pool?.timing() ?? { prepares: 0, prepareMs: 0, chunks: 0, runMs: 0, records: 0 },
 		stats: statsFor,
@@ -649,7 +946,7 @@ export async function calibrateNoise(
 	const n = Math.min(cfg.noiseSeeds, SEED_LIST_SIZE);
 	const all = [base, ...variants];
 	const positions = Array.from({ length: n }, (_, i) => i);
-	await ev.ensure(all.map(b => ({ ns: NS_SEARCH, scenarioIdx: si, build: b, positions })));
+	await ev.ensure(all.map(b => ({ ns: NS_SEARCH, scenarioIdx: si, build: b, positions, incumbent: base })));
 	const baseVals = ev.slots(NS_SEARCH, si, base.id);
 	const sd = (xs: number[]) => {
 		if (xs.length < 2) return NaN;

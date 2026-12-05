@@ -157,8 +157,8 @@ export async function banditVsIncumbent(ev: SearchEvaluator, o: BanditOpts): Pro
 	{
 		const positions = Array.from({ length: start }, (_, i) => i);
 		const round0 = await ev.ensure([
-			...cands.map(c => ({ ns: o.ns, scenarioIdx: o.scenarioIdx, build: c, positions })),
-			{ ns: o.ns, scenarioIdx: o.scenarioIdx, build: o.incumbent, positions },
+			...cands.map(c => ({ ns: o.ns, scenarioIdx: o.scenarioIdx, build: c, positions, incumbent: o.incumbent })),
+			{ ns: o.ns, scenarioIdx: o.scenarioIdx, build: o.incumbent, positions, incumbent: o.incumbent },
 		]);
 		if (round0.truncated) return { survivors: [], measured: [], capCut: 0, priorCut, truncated: true };
 	}
@@ -227,9 +227,9 @@ export async function banditVsIncumbent(ev: SearchEvaluator, o: BanditOpts): Pro
 			const newN = grow(r);
 			reached.set(r.build.id, newN);
 			lastN = Math.max(lastN, newN);
-			reqs.push({ ns: o.ns, scenarioIdx: o.scenarioIdx, build: r.build, positions: Array.from({ length: newN }, (_, i) => i) });
+			reqs.push({ ns: o.ns, scenarioIdx: o.scenarioIdx, build: r.build, positions: Array.from({ length: newN }, (_, i) => i), incumbent: o.incumbent });
 		}
-		reqs.push({ ns: o.ns, scenarioIdx: o.scenarioIdx, build: o.incumbent, positions: Array.from({ length: lastN }, (_, i) => i) });
+		reqs.push({ ns: o.ns, scenarioIdx: o.scenarioIdx, build: o.incumbent, positions: Array.from({ length: lastN }, (_, i) => i), incumbent: o.incumbent });
 		const grown = await ev.ensure(reqs);
 		o.onRound?.(kept.length, lastN);
 		alive = kept.map(r => r.build);
@@ -334,8 +334,8 @@ export async function raceWave(ev: SearchEvaluator, o: RaceWaveOpts): Promise<Ra
 	const start = o.startSeeds ?? BANDIT_START_SEEDS;
 	const inc = o.incumbent;
 	const startBatch = await ev.ensure([
-		...cands.map(c => ({ ns: o.ns, scenarioIdx: o.scenarioIdx, build: c, positions: prefix(start) })),
-		{ ns: o.ns, scenarioIdx: o.scenarioIdx, build: inc, positions: prefix(start) },
+		...cands.map(c => ({ ns: o.ns, scenarioIdx: o.scenarioIdx, build: c, positions: prefix(start), incumbent: inc })),
+		{ ns: o.ns, scenarioIdx: o.scenarioIdx, build: inc, positions: prefix(start), incumbent: inc },
 	]);
 	if (startBatch.truncated) return empty(true);
 	const diffOf = (c: BuildRefLite) => ev.paired(o.ns, o.scenarioIdx, c, inc, o.pick);
@@ -397,8 +397,8 @@ export async function raceWave(ev: SearchEvaluator, o: RaceWaveOpts): Promise<Ra
 			while (open.length) {
 				const hi = Math.max(...open.map(c => endOf(c, m)));
 				const confirmBatch = await ev.ensure([
-					...open.map(c => ({ ns: o.ns, scenarioIdx: o.scenarioIdx, build: c, positions: range(base.get(c.id)!, endOf(c, m)) })),
-					{ ns: o.ns, scenarioIdx: o.scenarioIdx, build: inc, positions: prefix(hi) },
+					...open.map(c => ({ ns: o.ns, scenarioIdx: o.scenarioIdx, build: c, positions: range(base.get(c.id)!, endOf(c, m)), incumbent: inc })),
+					{ ns: o.ns, scenarioIdx: o.scenarioIdx, build: inc, positions: prefix(hi), incumbent: inc },
 				]);
 				if (confirmBatch.truncated) return out(null, true);
 				const passed: BuildRefLite[] = [];
@@ -445,9 +445,9 @@ export async function raceWave(ev: SearchEvaluator, o: RaceWaveOpts): Promise<Ra
 			const to = Math.min(nMax, Math.max(n + rungMin, Math.ceil(n * 1.5)));
 			reached.set(c.id, to);
 			incTo = Math.max(incTo, to);
-			return { ns: o.ns, scenarioIdx: o.scenarioIdx, build: c, positions: prefix(to) };
+			return { ns: o.ns, scenarioIdx: o.scenarioIdx, build: c, positions: prefix(to), incumbent: inc };
 		});
-		reqs.push({ ns: o.ns, scenarioIdx: o.scenarioIdx, build: inc, positions: prefix(incTo) });
+		reqs.push({ ns: o.ns, scenarioIdx: o.scenarioIdx, build: inc, positions: prefix(incTo), incumbent: inc });
 		const grown = await ev.ensure(reqs);
 		if (grown.truncated) return out(null, true);
 		for (const c of alive) { const d = diffOf(c); if (d) last.set(c.id, d); }

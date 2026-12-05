@@ -273,14 +273,16 @@ Then open the PR. CI is the gate.
 
 `vendor/GlobalSim` does not sit on an upstream tag. It tracks the
 **`engine/pipeline-pin` branch of `John-UNOwen/GlobalSim`** (this fork's engine
-fork), pinned at commit `89c4c86` and built on top of the v77 commit `27a4d13`.
+fork), pinned at commit `1ece5b6` and built on top of the v77 commit `27a4d13`.
 Step 1's "never track a branch" rule is about upstream tags. This branch is the
 fork's own work, so the branch pin is deliberate.
 
 To read what the branch changes:
-`git -C vendor/GlobalSim diff --ignore-cr-at-eol 27a4d13..HEAD` is 315 insertions
-over 43 deletions in five files. Without the flag the same range reads 1268 over
-996, because the first branch commit rewrote line endings in three of those files.
+`git -C vendor/GlobalSim diff --ignore-cr-at-eol --shortstat 27a4d13..HEAD` reads
+186 files changed, 76,189 insertions and 130 deletions against `v77`. The pin's own
+step past the previous one (`89c4c86..1ece5b6`) is 19 files and 2,408 insertions:
+ghost skill would-fire ticks in the compact record, ghosts seated at their wire
+position, and the per-seed fork race entry (`src/fork.rs`).
 
 The branch adds one request flag, `pairedRandomStreams` (omitted unless the
 app asks for it). With the flag the in-race random stream is keyed by
@@ -305,7 +307,7 @@ Acceptance numbers, measured on the branch:
 - requests without the flag reply **byte-identical** to a build of the pinned
   upstream commit `27a4d13` (`"pairedRandomStreams": false` replies byte-identical
   too. Re-checked 2026-11-16 against the baseline binary),
-- `cargo test --no-default-features`: 172 passed / 172 (CI runs
+- `cargo test --no-default-features`: 182 passed / 182 (CI runs
   `cargo test --release`, whose default `fast-alloc` feature needs a C
   toolchain),
 - median ρ 0.974 and paired σΔ(ℓ) 0.162 L (600 seeds, course 10504, 15-skill

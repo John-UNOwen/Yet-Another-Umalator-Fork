@@ -196,6 +196,15 @@ export interface PoolJob {
 	seeds: number[];
 	mode: 'compact' | 'full';
 	/**
+	 * Optional: one fork call for this seed. The request is the incumbent's
+	 * gate-0 field plus the wave's ghost list, and the worker answers the
+	 * incumbent record and one record per variant from one preparation. A fork
+	 * job never merges into another job's run message.
+	 */
+	fork?: ForkRun;
+	/** The gpu lane has no fork entry, so a fork job must reach a CPU worker. */
+	cpuOnly?: boolean;
+	/**
 	 * Optional: skill id the worker should count activations of for the player
 	 * runner in every compact record of this job (Phase 5 chart — the worker
 	 * only pays for the events of this ONE skill; see workerCore extractCompact).
@@ -214,6 +223,19 @@ export interface PoolJob {
 	/** Per-seed gate for a gate-batched build: the request is the gate-0 field
 	 *  and the worker runs each seed at its own gate from one preparation. */
 	gates?: number[];
+}
+
+/** One variant of a fork call: its whole wire skill list, not the changed skills. */
+export interface ForkVariant {
+	id: string;
+	skills: Array<{ skillId: string; level?: number }>;
+}
+/** A fork run: one incumbent preparation, one seed, K variants. */
+export interface ForkRun {
+	seed: number;
+	/** Gate the seed rides. The preparation is the gate-0 field. */
+	gate: number;
+	variants: ForkVariant[];
 }
 
 export interface PoolOptions {
@@ -1160,7 +1182,7 @@ export function createGlobalsimPool(opts: PoolOptions): GlobalsimPool {
 	 *  pair as its own run inside the one call, so a mix stays correct. */
 	interface LaneClass { runners: number; course: number; second: boolean }
 	function laneClassOf(job: PoolJob): LaneClass | null {
-		if (job.mode !== 'compact') return null;
+		if (job.mode !== 'compact' || job.fork) return null;
 		const request = job.request as { horses?: unknown; courseId?: unknown; fieldRecord?: unknown } | null;
 		if (!request || typeof request !== 'object' || !Array.isArray(request.horses)) return null;
 		// The group entry answers plain compact records, without the per-runner
@@ -1193,12 +1215,14 @@ export function createGlobalsimPool(opts: PoolOptions): GlobalsimPool {
 				type: 'run', jobId: head.id, setupKey: head.setupKey,
 				seeds: parts.length === 1 ? head.seeds : parts.flatMap(p => p.job.seeds),
 				mode: head.mode,
+				...(head.fork ? { fork: head.fork } : {}),
 				...(head.gates && parts.length === 1 ? { gates: head.gates } : {}),
 			};
 		}
 		return {
 			type: 'run', jobId: head.id, setupKey: head.setupKey, mode: head.mode,
 			seeds: parts.flatMap(p => p.job.seeds),
+			...(head.fork ? { fork: head.fork } : {}),
 			parts: parts.map(p => ({
 				setupKey: p.job.setupKey,
 				request: p.job.request,
@@ -1215,7 +1239,9 @@ export function createGlobalsimPool(opts: PoolOptions): GlobalsimPool {
 	 *  (one run message can always name one setupKey), then, when the worker
 	 *  reports the group lane, compatible jobs of any other setup key. */
 	function gatherParts(slot: Slot, head: Queued, parts: Queued[], target: number): void {
-		const laneOnly = (q: Queued): boolean => !isGpuLane(slot) || !q.job.gates || laneGated;
+		const laneOnly = (q: Queued): boolean => !q.job.fork
+			&& !(q.job.cpuOnly && isGpuLane(slot))
+			&& (!isGpuLane(slot) || !q.job.gates || laneGated);
 		let seeds = parts.reduce((n, part) => n + part.job.seeds.length, 0);
 		while (seeds < target) {
 			const more = queue.takeMatching(head.job.setupKey, q =>
@@ -1240,6 +1266,8 @@ export function createGlobalsimPool(opts: PoolOptions): GlobalsimPool {
 	 *  the group lane, gathered up to the lane's adaptive chunk target. Null
 	 *  keeps the ordinary one-job chunk. */
 	function batchParts(slot: Slot, head: Queued): Queued[] | null {
+		// A fork job is one engine call for one seed: it never shares a message.
+		if (head.job.fork) return null;
 		// A gated job merges only through the per-part form, which names each
 		// part's gates. A single-preparation message would drop them.
 		if (head.job.gates && !(laneGated && slot.multi)) return null;
@@ -1579,6 +1607,7 @@ export function createGlobalsimPool(opts: PoolOptions): GlobalsimPool {
 		return {
 			type: 'run', jobId: q.job.id, setupKey: q.job.setupKey, seeds: q.job.seeds, mode: q.job.mode,
 			request: q.job.request, trackSkillId: q.job.trackSkillId, secondPlayerIndex: q.job.secondPlayerIndex, distance: q.job.distance,
+			...(q.job.fork ? { fork: q.job.fork } : {}),
 			...(q.job.gates ? { gates: q.job.gates } : {}),
 		};
 	}
@@ -1591,8 +1620,10 @@ export function createGlobalsimPool(opts: PoolOptions): GlobalsimPool {
 	 *  shrink within the same pass. */
 	function dispatch(): void {
 		if (!running || disposed || aborted) return;
-		// A lane takes gated work only when it answers the gated entry.
-		const laneJob = (q: Queued): boolean => !q.job.gates || laneGated;
+		// A lane takes gated work only when it answers the gated entry, and a
+		// fork job only from a CPU lane: the device kernel has no fork entry.
+		const laneJobFor = (slot: Slot, q: Queued): boolean =>
+			(!q.job.gates || laneGated) && !(q.job.cpuOnly && isGpuLane(slot));
 		// The lane decides on the measured CPU rate, so give it the first look:
 		// when it opens it owns a slot budget the cpu growth must respect.
 		maybeStartGpuLane();
@@ -1623,7 +1654,7 @@ export function createGlobalsimPool(opts: PoolOptions): GlobalsimPool {
 				// preparation it cannot use. With the caller's setupKey grouping
 				// this keeps each gate block on a worker that already holds it.
 				// No affinity match: keep queue order (jobs are grouped by setupKey upstream).
-				const next = isGpuLane(slot) ? queue.takeFor(slot.held, laneJob) : queue.takeFor(slot.held);
+				const next = isGpuLane(slot) ? queue.takeFor(slot.held, q => laneJobFor(slot, q)) : queue.takeFor(slot.held);
 				// A lane with no work it can run (only gated jobs left) stays idle.
 				if (!next) continue;
 				slot.inflight = next;

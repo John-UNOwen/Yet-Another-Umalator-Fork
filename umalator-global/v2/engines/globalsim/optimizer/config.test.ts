@@ -8,8 +8,8 @@
 
 import test from 'tape';
 import {
-	applyTuning, DEFAULT_CUSTOM, DEFAULT_OBJECTIVE, DEFAULT_WORTH_RACES, EFFORT_MODE_STORAGE_KEY, effortConfig, isCountEffort, KICK_GROW_AFTER, kickLevelOf,
-	loadEffortMode, loadWorthRaces, parseEffortMode, parseWorthRaces, saveEffortMode, saveWorthRaces, SEED_LIST_SIZE, STANDARD, THOROUGH, TUNING_LIMITS,
+	applyTuning, DEFAULT_CUSTOM, DEFAULT_OBJECTIVE, DEFAULT_WORTH_RACES, EFFORT_MODE_STORAGE_KEY, effortConfig, forkRacesEnabled, isCountEffort, KICK_GROW_AFTER, kickLevelOf,
+	loadEffortMode, loadWorthRaces, parseEffortMode, parseWorthRaces, QUICK_COUNT, saveEffortMode, saveWorthRaces, SEED_LIST_SIZE, STANDARD, STANDARD_COUNT, THOROUGH, TUNING_LIMITS,
 	UNTIL_STOPPED, WORTH_RACES_STORAGE_KEY,
 } from './config';
 import type { EffortPreset } from './types';
@@ -82,6 +82,26 @@ test('count presets are the timed ones plus a race budget and fixed verify seeds
 	// A timed preset a caller hands a race budget keeps its clock, so its Stage G
 	// tail still follows the time. That is not count mode.
 	t.notOk(isCountEffort({ ...STANDARD, raceBudget: 50_000 }), 'a timed preset with a race budget is not count mode');
+	t.end();
+});
+
+test('the Q3 fork is on exactly for a count effort', t => {
+	try {
+		t.equal(forkRacesEnabled(STANDARD_COUNT), true, 'Standard count: on');
+		t.equal(forkRacesEnabled(QUICK_COUNT), true, 'Quick count: on');
+		t.equal(forkRacesEnabled(STANDARD), false, 'Standard timed: off');
+		t.equal(forkRacesEnabled(UNTIL_STOPPED), false, 'Until stopped: off');
+		t.equal(forkRacesEnabled({ ...STANDARD, timeBudgetMs: Infinity }), false, 'no race budget: off even without a clock');
+		t.equal(forkRacesEnabled(undefined), false, 'no effort: off');
+		(globalThis as any).OPT_FORK = true;
+		t.equal(forkRacesEnabled(STANDARD), true, 'OPT_FORK=true turns a timed run on');
+		(globalThis as any).OPT_FORK = false;
+		t.equal(forkRacesEnabled(STANDARD_COUNT), false, 'OPT_FORK=false turns a count run off');
+		(globalThis as any).OPT_FORK = undefined;
+		t.equal(forkRacesEnabled(STANDARD_COUNT), true, 'clearing the override restores the gate');
+	} finally {
+		(globalThis as any).OPT_FORK = undefined;
+	}
 	t.end();
 });
 

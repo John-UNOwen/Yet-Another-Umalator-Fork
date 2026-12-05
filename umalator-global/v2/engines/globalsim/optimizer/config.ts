@@ -543,6 +543,24 @@ export const CONTRIB_SEEDS = 200;
 /** localStorage key: opening book (Stage A). */
 export const BOOK_STORAGE_KEY = 'umalator_v2_optimizer_book';
 
+/** Smallest group whose K+2 charge pays for the incumbent and prefix passes. */
+export const FORK_MIN_GROUP = 4;
+/** The fork entry's report cap on one request's ghost list. */
+export const FORK_MAX_GHOSTS = 64;
+/**
+ * Q3 stage 2 fork entry (`run_fork_compact`): group a batch's uncached
+ * (variant, seed) jobs by (incumbent, seed) and fork groups of at least
+ * FORK_MIN_GROUP. Count mode keeps counting candidate evaluations, so a fork
+ * only shortens wall time and a count run returns the same build either way.
+ * On exactly for a count effort. Timed runs keep it off: the timed A/B lost
+ * held-out quality. `globalThis.OPT_FORK` overrides it for a run.
+ */
+export function forkRacesEnabled(effort?: EffortConfig): boolean {
+	const v = (globalThis as { OPT_FORK?: unknown }).OPT_FORK;
+	if (typeof v === 'boolean') return v;
+	return effort !== undefined && isCountEffort(effort);
+}
+
 /** Defaults the pane pre-selects. Margin vs winner is the goal every measured
  *  A/B in the plan uses, so a new run starts on the same one. */
 export const DEFAULT_OBJECTIVE: ObjectiveKind = 'meanLead';

@@ -127,6 +127,17 @@ export interface SeedCompactRecord {
 	 */
 	bestRivalFinishTimeRaw?: number;
 	/**
+	 * Q3 stage 1 (request key ghostSkills): each ghost's first would-fire tick,
+	 * [skillId, tick] with -1 for never, in request order.
+	 */
+	ghostTicks?: [string, number][];
+	/**
+	 * Q3 stage 1: each owned player skill's first fire tick, [skillId, tick]
+	 * ascending by id, -1 for never. Present when the request asked for the
+	 * tick fields, including with an empty ghost list.
+	 */
+	skillFirstFire?: [string, number][];
+	/**
 	 * Head-to-head layout only: the OTHER player's finish metadata + tail from
 	 * the SAME race (workerCore's secondPlayerIndex extraction). Its `error`
 	 * marks a race whose second player could not be read.

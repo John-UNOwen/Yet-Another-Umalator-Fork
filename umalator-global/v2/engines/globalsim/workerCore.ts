@@ -88,6 +88,13 @@ export interface PreparedRaceInstance {
 	 */
 	run_compact_gated?(seed: number, gate: number, trackSkillId: string, secondPlayerIndex: number, distance: number): string;
 	/**
+	 * Fork entry: one incumbent race, a shared prefix pass and one resumed
+	 * record per variant. Absent on the gpu lane, so fork jobs stay on the CPU
+	 * lanes. `record` strings are byte-identical to run_compact for the same
+	 * variant and seed (fork-exactness.test.ts).
+	 */
+	run_fork_compact?(seed: number, gate: number, variantsJson: string, trackSkillId: string, secondPlayerIndex: number, distance: number): string;
+	/**
 	 * run_compact plus `field`: every runner's finishOrder and skillActivations,
 	 * in horse order (team-mode compare). Absent on older pkg builds and on the
 	 * sim-server lanes; the worker then falls back to run() + extractCompact.
@@ -204,11 +211,25 @@ export interface RunPart {
 	secondPlayerIndex?: number;
 	distance?: number;
 }
+/** One variant of a fork call: its whole wire skill list, not the changed skills. */
+export interface ForkVariant {
+	id: string;
+	skills: Array<{ skillId: string; level?: number }>;
+}
+/** A fork run: one incumbent preparation, one seed, K variants. */
+export interface ForkRun {
+	seed: number;
+	/** Gate the seed rides. The preparation is the gate-0 field. */
+	gate: number;
+	variants: ForkVariant[];
+}
 export interface RunMsg {
 	type: 'run'; jobId: string; setupKey?: string; seeds: number[]; mode: 'compact' | 'full'; parts?: RunPart[];
 	/** Per-seed gate for a gate-batched build. The setup's request is the
 	 *  gate-0 field, so one preparation serves every gate. */
 	gates?: number[];
+	/** A fork call. The setup's request is the incumbent field plus the wave's ghosts. */
+	fork?: ForkRun;
 	/** A pipelined job: prepare this setup inline, then run it, one reply in total. */
 	request?: Record<string, unknown>; trackSkillId?: string; secondPlayerIndex?: number; distance?: number;
 }
@@ -397,6 +418,21 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 				skillActivations: counts[i],
 			}));
 		}
+		// Q3 stage 1: the reply carries the tick fields only when the request
+		// asked for them with ghostSkills, so nothing changes without it.
+		if (Array.isArray(reply.ghostTicks)) rec.ghostTicks = reply.ghostTicks;
+		if (Array.isArray(reply.skillFirstFire)) rec.skillFirstFire = reply.skillFirstFire;
+		return rec;
+	}
+
+	/** Parse one compact record string from a fork reply. Never throws. */
+	function parseForkRecord(text: string, seed: number): any {
+		let rec: any;
+		try { rec = JSON.parse(text); } catch (e: any) {
+			return { seed, error: `fork compact record parse failed: ${String(e && e.message || e)}` };
+		}
+		if (!rec || typeof rec !== 'object') return { seed, error: 'fork compact record is not an object' };
+		if (typeof rec.seed !== 'number') rec.seed = seed;
 		return rec;
 	}
 
@@ -746,6 +782,65 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 		const records: (SeedCompactRecord | FullRunData)[] = [];
 		const t0 = nowMs();
 		const full = m.mode === 'full';
+		// Fork lane: the preparation is the incumbent's gate-0 field with the
+		// wave's ghosts, so one call answers the incumbent and every variant.
+		if (m.fork) {
+			const fork = m.fork;
+			const call = prep.race.run_fork_compact;
+			if (typeof call !== 'function' || full) {
+				deps.postMessage({ type: 'chunk', jobId: m.jobId, mode: m.mode, ok: false, dead: false, error: 'fork run needs the compact fork entry', processed: 0, records: [] });
+				return;
+			}
+			let text: string;
+			try {
+				text = call.call(prep.race, fork.seed, fork.gate, JSON.stringify(fork.variants), prep.trackSkillId ?? '', prep.secondPlayerIndex ?? -1, prep.distance ?? 0);
+			} catch (e: any) {
+				const msg = String(e && e.message || e);
+				if (isDeadlyError(msg)) {
+					prepared.delete(prep.setupKey);
+					deps.postMessage({ type: 'chunk', jobId: m.jobId, mode: m.mode, ok: false, dead: true, error: msg, processed: 0, records: [] });
+					return;
+				}
+				deps.postMessage({ type: 'chunk', jobId: m.jobId, mode: m.mode, ok: false, dead: false, error: `fork run failed: ${msg}`, processed: 0, records: [] });
+				return;
+			}
+			let reply: any;
+			try { reply = JSON.parse(text); } catch (e: any) {
+				deps.postMessage({ type: 'chunk', jobId: m.jobId, mode: m.mode, ok: false, dead: false, error: `fork reply parse failed: ${String(e && e.message || e)}`, processed: 0, records: [] });
+				return;
+			}
+			if (reply && typeof reply.forkFallback === 'string') {
+				records.push({ seed: fork.seed, forkFallback: reply.forkFallback });
+			} else if (reply && typeof reply === 'object') {
+				const groupRaces = typeof reply.races === 'number' && Number.isFinite(reply.races) ? reply.races : undefined;
+				if (typeof reply.incumbent === 'string' && reply.incumbent) {
+					const rec = parseForkRecord(reply.incumbent, fork.seed);
+					rec.forkRole = 'incumbent';
+					if (groupRaces != null) rec.forkGroupRaces = groupRaces;
+					records.push(rec);
+				}
+				const variants = Array.isArray(reply.variants) ? reply.variants : [];
+				for (const v of variants) {
+					const id = v && v.id != null ? String(v.id) : '';
+					const rec = typeof v?.record === 'string' && v.record
+						? parseForkRecord(v.record, fork.seed)
+						: { seed: fork.seed, error: `fork variant ${id} has no record` };
+					rec.forkRole = 'variant';
+					rec.forkId = id;
+					if (v?.copied === true) rec.copied = true;
+					if (typeof v?.forkTick === 'number') rec.forkTick = v.forkTick;
+					if (typeof v?.fallback === 'string' && v.fallback) rec.forkVariantFallback = v.fallback;
+					if (typeof v?.races === 'number') rec.forkVariantRaces = v.races;
+					if (groupRaces != null) rec.forkGroupRaces = groupRaces;
+					records.push(rec);
+				}
+			} else {
+				deps.postMessage({ type: 'chunk', jobId: m.jobId, mode: m.mode, ok: false, dead: false, error: 'fork reply is not an object', processed: 0, records: [] });
+				return;
+			}
+			deps.postMessage({ type: 'chunk', jobId: m.jobId, mode: m.mode, ok: true, records, runMs: nowMs() - t0 });
+			return;
+		}
 		const parts = m.parts && m.parts.length > 1 ? m.parts : null;
 		if (parts) {
 			// Multi-request seam: one call answers every part from one launch.

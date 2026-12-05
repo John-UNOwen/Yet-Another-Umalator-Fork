@@ -178,14 +178,16 @@ TypeScript config uses `"moduleResolution": "bundler"` and targets ES2018.
 ### Engine: GlobalSim only
 
 There is one simulation engine: **GlobalSim**, the Rust engine vendored at
-`vendor/GlobalSim` and pinned to commit `89c4c86` on the `engine/pipeline-pin` branch of
+`vendor/GlobalSim` and pinned to commit `1ece5b6` on the `engine/pipeline-pin` branch of
 this fork's engine fork, which builds on upstream `v77` (`27a4d13`). `vendor/GlobalSim/VERSION`
 names the upstream base (`v77`), not the pin. The branch adds one request flag,
-`pairedRandomStreams`, and requests without it reply byte-identical to `27a4d13`. It is
-compiled to wasm by the `globalsim-wasm/` crate and run in the browser by the worker in
-`umalator-global/v2/engines/globalsim/` (`globalsim.worker.ts` + `workerCore.ts`).
-[docs/globalsim-upgrade.md](docs/globalsim-upgrade.md) documents the branch and its acceptance
-numbers.
+`pairedRandomStreams`, and requests without it reply byte-identical to `27a4d13`. Past the
+previous pin (`89c4c86`) it carries what the optimizer races with: ghost skill would-fire
+ticks in the compact record, ghosts seated at their wire position, and the per-seed fork
+race entry (`run_fork_compact`). It is compiled to wasm by the `globalsim-wasm/` crate and
+run in the browser by the worker in `umalator-global/v2/engines/globalsim/`
+(`globalsim.worker.ts` + `workerCore.ts`). [docs/globalsim-upgrade.md](docs/globalsim-upgrade.md)
+documents the branch and its acceptance numbers.
 
 **Engine skill table.** `globalsim/skills.json` is the engine's validated v70 table plus
 `globalsim/skills-supplement.json`, merged by `tools/globalsim-coverage.mjs`, which also fails the

@@ -793,6 +793,8 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 				// Count mode's decisions must not read a batch that a failed job
 				// left short: every race the search asked for comes back first.
 				completeBatches: isCountEffort(effort),
+				// The Q3 fork is on exactly for a count effort.
+				effort,
 			});
 			evRef.current = ev;
 			// Open the branch session now. Its engine start takes about half a minute,

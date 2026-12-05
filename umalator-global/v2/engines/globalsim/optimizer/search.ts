@@ -804,8 +804,8 @@ async function runSingleScenario(
 		};
 		const r1 = Array.from({ length: cfg.screenRound1Seeds }, (_, i) => i);
 		await ev.ensure([
-			{ ns: NS_SEARCH, scenarioIdx: si, build: base, positions: r1 },
-			...[...adds.values()].map(b => ({ ns: NS_SEARCH, scenarioIdx: si, build: b, positions: r1 })),
+			{ ns: NS_SEARCH, scenarioIdx: si, build: base, positions: r1, incumbent: base },
+			...[...adds.values()].map(b => ({ ns: NS_SEARCH, scenarioIdx: si, build: b, positions: r1, incumbent: base })),
 		]);
 		adds.forEach((b, id) => measured(id, b));
 		let survivors = [...adds.keys()];
@@ -822,8 +822,8 @@ async function runSingleScenario(
 		if (survivors.length) {
 			const r2 = Array.from({ length: cfg.screenRound2Seeds }, (_, i) => i);
 			await ev.ensure([
-				{ ns: NS_SEARCH, scenarioIdx: si, build: base, positions: r2 },
-				...survivors.map(id => ({ ns: NS_SEARCH, scenarioIdx: si, build: adds.get(id)!, positions: r2 })),
+				{ ns: NS_SEARCH, scenarioIdx: si, build: base, positions: r2, incumbent: base },
+				...survivors.map(id => ({ ns: NS_SEARCH, scenarioIdx: si, build: adds.get(id)!, positions: r2, incumbent: base })),
 			]);
 			for (const id of survivors) measured(id, adds.get(id)!);
 		}
@@ -1174,8 +1174,8 @@ async function runSingleScenario(
 			for (;;) {
 				const pos = Array.from({ length: held }, (_, i) => i);
 				await sev.ensure([
-					{ ns: NS_SEARCH, scenarioIdx: si, build: X, positions: pos },
-					{ ns: NS_SEARCH, scenarioIdx: si, build: Y, positions: pos },
+					{ ns: NS_SEARCH, scenarioIdx: si, build: X, positions: pos, incumbent: X },
+					{ ns: NS_SEARCH, scenarioIdx: si, build: Y, positions: pos, incumbent: X },
 				]);
 				d = sev.paired(NS_SEARCH, si, Y, X, searchPick);
 				if (!d || held >= cfg.batchCap || ctrl.stopped()) break;
@@ -1301,8 +1301,8 @@ async function runSingleScenario(
 			for (;;) {
 				const pos = Array.from({ length: held }, (_, i) => i);
 				await sev.ensure([
-					{ ns: NS_SEARCH, scenarioIdx: si, build: better, positions: pos },
-					{ ns: NS_SEARCH, scenarioIdx: si, build: against, positions: pos },
+					{ ns: NS_SEARCH, scenarioIdx: si, build: better, positions: pos, incumbent: against },
+					{ ns: NS_SEARCH, scenarioIdx: si, build: against, positions: pos, incumbent: against },
 				]);
 				d = sev.paired(NS_SEARCH, si, better, against, searchPick);
 				if (!d || held >= cfg.batchCap || ctrl.stopped()) break;
