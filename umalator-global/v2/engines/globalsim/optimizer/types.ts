@@ -287,14 +287,20 @@ export interface TimeAsRacesRunInfo {
 /** One wall check on a converted run (Phase 4 iteration 2). */
 export interface TimeAsRacesRepricing {
 	/** What asked for the check: the end of the first counted restart, the end
-	 *  of a later one, or a climb that projected past the wall. */
-	trigger: 'first-restart' | 'restart-end' | 'wall-guard';
+	 *  of a later one, a climb that projected past the wall, or a converted
+	 *  Quick's polish (which samples its own, shorter window). */
+	trigger: 'first-restart' | 'restart-end' | 'wall-guard' | 'polish';
 	/** The budget moved toward the target wall: down from an overrun, or up
 	 *  from a finish that would leave the wall unused. */
 	direction: 'shrink' | 'grow';
 	atMs: number;
 	races: number;
+	/** The rate the check sampled, in evaluations per second. */
 	ratePerSecond: number;
+	/** The rate the projection used when it differs from the sample: a
+	 *  converted Quick's climb-lane sample is priced at the polish's share of
+	 *  it, measured because the polish and the tail run slower than the climb. */
+	pricedRatePerSecond?: number;
 	/** Finish projected at the budget before the check. */
 	projectedFinishMs: number;
 	fromBudget: number;

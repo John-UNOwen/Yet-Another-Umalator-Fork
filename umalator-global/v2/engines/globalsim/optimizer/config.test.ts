@@ -85,17 +85,18 @@ test('count presets are the timed ones plus a race budget and fixed verify seeds
 	t.end();
 });
 
-test('the Q3 fork is on exactly for a count effort', t => {
+test('the Q3 fork is on for a count effort or a converted timed run', t => {
 	try {
 		t.equal(forkRacesEnabled(STANDARD_COUNT), true, 'Standard count: on');
 		t.equal(forkRacesEnabled(QUICK_COUNT), true, 'Quick count: on');
 		t.equal(forkRacesEnabled(STANDARD), true, 'Standard timed: on, it prices its limit in races');
-		t.equal(forkRacesEnabled(effortConfig('quick')), false, 'Quick timed: off, it keeps the timed schedule');
+		t.equal(forkRacesEnabled(effortConfig('quick')), true, 'Quick timed: on, it prices its limit in races');
+		t.equal(forkRacesEnabled(effortConfig('thorough')), true, 'Thorough timed: on, it prices its limit in races');
 		t.equal(forkRacesEnabled(UNTIL_STOPPED), false, 'Until stopped: off');
 		t.equal(forkRacesEnabled({ ...STANDARD, timeBudgetMs: Infinity }), false, 'no race budget: off even without a clock');
 		t.equal(forkRacesEnabled(undefined), false, 'no effort: off');
 		(globalThis as any).OPT_FORK = true;
-		t.equal(forkRacesEnabled(effortConfig('quick')), true, 'OPT_FORK=true turns a timed run on');
+		t.equal(forkRacesEnabled(effortConfig('custom')), true, 'OPT_FORK=true turns a timed run that would not convert on');
 		(globalThis as any).OPT_FORK = false;
 		t.equal(forkRacesEnabled(STANDARD_COUNT), false, 'OPT_FORK=false turns a count run off');
 		(globalThis as any).OPT_FORK = undefined;
@@ -200,27 +201,27 @@ test('the Timed / Fixed work choice defaults to Timed on a missing or bad value'
 	t.end();
 });
 
-test('the worth races default to 500 and read back only a count inside the limits', t => {
+test('the worth races default to 200 and read back only a count inside the limits', t => {
 	class MemStore {
 		private m = new Map<string, string>();
 		getItem(k: string) { return this.m.has(k) ? this.m.get(k)! : null; }
 		setItem(k: string, v: string) { this.m.set(k, v); }
 	}
 	const store = new MemStore();
-	t.equal(DEFAULT_WORTH_RACES, 500, 'the default is 500 races');
-	t.equal(loadWorthRaces(store), 500, 'nothing stored');
-	t.equal(loadWorthRaces(undefined as never), 500, 'no localStorage');
-	t.equal(parseWorthRaces(undefined), 500, 'undefined');
-	t.equal(parseWorthRaces(null), 500, 'null');
-	t.equal(parseWorthRaces(''), 500, 'empty string');
-	t.equal(parseWorthRaces('  '), 500, 'blank text');
-	t.equal(parseWorthRaces('abc'), 500, 'text that is not a number');
-	t.equal(parseWorthRaces('{"races":700}'), 500, 'a JSON blob');
-	t.equal(parseWorthRaces('49'), 500, 'under the 50 floor');
-	t.equal(parseWorthRaces('5001'), 500, 'over the 5,000 ceiling');
+	t.equal(DEFAULT_WORTH_RACES, 200, 'the default is 200 races');
+	t.equal(loadWorthRaces(store), 200, 'nothing stored');
+	t.equal(loadWorthRaces(undefined as never), 200, 'no localStorage');
+	t.equal(parseWorthRaces(undefined), 200, 'undefined');
+	t.equal(parseWorthRaces(null), 200, 'null');
+	t.equal(parseWorthRaces(''), 200, 'empty string');
+	t.equal(parseWorthRaces('  '), 200, 'blank text');
+	t.equal(parseWorthRaces('abc'), 200, 'text that is not a number');
+	t.equal(parseWorthRaces('{"races":700}'), 200, 'a JSON blob');
+	t.equal(parseWorthRaces('49'), 200, 'under the 50 floor');
+	t.equal(parseWorthRaces('5001'), 200, 'over the 5,000 ceiling');
 	t.equal(parseWorthRaces('50'), 50, 'the floor itself');
 	t.equal(parseWorthRaces('5000'), 5000, 'the ceiling itself');
-	t.equal(parseWorthRaces('200'), 200, 'the Fast pick');
+	t.equal(parseWorthRaces('200'), 200, 'the default count');
 	t.equal(parseWorthRaces('700'), 700, 'a typed count inside the limits');
 	saveWorthRaces(1000, store);
 	t.equal(store.getItem(WORTH_RACES_STORAGE_KEY), '1000', 'saved under the worth key');
@@ -233,7 +234,7 @@ test('the worth races default to 500 and read back only a count inside the limit
 		getItem: () => { throw new Error('storage denied'); },
 		setItem: () => { throw new Error('storage denied'); },
 	};
-	t.equal(loadWorthRaces(bad), 500, 'a throwing store reads as 500');
+	t.equal(loadWorthRaces(bad), 200, 'a throwing store reads as 200');
 	saveWorthRaces(200, bad);
 	t.pass('a throwing store takes the write silently');
 	t.end();

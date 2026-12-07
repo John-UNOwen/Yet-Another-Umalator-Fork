@@ -16,7 +16,7 @@ import {
 	EffortConfig, isCountEffort, KAPPA, KICKS_PER_VISIT, kickLevelOf, kickSizeRange, LAMBDA_MAXIMIN, PRUNE_KAPPA, SEQ_ADOPT_Z,
 	SURROGATE_MIN_FIT, SURROGATE_MIN_R2, SURROGATE_PAIR_CAP, SURROGATE_PAIR_MIN_COOC, SURROGATE_REFIT_EVERY, timeAsRacesRequested,
 } from './config';
-import { projectRaceBudget, repriceForWall, TimeAsRacesPreset, timeAsRacesPlan, WALL_MIN_SAMPLE_MS, WALL_MIN_SAMPLE_RACES } from './timeAsRaces';
+import { POLISH_WALL_MIN_SAMPLE_MS, POLISH_WALL_MIN_SAMPLE_RACES, POLISH_WALL_TOLERANCE, projectRaceBudget, quickPolishFund, quickPolishOn, quickPolishPricedRate, quickPolishReserveRaces, repriceForWall, TimeAsRacesPreset, timeAsRacesPlan, WALL_MIN_SAMPLE_MS, WALL_MIN_SAMPLE_RACES } from './timeAsRaces';
 import { BuildRefLite, calibrateNoise, objectiveOf, pairedOf, PairedDiff, SearchEvaluator, SEED_LIST_SIZE, statsOf } from './evaluator';
 import { NS_SEARCH, NS_VERIFY } from './cache';
 import { currentGpuFit, gpuOpenCostMs } from '../pool';
@@ -434,6 +434,10 @@ async function runSingleScenario(
 	let convertRaces = 0;
 	/** Climb-lane rate of the last counted restart, in evaluations per second. */
 	let lastClimbRate = 0;
+	/** `OPT_QUICK_POLISH`: races a converted Quick's climb holds back for the
+	 *  timed schedule's final polish. 0 when the flag is off or the run is not a
+	 *  converted Quick. */
+	let quickPolishReserved = 0;
 	/** Every wall reprice, in order, reported on the result. */
 	const repricingEvents: TimeAsRacesRepricing[] = [];
 	const t0 = Date.now();
@@ -500,6 +504,7 @@ async function runSingleScenario(
 		converted = true;
 		convertAt = Date.now();
 		convertRaces = races;
+		if (quickPolishOn() && cfg.preset === 'quick') quickPolishReserved = quickPolishReserveRaces(climbRacesFor(cfg.climbRaces));
 		hardStopAt = t0 + timeLimitMs * asRaces.hardStopFactor;
 		finalPolish = false;
 		searchEnd = Infinity;
@@ -513,7 +518,7 @@ async function runSingleScenario(
 	const wallTailRaces = (): number => {
 		if (!asRaces) return 0;
 		const tailSeeds = (cfg.shortlistSize ?? 5) + (input.current ? 1 : 0);
-		return tailSeeds * cfg.gSeedsCap + asRaces.worthRaces;
+		return tailSeeds * cfg.gSeedsCap + (asRaces.wallWorthRaces ?? asRaces.worthRaces);
 	};
 	/**
 	 * Price the rest of the run from the measured climb rate: shrink the fixed
@@ -529,10 +534,18 @@ async function runSingleScenario(
 		if (!converted || !asRacesInfo || !(ratePerSecond > 0)) return false;
 		const now = Date.now();
 		const races = ev.racesRun() - races0;
+		// At a restart end the races left are the polish's, which runs at
+		// QUICK_POLISH_RATE_SHARE of this sample. Inside a climb the sample is
+		// the rate the rest runs at, the polish's included.
+		const pricedRate = canGrow && quickPolishReserved > 0 ? quickPolishPricedRate(ratePerSecond) : ratePerSecond;
+		// The polish's short sample projects a full budget at the rate it saw,
+		// and a polish that settles early finishes well under that. Every check
+		// that prices the polish acts wider, still inside the limit's slack.
+		const tolerance = quickPolishReserved > 0 ? Math.max(asRaces!.wallTolerance, POLISH_WALL_TOLERANCE) : asRaces!.wallTolerance;
 		const r = repriceForWall({
 			limitMs: timeLimitMs, elapsedMs: now - t0, racesUsed: races, budget: budgetRaces,
-			tailRaces: wallTailRaces(), ratePerSecond,
-			tolerance: asRaces!.wallTolerance, target: asRaces!.wallTarget,
+			tailRaces: wallTailRaces(), ratePerSecond: pricedRate,
+			tolerance, target: asRaces!.wallTarget,
 			roundTo: 1000, minRemainingRaces: asRaces!.wallMinRemainingRaces,
 			growBelow: canGrow ? asRaces!.wallGrowBelow : 0,
 			maxBudget: canGrow ? asRacesInfo.budget * asRaces!.wallGrowthCap : budgetRaces,
@@ -547,14 +560,16 @@ async function runSingleScenario(
 		if (repricingEvents.length < 64) {
 			repricingEvents.push({
 				trigger, direction: r.grew ? 'grow' : 'shrink', atMs: now - t0, races, ratePerSecond,
+				...(pricedRate !== ratePerSecond ? { pricedRatePerSecond: pricedRate } : {}),
 				projectedFinishMs: r.projectedFinishMs, fromBudget: from, toBudget: budgetRaces,
 				tailRaces: wallTailRaces(), ended: r.ended,
 			});
 		}
+		const rateNote = pricedRate !== ratePerSecond ? ` (polish ${Math.round(pricedRate).toLocaleString()}/s)` : '';
 		dbg('wall guard', trigger, r.grew ? 'grow' : 'shrink', 'at', now - t0, 'ms', from, '->', budgetRaces, 'races, project', Math.round(r.projectedFinishMs), 'ms');
 		emit('local', r.ended
-			? `wall guard: ${Math.round(ratePerSecond).toLocaleString()}/s projects ${(r.projectedFinishMs / 1000).toFixed(0)} s, search ends and Stage G runs`
-			: `wall guard: ${Math.round(ratePerSecond).toLocaleString()}/s projects ${(r.projectedFinishMs / 1000).toFixed(0)} s, budget ${from.toLocaleString()} to ${budgetRaces.toLocaleString()} races`);
+			? `wall guard: ${Math.round(ratePerSecond).toLocaleString()}/s${rateNote} projects ${(r.projectedFinishMs / 1000).toFixed(0)} s, search ends and Stage G runs`
+			: `wall guard: ${Math.round(ratePerSecond).toLocaleString()}/s${rateNote} projects ${(r.projectedFinishMs / 1000).toFixed(0)} s, budget ${from.toLocaleString()} to ${budgetRaces.toLocaleString()} races`);
 		return budgetRaces <= races;
 	};
 	/** A climb-lane or post-conversion rate for the reprice after a restart. */
@@ -663,8 +678,8 @@ async function runSingleScenario(
 	const endless = !Number.isFinite(cfg.timeBudgetMs) && !Number.isFinite(cfg.kicks); // Until stopped
 	const race = (input.climb ?? 'race') === 'race';
 	// Declared before Stage B because the race conversion there replaces them.
-	// The count schedule has no clock, so a converted run has no final polish
-	// slot and no restart slices.
+	// A converted run has no clock, so the timed final-polish flag and the
+	// restart slices are off. A converted Quick queues its polish separately.
 	let finalPolish = race && Number.isFinite(cfg.timeBudgetMs) && Number.isFinite(cfg.kicks);
 	let searchEnd = t0 + cfg.timeBudgetMs;
 	let restartsEnd = finalPolish ? t0 + cfg.timeBudgetMs * (1 - CLIMB_POLISH_SHARE) : searchEnd;
@@ -1447,19 +1462,44 @@ async function runSingleScenario(
 		// candidates at 50 seeds each while realistic N1s run 1,000–5,000, so
 		// every round was cut mid-screen and the peak could never certify. The
 		// preset time budget still bounds the run.
-		let climbBudget = climbRacesFor(cfg.climbRaces);
+
+		// A converted Quick's climb leaves the polish's reserve unspent. The
+		// timed polish and every other run keep their whole budget.
+		let climbBudget = Math.max(0, climbRacesFor(cfg.climbRaces) - (isPolish ? 0 : quickPolishReserved));
+		// The converted polish runs on the reserve plus the reprice growth, read
+		// here because the restart-end check has already grown the budget.
+		if (isPolish && converted && quickPolishReserved > 0 && asRacesInfo && asRaces) {
+			climbBudget = quickPolishFund({
+				reserve: quickPolishReserved, firstBudget: asRacesInfo.budget,
+				budget: budgetRaces, racesUsed: sev.racesRun() - races0,
+			}).races;
+		}
 		const restartRaces0 = sev.racesRun();
-		// A converted run's wall is checked inside the climb too: the first
-		// restart can otherwise spend the whole budget before any boundary sees
-		// the wall. The sample starts at the climb, past the cheap Stage D.
+		// A converted Quick's climb stops where the polish's reserve begins: its
+		// own climbRaces budget is raised to two full N1 screens on a real pool,
+		// so the run budget is the part that has room to hold back.
+		const climbStopAt = converted && !isPolish && quickPolishReserved > 0
+			? Math.max(0, budgetRaces - quickPolishReserved)
+			: Infinity;
+		// A converted run's wall is checked inside the climb too, so the first
+		// restart cannot spend the whole budget before a boundary sees it. The
+		// polish reads a shorter window, when it still has races to give back.
 		const climbOut = (): boolean => {
 			if (ctrl.stopped() || overBudget()) return true;
 			if (converted) {
 				const races = sev.racesRun() - climbRaces0;
 				const ms = Date.now() - climbAt;
-				if (races >= WALL_MIN_SAMPLE_RACES && ms >= WALL_MIN_SAMPLE_MS && wallGuard('wall-guard', (races / ms) * 1000, false)) return true;
+				const minRaces = isPolish ? POLISH_WALL_MIN_SAMPLE_RACES : WALL_MIN_SAMPLE_RACES;
+				const minMs = isPolish ? POLISH_WALL_MIN_SAMPLE_MS : WALL_MIN_SAMPLE_MS;
+				if (races >= minRaces && ms >= minMs) {
+					if (wallGuard(isPolish ? 'polish' : 'wall-guard', (races / ms) * 1000, false)) return true;
+					// A shrink inside the polish also caps the polish's own race
+					// budget, so its later waves size to the wall the guard set.
+					if (isPolish) climbBudget = Math.min(climbBudget, races + Math.max(0, budgetRaces - (sev.racesRun() - races0)));
+				}
 			}
-			return (!converted && Date.now() > clock.deadline) || sev.racesRun() - climbRaces0 >= climbBudget;
+			return (!converted && Date.now() > clock.deadline) || sev.racesRun() - climbRaces0 >= climbBudget
+				|| sev.racesRun() - races0 >= climbStopAt;
 		};
 
 		/** Races this restart's climb may still run: its race budget, and the
@@ -1900,8 +1940,8 @@ async function runSingleScenario(
 		}
 		// Plan the rest of the run on the climb-lane rate: the first restart's
 		// check is what this iteration exists for, later ones catch a falling
-		// rate.
-		if (converted && !ctrl.stopped()) wallGuard(s === 0 ? 'first-restart' : 'restart-end', restartRate(), true);
+		// rate. The polish is the last slot, so nothing follows to price.
+		if (converted && !isPolish && !ctrl.stopped()) wallGuard(s === 0 ? 'first-restart' : 'restart-end', restartRate(), true);
 		// Until stopped: the pass is over, so queue its peaks for another pass.
 		// A pass that ran no new races found nothing left to try (every move is
 		// cached), so the search ends there and Stage G takes over.
@@ -1925,6 +1965,23 @@ async function runSingleScenario(
 				passOf.push(0);
 				startCount = startBuilds.length;
 				dbg('final polish queued from', b.id || '(base)');
+			}
+		}
+		// A converted Quick queues the same polish (`OPT_QUICK_POLISH`), funded by
+		// its climb reserve and the reprice growth. Under the guard's minimum
+		// room it is not worth a slot, so Stage G goes ahead.
+		if (quickPolishReserved > 0 && asRaces && polishIdx < 0 && s === startBuilds.length - 1 && !ctrl.stopped() && !overBudget()) {
+			const b = bestEnd();
+			const fund = quickPolishFund({
+				reserve: quickPolishReserved, firstBudget: asRacesInfo?.budget ?? budgetRaces,
+				budget: budgetRaces, racesUsed: ev.racesRun() - races0,
+			});
+			if (b && fund.races >= asRaces.wallMinRemainingRaces) {
+				polishIdx = startBuilds.length;
+				startBuilds.push(b);
+				passOf.push(0);
+				startCount = startBuilds.length;
+				dbg('final polish queued from', b.id || '(base)', 'on', fund.races, 'races');
 			}
 		}
 	}

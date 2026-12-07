@@ -33,7 +33,7 @@
  */
 
 import type { AggregationKind, EffortMode, EffortPreset, ObjectiveKind } from './types';
-import { timeAsRacesOn } from './timeAsRaces';
+import { countDMaxIters, timeAsRacesOn } from './timeAsRaces';
 
 export interface EffortConfig {
 	preset: EffortPreset;
@@ -268,9 +268,9 @@ export function isCountEffort(cfg: EffortConfig): boolean {
 export const TIME_AS_RACES_PRESETS: readonly EffortPreset[] = ['quick', 'standard', 'thorough'];
 
 /** `OPT_TIME_AS_RACES`: a timed preset switches to its count schedule once the
- *  run has measured its own rate (timeAsRaces.ts), by default for Standard
- *  only. False for a count effort, a Custom or Until stopped preset, and a
- *  timed preset that already carries a race budget. */
+ *  run has measured its own rate (timeAsRaces.ts), by default for Quick,
+ *  Standard and Thorough. False for a count effort, a Custom or Until stopped
+ *  preset, and a timed preset that already carries a race budget. */
 export function timeAsRacesRequested(cfg?: EffortConfig): boolean {
 	if (!cfg || !TIME_AS_RACES_PRESETS.includes(cfg.preset)) return false;
 	if (!(Number.isFinite(cfg.timeBudgetMs) && !Number.isFinite(cfg.raceBudget ?? Infinity))) return false;
@@ -280,13 +280,15 @@ export function timeAsRacesRequested(cfg?: EffortConfig): boolean {
 /** The count schedule for a timed preset at `raceBudget` races: no clock,
  *  sequential restarts, and the count preset's verification seeds unless the
  *  user set their own (applyTuning runs after effortConfig). Every other field,
- *  climbRaces included, stays the timed preset's, as the count presets do. */
+ *  climbRaces included, stays the timed preset's, and a converted Quick's Stage
+ *  D depth is the one exception: its second round rides its own flag. */
 export function countSchedule(cfg: EffortConfig, raceBudget: number): EffortConfig {
 	const timed = effortConfig(cfg.preset);
 	const counter = effortConfig(cfg.preset, DEFAULT_CUSTOM, 'count');
 	const userSeeds = cfg.gSeedsMin !== timed.gSeedsMin || cfg.gSeedsCap !== timed.gSeedsCap;
 	return {
-		...cfg, timeBudgetMs: Infinity, raceBudget, concurrentRestarts: false,
+		...cfg, dMaxIters: countDMaxIters(cfg.preset, cfg.dMaxIters),
+		timeBudgetMs: Infinity, raceBudget, concurrentRestarts: false,
 		gSeedsMin: userSeeds ? cfg.gSeedsMin : counter.gSeedsMin,
 		gSeedsCap: userSeeds ? cfg.gSeedsCap : counter.gSeedsCap,
 	};
@@ -322,7 +324,7 @@ export function saveEffortMode(mode: EffortMode, store?: Pick<Storage, 'setItem'
 export const WORTH_RACES_STORAGE_KEY = 'umalator_v2_optimizer_worth_races';
 
 /** Races each worth number rests on when the user has not picked a count. */
-export const DEFAULT_WORTH_RACES = 500;
+export const DEFAULT_WORTH_RACES = 200;
 
 /** A stored worth count, or DEFAULT_WORTH_RACES when it is missing, not a number or
  *  outside TUNING_LIMITS. The default is clamped too, so a moved limit cannot leave

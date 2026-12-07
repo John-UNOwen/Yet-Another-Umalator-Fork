@@ -279,8 +279,8 @@ const PRESETS: { value: EffortPreset; label: string }[] = [
 const presetLabel = (p: EffortPreset): string => PRESETS.find((x) => x.value === p)?.label ?? p;
 /** Quick picks beside the worth box: the count, what it costs, and what it buys. */
 const WORTH_PICKS: { value: number; label: string; title: string }[] = [
-	{ value: 200, label: 'Fast 200', title: 'Fewer races, so each per-skill number is looser' },
-	{ value: DEFAULT_WORTH_RACES, label: 'Default 500', title: 'What the pane starts on' },
+	{ value: DEFAULT_WORTH_RACES, label: `Default ${DEFAULT_WORTH_RACES}`, title: 'What the pane starts on' },
+	{ value: 500, label: 'Balanced 500', title: 'A middle count, for a tighter per-skill number at more races' },
 	{ value: 1_000, label: 'Precise 1,000', title: 'More races, so each per-skill number is tighter, and the run takes longer' },
 ];
 /** Custom and Until stopped are time presets only: count mode names the three
