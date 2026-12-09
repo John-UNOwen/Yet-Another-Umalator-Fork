@@ -112,13 +112,27 @@ jobs:
         if: steps.cache-wasm-pack.outputs.cache-hit != 'true'
         run: cargo install wasm-pack --version 0.15.1 --locked
 
+      # minicov's runtime builds with the default (stable) toolchain, so it needs wasm32 too.
       - name: Add wasm32 target
         run: rustup target add wasm32-unknown-unknown
 
+      # PGO build: pin nightly-2026-12-09. rustup dates toolchains by dist
+      # build date, and this dist carries rustc 3839a756d (LLVM 23.1.7).
+      # Ubuntu's clang and lld build minicov's C runtime (its build.rs calls clang).
+      - name: Install PGO toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld
+          rustup toolchain install nightly-2026-12-09 --profile minimal \
+            --target wasm32-unknown-unknown --component llvm-tools-preview
+
+      # The PGO build trains on the engine's skill table, so it must exist first.
+      - name: Build engine skill table
+        run: node tools/globalsim-coverage.mjs --out globalsim/skills.json
+
       # The pkg/ the acceptance suites (compare/chart/skilldata) load in node.
-      - name: wasm-pack build
-        working-directory: globalsim-wasm
-        run: wasm-pack build --target web --release --out-dir pkg
+      - name: Build PGO wasm
+        run: node tools/build-wasm-pgo.mjs --toolchain nightly-2026-12-09
 
       # native_ref: the native twin the parity harness + goldens capture use.
       - name: Build native_ref
@@ -216,8 +230,9 @@ jobs:
           node-version: 22
           cache: npm
 
-      # evaluator.test.ts runs the real engine through the wasm pkg, so this
-      # job builds it the same way wasm-parity does (same caches).
+      # evaluator.test.ts runs the real engine through the wasm pkg. This job
+      # keeps the plain stable build: it needs a working pkg, not PGO codegen,
+      # so the nightly, clang and training steps would only add time.
       - uses: actions/cache@v4
         with:
           path: |

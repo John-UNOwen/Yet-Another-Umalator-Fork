@@ -54,6 +54,7 @@
     "build:globalsim-native-v3": "node tools/build-native.mjs --target-cpu=x86-64-v3",
     "build:globalsim-native-plain-v3": "node tools/build-native.mjs --target-cpu=x86-64-v3 --out globalsim-native/pgo/build/plain-v3.node",
     "build:globalsim-native-pgo": "node tools/build-native-pgo.mjs",
+    "build:globalsim-wasm-pgo": "node tools/build-wasm-pgo.mjs",
     "build:globalsim-native-pgo-v3": "node tools/build-native-pgo.mjs --target-cpu=x86-64-v3",
     "build:globalsim-native-gpu-pgo": "node tools/build-native-pgo.mjs --features gpu",
     "pgo:workload": "node globalsim-native/pgo/gen-workload.mjs",

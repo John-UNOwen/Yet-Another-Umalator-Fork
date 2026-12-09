@@ -939,9 +939,12 @@ The old v1 scheme (hand-edited `?v=YYYYMMDD[x]` version queries on `bundle.js`,
 
 **Workflow**: `.github/workflows/pages.yml`, on push to `master` or manual dispatch.
 
-- Builds the wasm (`wasm-pack 0.15.1`, `--target web`), the Vite app, and the
-  runtime assets, then assembles `_site` = `umalator-global/v2/dist/.` + `icons/` + `ocr/` +
-  `globalsim/` + `og-image-v2.png` + `.nojekyll`.
+- Builds the wasm with PGO (`tools/build-wasm-pgo.mjs` on pinned nightly
+  `nightly-2026-12-09`, with Ubuntu's clang and lld and `llvm-tools-preview`),
+  the Vite app, and the runtime assets, then assembles `_site` =
+  `umalator-global/v2/dist/.` + `icons/` + `ocr/` + `globalsim/` +
+  `og-image-v2.png` + `.nojekyll`. The engine skill table
+  (`globalsim/skills.json`) is built before the wasm build, which trains on it.
 - `CC_BASE_PATH=/${{ github.event.repository.name }}` sets the asset prefix from the repo name,
   so a rename or a root-domain deploy needs no code change (`CC_BASE_PATH=''` = site root).
 - Cloudflare-only features build inert: `OCR_PROXY_URL` and `TURNSTILE_SITEKEY` are unset.
@@ -950,7 +953,7 @@ The old v1 scheme (hand-edited `?v=YYYYMMDD[x]` version queries on `bundle.js`,
   empty, so the feedback drawer is hidden.
 
 `ci.yml` runs on push and pull request: the engine's own `cargo test`, the wasm-vs-native byte
-parity check, the GlobalSim suites (compact-record parity and the full-spurt judge included),
+parity check on the PGO wasm build, the GlobalSim suites (compact-record parity and the full-spurt judge included),
 `test:optimizer`, and the career import, skill hints, team presets, lane plan, skill drift, mechanics and base-path suites.
 It does not run `test:optimizer:slow` or `test:roster`. `uma-skill-tools`' own `npm test` runs in
 `sync-upstream-data.yml`, not here.

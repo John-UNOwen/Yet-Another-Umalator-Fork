@@ -12,6 +12,7 @@ node_modules/
 /simulator.worker.js
 /globalsim-wasm/target/
 /globalsim-wasm/pkg/
+/globalsim-wasm/pgo/profile/
 /globalsim-wasm/test/out/
 # The Pages artifact pages.yml assembles, when its steps are replayed locally.
 /_site/

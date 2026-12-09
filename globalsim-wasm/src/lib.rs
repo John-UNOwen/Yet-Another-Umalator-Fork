@@ -31,6 +31,17 @@ pub fn set_skill_table(json: &str) -> Result<(), String> {
     globalsim::register_skill_table(json)
 }
 
+/// Raw LLVM profile bytes for a training run. Only built with
+/// `pgo-instrument`, and called once after the last race: the counters cover
+/// every race the wasm instance ran.
+#[cfg(feature = "pgo-instrument")]
+#[wasm_bindgen]
+pub fn pgo_dump() -> Vec<u8> {
+    let mut data = Vec::new();
+    unsafe { minicov::capture_coverage(&mut data).expect("profile dump failed") };
+    data
+}
+
 fn panic_text(payload: &dyn Any) -> String {
     if let Some(text) = payload.downcast_ref::<String>() {
         format!("engine panic: {text}")
