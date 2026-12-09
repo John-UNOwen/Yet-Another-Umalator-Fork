@@ -8,8 +8,36 @@ in globalsim-wasm, used unmodified, and engine panics become JS Errors.
 Build from the repo root (needs Rust 1.100+ and MSVC. napi 3 loads the N-API
 symbols at runtime, so no node.lib is needed):
 
-    cargo build --release --manifest-path globalsim-native/Cargo.toml
-    copy globalsim-native\target\release\globalsim_native.dll globalsim-native\globalsim_native.node
+    npm run build:globalsim-native        # portable
+    npm run build:globalsim-native-v3     # -C target-cpu=x86-64-v3
+
+Both scripts copy the DLL to globalsim-native/globalsim_native.node.
+
+## Profile-guided build
+
+    npm run build:globalsim-native-pgo
+    npm run build:globalsim-native-pgo-v3   # same CPU flag as the v3 plain build
+
+The script builds an instrumented addon, runs the committed training set
+(`pgo/workload.train.json`, 32 requests and 152 seed-races) through the real
+addon API in Node, merges the LLVM profiles and rebuilds with `-Cprofile-use`.
+It takes about two minutes on 20 logical cores. `pgo/profile/stamp.json` records
+the engine, wrapper, addon, rustc, Node and workload hashes. The profile is not
+committed: it binds to the rustc LLVM version and to those sources.
+`--reuse-profile` rebuilds from the stored profile and refuses when a hash moved.
+Retrain with the normal command after an engine, wrapper or addon change, a Rust
+or LLVM upgrade, or a workload change. Training needs `globalsim/skills.json`,
+the merged table. Generate it with
+`node tools/globalsim-coverage.mjs --out globalsim/skills.json` when it is missing.
+
+Regenerate the workload after editing the app presets or the merged skill table:
+
+    npm run pgo:workload
+
+`globalsim-native/pgo/compare-addon.mjs` byte-compares two addon builds over the
+held-out cases and a 20,000 seed-race sweep. `globalsim-native/pgo/bench-addon.mjs`
+runs interleaved ABBA timing on the trained and held-out 9-runner, CM, 18-runner
+and fork workloads. Both take `--plain` and `--pgo` addon paths.
 
 Test both backends (byte-compares run_compact output over seeds 1..100, then
 times 1000 races each):
@@ -56,6 +84,7 @@ with `node tools/setup-gpu-lane.mjs`
 ([Enable the GPU lane](../README.md#enable-the-gpu-lane) in the repo README).
 
     npm run build:globalsim-native-gpu    # cargo build --features gpu + copy
+    npm run build:globalsim-native-gpu-pgo  # profile-guided, finds the oneAPI LIB itself
 
 Enable per session: NATIVE_ENGINE=gpu (the sim server's gpu backend), or start
 with SIM_SERVER_BACKENDS=wasm,gpu to rotate. Acceptance:
