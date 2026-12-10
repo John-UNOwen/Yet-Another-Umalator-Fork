@@ -81,7 +81,9 @@ export function VelocityOverlay({
 		// X axis at bottom
 		g.append('g')
 			.attr('transform', `translate(${xOffset},${height + 5})`)
-			.call(d3.axisBottom(x));
+			.call(d3.axisBottom(x))
+			// The course-length label sits on the chart's right edge, so it ends there.
+			.call((ax) => ax.select('.tick:last-of-type text').attr('text-anchor', 'end'));
 		// Y axis at left
 		g.append('g')
 			.attr('transform', `translate(${xOffset},4)`)
@@ -195,7 +197,7 @@ export function VelocityOverlay({
 						)
 					))}
 			</g>
-			<g ref={axesRef} />
+			<g ref={axesRef} class="v2-track-axes" />
 		</Fragment>
 	);
 }

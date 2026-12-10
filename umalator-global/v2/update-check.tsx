@@ -96,7 +96,7 @@ export function UpdateBanner({ visible, busy, onDismiss }: UpdateBannerProps) {
 	// A body child, so no stacking context in the page can draw over it.
 	return createPortal(
 		<div class="v2-update-banner" role="status" aria-live="polite">
-			<RefreshCw size={16} class="v2-update-banner-icon" aria-hidden="true" />
+			<RefreshCw size={16} className="v2-update-banner-icon" aria-hidden="true" />
 			<div class="v2-update-banner-text">
 				<strong>A new version is available</strong>
 				<span>

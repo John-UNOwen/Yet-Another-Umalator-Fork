@@ -45,7 +45,7 @@ async function loadPkg(dir) {
   const url = pathToFileURL(path.join(dir, 'globalsim_wasm.js')).href + `?pkg=${instanceId++}`;
   const mod = await import(url);
   const init = mod.default ?? mod.init;
-  await init(fs.readFileSync(path.join(dir, 'globalsim_wasm_bg.wasm')));
+  await init({ module_or_path: fs.readFileSync(path.join(dir, 'globalsim_wasm_bg.wasm')) });
   mod.set_skill_table(table);
   return mod;
 }

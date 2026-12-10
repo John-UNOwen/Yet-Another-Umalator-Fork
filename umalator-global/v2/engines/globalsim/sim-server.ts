@@ -193,7 +193,7 @@ function childMain(): void {
 			const dynImport = new Function('u', 'return import(u)') as (u: string) => Promise<any>;
 			const mod = await dynImport(pathToFileURL(path.join(WASM_PKG, 'globalsim_wasm.js')).href);
 			const init = mod.default ?? mod.init;
-			await init(fs.readFileSync(path.join(WASM_PKG, 'globalsim_wasm_bg.wasm')));
+			await init({ module_or_path: fs.readFileSync(path.join(WASM_PKG, 'globalsim_wasm_bg.wasm')) });
 			return {
 				register_geometry: (id: number, t: string) => mod.register_geometry(id, t),
 				PreparedRace: mod.PreparedRace,

@@ -858,11 +858,11 @@ export function SkillPickerModal({ isOpen, onClose, onSelect, selectedSkills, hi
 
 	const modal = (
 		<div class="v2-skill-picker-overlay" {...backdrop}>
-			<div class="v2-skill-picker-modal" onClick={e => e.stopPropagation()}>
+			<div class="v2-skill-picker-modal" role="dialog" aria-modal="true" aria-label="Add a skill" onClick={e => e.stopPropagation()}>
 				{/* Search header */}
 				<div class="v2-skill-picker-header">
 					<div class="v2-skill-picker-search">
-						<Search size={16} class="v2-skill-picker-search-icon" />
+						<Search size={16} className="v2-skill-picker-search-icon" />
 						<input
 							ref={inputRef}
 							type="text"

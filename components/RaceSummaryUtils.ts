@@ -92,6 +92,11 @@ export function getPosKeepStateAbbrev(state: number): string {
 	}
 }
 
+// The engine reports [0, 0] for a duel or spot struggle that never started.
+function happened(span: any): span is [number, number] {
+	return !!span && span.length === 2 && span[0] != null && (span[0] !== 0 || span[1] !== 0);
+}
+
 // Build timeline of events from median run data
 export function buildEventTimeline(
 	medianrun: any,
@@ -200,7 +205,7 @@ export function buildEventTimeline(
 
 	// Add compete fight (dueling)
 	const competeFight = medianrun.competeFight[umaIndex];
-	if (competeFight && competeFight.length === 2 && competeFight[0] != null) {
+	if (happened(competeFight)) {
 		const [startPos, endPos] = competeFight;
 		const phase = getPhaseAtPosition(startPos, phaseDistances);
 		const duration = estimateDuration(startPos, endPos, medianrun, umaIndex);
@@ -224,7 +229,7 @@ export function buildEventTimeline(
 
 	// Add lead competition (spot struggle)
 	const leadCompetition = medianrun.leadCompetition[umaIndex];
-	if (leadCompetition && leadCompetition.length === 2 && leadCompetition[0] != null) {
+	if (happened(leadCompetition)) {
 		const [startPos, endPos] = leadCompetition;
 		const phase = getPhaseAtPosition(startPos, phaseDistances);
 		const duration = estimateDuration(startPos, endPos, medianrun, umaIndex);

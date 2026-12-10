@@ -138,7 +138,7 @@
   --color-primary-muted: #5a8a47;
   --color-primary-glow: rgba(106, 153, 85, 0.25);
   --color-primary-glow-strong: rgba(106, 153, 85, 0.4);
-  --color-primary-text: #fff;
+  --color-primary-text: #111; /* white fails 4.5:1 on this primary */
   background:
     radial-gradient(
       ellipse 80% 50% at 50% -20%,
@@ -169,7 +169,7 @@
   --color-primary-muted: #d45a4b;
   --color-primary-glow: rgba(237, 106, 90, 0.25);
   --color-primary-glow-strong: rgba(237, 106, 90, 0.4);
-  --color-primary-text: #fff;
+  --color-primary-text: #111; /* white fails 4.5:1 on this primary */
   background:
     radial-gradient(
       ellipse 80% 50% at 50% -20%,
@@ -231,7 +231,7 @@
   --color-primary-muted: #4a92c8;
   --color-primary-glow: rgba(91, 163, 217, 0.25);
   --color-primary-glow-strong: rgba(91, 163, 217, 0.4);
-  --color-primary-text: #fff;
+  --color-primary-text: #111; /* white fails 4.5:1 on this primary */
   background:
     radial-gradient(
       ellipse 80% 50% at 50% -20%,
@@ -711,6 +711,11 @@ body {
 }
 
 /* Mode toggle */
+/* Desktop has the header's own switch, so the phone copy stays hidden there. */
+.v2-mode-toggle.v2-mobile-mode-toggle {
+  display: none;
+}
+
 .v2-mode-toggle {
   display: flex;
   gap: 1px;
@@ -769,9 +774,17 @@ body {
 }
 
 /* Share button: copies the setup link, same height as RUN and settings */
-.v2-share-btn.v2-button {
+.v2-share-btn.v2-button,
+.v2-umas-btn.v2-button {
   padding: 0 var(--space-md);
   height: 34px;
+}
+
+/* At 1920px and up the uma drawer is always open, so the button has nothing to open. */
+@media (min-width: 1920px) {
+  .v2-umas-btn.v2-button {
+    display: none;
+  }
 }
 
 /* Settings button (icon-only, extends Button) */
@@ -831,6 +844,7 @@ body {
 .v2-sim-input:focus {
   border-color: var(--color-primary);
   outline: none;
+  box-shadow: 0 0 0 1px var(--color-primary);
   background: var(--color-surface-elevated);
 }
 
@@ -940,8 +954,14 @@ body {
 /* GlobalSim mob-field selector in the conditions strip (integration plan Phase 3). */
 .v2-globalsim-field {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-sm);
+  min-width: 0;
+}
+/* Items wrap to the next line rather than squeezing over each other (tablet widths). */
+.v2-globalsim-field > * {
+  flex-shrink: 0;
 }
 .v2-globalsim-field .v2-select {
   min-width: 10rem;
@@ -977,9 +997,20 @@ body {
 
 .v2-sim-server-row {
   display: flex;
+  flex-wrap: wrap;
   flex: 1 1 340px;
   gap: var(--space-sm);
   align-items: flex-end;
+}
+
+/* The phone sheet is too narrow for one row: the address gets its own line. */
+.v2-mobile-settings .v2-sim-server-url {
+  flex-basis: 100%;
+}
+
+.v2-mobile-settings .v2-sim-server-token {
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 .v2-sim-server-url {
@@ -1009,8 +1040,9 @@ body {
   margin-top: 0;
 }
 
+/* Ten digits, the longest seed (4294967295), plus the padding. */
 .v2-sim-seed-input {
-  width: 100px;
+  width: calc(10ch + 2 * var(--space-sm) + 4px);
 }
 
 .v2-sim-seed-btn {
@@ -1397,8 +1429,14 @@ body {
   border: 1px solid var(--color-primary);
 }
 
-.v2-results-stat.muted {
-  opacity: 0.6;
+/* The tinted tile darkens the muted label below 4.5:1, so it takes the brighter text. */
+.v2-results-stat.highlight .v2-results-stat-label {
+  color: var(--color-text-secondary);
+}
+
+/* Dimmed by colour, not opacity: opacity took the label to 2.6:1. */
+.v2-results-stat.muted .v2-results-stat-value {
+  color: var(--color-text-secondary);
 }
 
 .v2-results-stat-label {
@@ -1743,6 +1781,7 @@ body {
    ============================================ */
 
 .v2-summary-toggle {
+  visibility: visible; /* shows while the drawer around it is hidden */
   position: absolute;
   left: -32px;
   top: 50%;
@@ -2397,13 +2436,13 @@ body {
 .v2-footer summary {
   cursor: pointer;
   font-size: var(--font-xs);
-  opacity: 0.8;
+  color: var(--color-text-muted);
   padding: 2px 0;
 }
 
 .v2-footer details[open] > summary,
 .v2-footer summary:hover {
-  opacity: 1;
+  color: var(--color-text-secondary);
 }
 
 .v2-footer a {
@@ -3295,6 +3334,13 @@ body {
   height: 72px;
   cursor: pointer;
   flex-shrink: 0;
+}
+
+/* No character picked: the stand-in face is dimmed so it doesn't pass for a choice. */
+.v2-uma-portrait-image img.v2-uma-portrait-placeholder {
+  opacity: 0.4;
+  filter: grayscale(1);
+  border-style: dashed;
 }
 
 .v2-uma-portrait-image img {
@@ -4757,6 +4803,16 @@ body {
 .v2-velocity-chart .tick line,
 .v2-velocity-chart .domain {
   stroke: var(--color-border);
+}
+
+/* The track overlay's axes take the theme's text colour, so they read on light too. */
+#app-v2 .v2-track-axes .tick text {
+  fill: var(--color-text-secondary);
+}
+
+#app-v2 .v2-track-axes .tick line,
+#app-v2 .v2-track-axes .domain {
+  stroke: var(--color-text-muted);
 }
 
 .v2-velocity-legend {
@@ -6656,6 +6712,17 @@ body {
     display: flex;
   }
 
+  /* Phones see the current mode under the course selects, not only in More. */
+  .v2-mode-toggle.v2-mobile-mode-toggle {
+    display: flex;
+    width: 100%;
+  }
+
+  .v2-mobile-mode-toggle button {
+    flex: 1;
+    justify-content: center;
+  }
+
   /* Footer adjustments */
   .v2-footer {
     padding-bottom: calc(var(--space-lg) + 64px + env(safe-area-inset-bottom, 0));
@@ -8385,8 +8452,9 @@ tr:hover .v2-skill-hide-btn {
 	font-size: var(--font-xl);
 	font-weight: 700;
 	color: var(--color-text);
-	white-space: nowrap;
 }
+/* A two-uma value wraps between its halves instead of spilling past the tile. */
+.v2-gs-tile-value > span { white-space: nowrap; }
 .v2-gs-tile.positive .v2-gs-tile-value { color: #ff6b6b; }
 .v2-gs-tile.negative .v2-gs-tile-value { color: #4a9eff; }
 .v2-gs-tile-note {
@@ -8473,6 +8541,8 @@ tr:hover .v2-skill-hide-btn {
 	display: flex;
 	align-items: flex-end;
 	background: var(--color-surface-overlay);
+	/* An outline keeps the empty tracks visible where the overlay is near the page colour (light). */
+	box-shadow: inset 0 0 0 1px var(--color-border);
 	border-radius: 3px;
 }
 .v2-gs-placing-fill {
@@ -9012,6 +9082,39 @@ tr:hover .v2-skill-hide-btn {
 .v2-opt-notice.warn { border-left-color: var(--color-warning); }
 .v2-opt-notice.error { border-left-color: var(--color-error); }
 
+/* The page has no visible title, so screen readers get its name from this heading. */
+.v2-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* An inline text button inside a notice. */
+.v2-link-btn {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-primary);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.v2-results-start {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-md);
+  max-width: 100%;
+}
+
 /* Skill pool */
 .v2-opt-toolbar {
   display: flex;
@@ -9198,7 +9301,7 @@ tr:hover .v2-skill-hide-btn {
 }
 
 .v2-opt-build-rank {
-  color: var(--color-text-muted);
+  color: var(--color-text-secondary);
   font-family: var(--font-mono);
   font-weight: 600;
 }
@@ -9358,8 +9461,13 @@ tr:hover .v2-skill-hide-btn {
 @media (max-width: 768px) {
   .v2-optimizer { padding: var(--space-sm); }
   .v2-opt-card { padding: var(--space-sm); }
+  /* The name gets the whole first line, and the price and Off/Allow/Must share the
+     second, so a phone shows which skill a row is. */
   .v2-opt-skill { grid-template-columns: 24px minmax(0, 1fr) auto; }
-  .v2-opt-skill .v2-segmented { grid-column: 1 / -1; justify-self: end; }
+  .v2-opt-skill .v2-opt-skill-name { grid-column: 2 / -1; white-space: normal; }
+  .v2-opt-skill .v2-opt-hint,
+  .v2-opt-skill .v2-opt-skill-cost { grid-column: 1 / 3; justify-self: start; }
+  .v2-opt-skill .v2-segmented { grid-column: 3; justify-self: end; }
   .v2-opt-build-score { margin-left: 0; }
   .v2-opt-worth-cell { min-width: 200px; }
 }

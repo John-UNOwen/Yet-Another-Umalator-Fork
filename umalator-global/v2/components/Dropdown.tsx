@@ -71,6 +71,18 @@ export function Dropdown({
 		}
 	}, [isOpen]);
 
+	// Escape closes the menu and hands focus back to its trigger.
+	useEffect(() => {
+		if (!isOpen) return;
+		function handleKey(e: KeyboardEvent) {
+			if (e.key !== 'Escape') return;
+			setIsOpen(false);
+			containerRef.current?.querySelector<HTMLElement>('.v2-dropdown-trigger button, .v2-dropdown-trigger [tabindex]')?.focus();
+		}
+		document.addEventListener('keydown', handleKey);
+		return () => document.removeEventListener('keydown', handleKey);
+	}, [isOpen]);
+
 	// Close on scroll when using portal
 	useEffect(() => {
 		if (!isOpen || !portal) return;

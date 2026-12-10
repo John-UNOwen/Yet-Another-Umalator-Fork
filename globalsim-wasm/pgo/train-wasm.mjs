@@ -31,7 +31,7 @@ if (!fs.existsSync(tablePath)) {
 
 const mod = await import(pathToFileURL(path.join(pkgDir, 'globalsim_wasm.js')).href);
 const init = mod.default ?? mod.init;
-await init(fs.readFileSync(path.join(pkgDir, 'globalsim_wasm_bg.wasm')));
+await init({ module_or_path: fs.readFileSync(path.join(pkgDir, 'globalsim_wasm_bg.wasm')) });
 if (typeof mod.pgo_dump !== 'function') {
   console.error(`pkg ${pkgDir} does not export pgo_dump: build it with --features pgo-instrument`);
   process.exit(2);

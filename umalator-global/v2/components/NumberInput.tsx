@@ -37,6 +37,9 @@ interface NumberInputProps {
 	onBlur?: () => void;
 }
 
+// The label is tied to the input by id, so an input given none gets its own.
+let autoIdSeq = 0;
+
 function clamp(v: number, min?: number, max?: number) {
 	if (min !== undefined && v < min) v = min;
 	if (max !== undefined && v > max) v = max;
@@ -142,13 +145,15 @@ export function NumberInput({
 		setText(String(next));
 	};
 
-	const describedById = id ? `${id}-desc` : undefined;
+	const autoId = useRef(`v2-number-${++autoIdSeq}`).current;
+	const inputId = id ?? autoId;
+	const describedById = helperText || error ? `${inputId}-desc` : undefined;
 	const hasError = Boolean(error);
 
 	return (
 		<div class={`v2-input-field ${className}`}>
 			{label && (
-				<label class="v2-input-label" for={id}>
+				<label class="v2-input-label" for={inputId}>
 					{label}
 					{required && <span class="v2-input-required" aria-hidden="true"> *</span>}
 				</label>
@@ -156,7 +161,7 @@ export function NumberInput({
 			<div class={`v2-number-wrap ${prefix ? 'has-prefix' : ''} ${suffix ? 'has-suffix' : ''} ${stepper ? 'has-stepper' : ''}`}>
 				{prefix && <span class="v2-number-prefix">{prefix}</span>}
 				<input
-					id={id}
+					id={inputId}
 					name={name}
 					type="text"
 					inputMode="decimal"

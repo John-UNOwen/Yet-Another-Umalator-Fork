@@ -323,7 +323,7 @@ export function OCRModal({ isOpen, onClose, onConfirm }: OCRModalProps) {
 	) : (
 		<>
 			<Button variant="ghost" onClick={onClose}>Cancel</Button>
-			<Button variant="primary" onClick={() => start(shots)} disabled={!shots.length || phase === 'work'} icon={phase === 'work' ? <Loader2 size={14} class="v2-ocr-spinner" /> : <Upload size={14} />}>
+			<Button variant="primary" onClick={() => start(shots)} disabled={!shots.length || phase === 'work'} icon={phase === 'work' ? <Loader2 size={14} className="v2-ocr-spinner" /> : <Upload size={14} />}>
 				{phase === 'work' ? 'Reading...' : 'Read screenshots'}
 			</Button>
 		</>
@@ -344,7 +344,7 @@ export function OCRModal({ isOpen, onClose, onConfirm }: OCRModalProps) {
 				<div class="v2-ocr-section">
 					<label class="v2-ocr-label">{STAGE_LABEL[progress?.stage ?? 'read'] ?? 'Reading screenshots'}</label>
 					<div class="v2-ocr-dropzone" style={{ cursor: 'default' }}>
-						<Loader2 size={28} class="v2-ocr-spinner" />
+						<Loader2 size={28} className="v2-ocr-spinner" />
 						{progress && progress.total > 0 && (
 							<span>
 								{progress.stage === 'assets'
@@ -375,7 +375,7 @@ export function OCRModal({ isOpen, onClose, onConfirm }: OCRModalProps) {
 								</div>
 							) : (
 								<div class="v2-ocr-dropzone-content">
-									<Upload size={32} class="v2-ocr-dropzone-icon" />
+									<Upload size={32} className="v2-ocr-dropzone-icon" />
 									<span>Click to select, drag & drop, or paste. Two shots of one dialog, or a scrolled list, are combined.</span>
 								</div>
 							)}

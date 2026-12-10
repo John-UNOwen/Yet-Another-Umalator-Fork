@@ -162,7 +162,7 @@ export function IconSelect({
 								style={{ width: autoWidth ? 'auto' : `${iconSize}px`, height: `${iconSize}px` }}
 							/>
 						)}
-						<ChevronDown class="v2-icon-select-chevron" size={12} color="#a8aebb" />
+						<ChevronDown className="v2-icon-select-chevron" size={12} color="#a8aebb" />
 					</button>
 				</Tooltip>
 			</div>

@@ -31,7 +31,7 @@ async function loadWasmFromDeploy(): Promise<WasmApi> {
 	const resp = await fetch(WASM_BYTES);
 	if (!resp.ok) throw new Error(`globalsim_wasm_bg.wasm HTTP ${resp.status}`);
 	const bytes = await resp.arrayBuffer();
-	await (mod.default || mod.init)(bytes);
+	await (mod.default || mod.init)({ module_or_path: bytes });
 	return {
 		register_geometry: (id: number, text: string) => mod.register_geometry(id, text),
 		setSkillTable: (text: string) => mod.set_skill_table(text),

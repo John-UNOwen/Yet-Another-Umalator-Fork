@@ -43,7 +43,7 @@ const write = (name, text) => fs.writeFileSync(path.join(outDir, name), text, 'u
 const { default: init, register_geometry, PreparedRace } =
   await import(pathToFileURL(path.join(pkgDir, 'globalsim_wasm.js')).href);
 const wasmBytes = fs.readFileSync(path.join(pkgDir, 'globalsim_wasm_bg.wasm'));
-await init(wasmBytes);
+await init({ module_or_path: wasmBytes });
 console.log(`wasm instantiated: ${wasmBytes.length} bytes raw, ${zlib.gzipSync(wasmBytes, { level: 9 }).length} gzipped`);
 
 const baseRequest = JSON.parse(fs.readFileSync(path.join(sim, 'examples', 'v77-race.jsonl'), 'utf8').split('\n')[0]);

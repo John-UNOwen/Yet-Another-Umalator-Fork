@@ -52,7 +52,7 @@ async function loadPkgFresh(stripCompact: boolean): Promise<WasmApi> {
 	const dynImport = new Function('u', 'return import(u)') as (u: string) => Promise<any>;
 	const mod = await dynImport(pathToFileURL(path.join(pkgDir, 'globalsim_wasm.js')).href + `?w=${instances++}`);
 	const init = mod.default ?? mod.init;
-	await init(fs.readFileSync(path.join(pkgDir, 'globalsim_wasm_bg.wasm')));
+	await init({ module_or_path: fs.readFileSync(path.join(pkgDir, 'globalsim_wasm_bg.wasm')) });
 	const PreparedRace: any = mod.PreparedRace;
 	return {
 		register_geometry: (courseId: number, jsonText: string) => mod.register_geometry(courseId, jsonText),

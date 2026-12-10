@@ -15,6 +15,10 @@ export const WIDE_CAREER_OPTIONS = 78;
 export function wideCareerHint(preset: EffortPreset, offeredCount: number, fromCareer = true): string | null {
 	if (preset !== 'quick' || offeredCount < WIDE_CAREER_OPTIONS) return null;
 	const n = offeredCount.toLocaleString('en-US');
-	const lead = fromCareer ? `This career offers ${n} skills.` : `This pool has ${n} skills.`;
+	// Without a career the count is the search's own options, which leave out
+	// purple skills and the ones the uma already has, so it can sit below "allowed".
+	const lead = fromCareer
+		? `This career offers ${n} skills.`
+		: `The search can buy ${n} of this pool's skills (purple ones and ones the uma already has are left out).`;
 	return `${lead} On pools this wide, Standard usually finds a build about 0.2 lengths better than Quick.`;
 }

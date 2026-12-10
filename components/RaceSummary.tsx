@@ -21,6 +21,7 @@ interface RaceSummaryProps {
 	courseDistance: number;
 	skillnames: Record<string, string[]>;
 	result: number;  // Bashin difference (positive = ahead)
+	runName?: string;  // Which run the snapshot is: mean, median, min or max
 }
 
 // Render a single event line
@@ -197,7 +198,7 @@ function PhaseSection({
 	);
 }
 
-export function RaceSummary({ medianrun, courseDistance, skillnames, result }: RaceSummaryProps) {
+export function RaceSummary({ medianrun, courseDistance, skillnames, result, runName = 'median' }: RaceSummaryProps) {
 	if (!medianrun) return null;
 
 	const umaIndex = 0;  // Show Uma 1's perspective
@@ -222,12 +223,12 @@ export function RaceSummary({ medianrun, courseDistance, skillnames, result }: R
 		<div class="raceSummary">
 			{/* Disclaimer */}
 			<div class="raceSummary__disclaimer">
-				This summary represents the median simulation run - actual results vary based on RNG.
+				Uma 1's race in the {runName} run. Other races vary with the random draws.
 			</div>
 
 			{/* Result header */}
 			<div class="raceSummary__result">
-				<span class="raceSummary__resultValue">{resultStr}</span>
+				<span class="raceSummary__resultValue">Uma 1: {resultStr}</span>
 				<span class="raceSummary__resultStat">Time: {formatTime(stats.time)}</span>
 				<span class="raceSummary__resultStat">HP: {stats.hpPercent.toFixed(0)}%</span>
 			</div>

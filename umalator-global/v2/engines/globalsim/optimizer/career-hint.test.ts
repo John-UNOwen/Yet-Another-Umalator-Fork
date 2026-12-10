@@ -25,6 +25,13 @@ test('the two measured careers land on either side of the threshold', t => {
 	t.end();
 });
 
+test('without a career the hint names what the search can buy, not the allowed count', t => {
+	const text = wideCareerHint('quick', 306, false) ?? '';
+	t.match(text, /^The search can buy 306 of this pool's skills/, 'it counts the options, which can sit below the allowed skills');
+	t.notOk(/This career/.test(text), 'it does not speak of a career');
+	t.end();
+});
+
 test('the wide-career hint stays hidden once the preset moves off Quick', t => {
 	for (const preset of ['standard', 'thorough', 'custom', 'untilStopped'] as const) {
 		t.equal(wideCareerHint(preset, 108), null, `${preset}: no hint`);

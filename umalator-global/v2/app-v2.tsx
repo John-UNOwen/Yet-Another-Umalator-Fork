@@ -58,6 +58,7 @@ import {
   Plus,
   LayoutGrid,
   Wand2,
+  UserPen,
 } from "lucide-react";
 import { V2TrackSelect } from "./track-select";
 import { CompactConditions, ConditionGroups, GlobalsimFieldControls } from "./conditions";
@@ -143,6 +144,7 @@ import {
 import courseData from "../course_data.json";
 import skilldata from "../skill_data.json";
 import skillnames from "../skillnames.json";
+import notInGame from "../not-in-game.json";
 import { skillDisplayName } from "./skill-name";
 import skillmeta from "../../skill_meta.json";
 import "./v2.css";
@@ -259,6 +261,10 @@ Object.keys(tracknames).forEach(
 
 const dateFmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+
+// "sage-green" -> "Sage Green", for the accent swatches' names.
+const paletteName = (palette: string) =>
+  palette.split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
 
 function MaintenanceTime() {
   const start = new Date('2026-03-03T07:00:00Z');
@@ -538,8 +544,11 @@ function App() {
       const ids = new Set(Object.keys(table));
       setGlobalsimSkillIds(ids);
       setGlobalsimSkillTable(table);
+      // Only skills in the Global game count: the data file also carries JP-only
+      // skills, and their absence from the engine is no gap for a player.
+      const unreleased = new Set<string>((notInGame as { skills: Array<string | number> }).skills.map(String));
       setGlobalsimUncoveredCount(
-        Object.keys(skilldata).filter((id) => !ids.has(id)).length,
+        Object.keys(skilldata).filter((id) => !ids.has(id) && !unreleased.has(id)).length,
       );
     });
     return () => {
@@ -687,12 +696,14 @@ function App() {
 
   // Save session state (debounced)
   const saveTimeoutRef = useRef<number | null>(null);
+  // The hash of a share link (or ?preset=) applied but still in the URL, else null.
+  const appliedLinkRef = useRef<string | null>(null);
   useEffect(() => {
     if (saveTimeoutRef.current) {
       clearTimeout(saveTimeoutRef.current);
     }
     saveTimeoutRef.current = window.setTimeout(() => {
-      saveSession({
+      const saved = saveSession({
         courseId,
         selectedPresetId,
         ground,
@@ -707,6 +718,18 @@ function App() {
         uma2,
         field: fieldSettings,
       });
+      // A link left in the URL is applied again over the session on every
+      // reload, so it goes once the session holds its state. A newer link
+      // still loading keeps its hash.
+      const link = appliedLinkRef.current;
+      if (saved && link !== null) {
+        appliedLinkRef.current = null;
+        if (window.location.hash.slice(1) === link) {
+          const url = new URL(window.location.href);
+          url.searchParams.delete("preset");
+          history.replaceState(history.state, "", url.pathname + url.search);
+        }
+      }
     }, 500); // Debounce 500ms
     return () => {
       if (saveTimeoutRef.current) {
@@ -787,6 +810,7 @@ function App() {
         setSeason(preset.season);
         setTime(preset.time);
         setSelectedPresetId(presetId);
+        appliedLinkRef.current = window.location.hash.slice(1);
         return; // Don't also load from hash
       }
     }
@@ -849,6 +873,7 @@ function App() {
               : new Map(),
           );
           setSelectedPresetId(null);
+          appliedLinkRef.current = hash;
         }
       }
     };
@@ -1667,10 +1692,13 @@ function App() {
     return result.runData[chartRunType as keyof typeof result.runData] || result.runData.medianrun;
   }, [mode, selectedSkillForChart, skillChartResults, chartRunType]);
 
+  // The race the track draws: the selected chart row in Skill, the Compare run
+  // in Compare, and none in Optimizer, which has no race of its own to show.
+  const trackSnapshot = mode === "skill" ? skillChartSnapshot : mode === "compare" ? currentSnapshot : null;
+
   // Extract skill activation regions from results for track visualization
   const skillRegions = useMemo(() => {
-    // Use appropriate snapshot based on mode
-    const snapshot = mode === "skill" ? skillChartSnapshot : currentSnapshot;
+    const snapshot = trackSnapshot;
     if (!snapshot) return [];
 
     const colors = [
@@ -1712,10 +1740,11 @@ function App() {
     });
 
     return regions;
-  }, [mode, skillChartSnapshot, currentSnapshot]);
+  }, [trackSnapshot]);
 
   // Build position keep labels from simulation results
   const posKeepLabels = useMemo(() => {
+    const currentSnapshot = trackSnapshot;
     if (!currentSnapshot) return [];
 
     const course = (courseData as any)[courseId];
@@ -1857,7 +1886,7 @@ function App() {
     }
 
     return posKeepLabelsFinal;
-  }, [currentSnapshot, courseId]);
+  }, [trackSnapshot, courseId]);
 
   // Binary search helper for finding index at position
   const binSearch = useCallback((arr: number[], target: number) => {
@@ -1874,7 +1903,7 @@ function App() {
   // Mouse move handler for velocity/HP readout
   const handleMouseMove = useCallback(
     (pct: number) => {
-      const skillData = currentSnapshot;
+      const skillData = trackSnapshot;
       if (!skillData) return;
 
       const course = (courseData as any)[courseId];
@@ -1900,7 +1929,7 @@ function App() {
       if (v2El)
         v2El.textContent = `${skillData.v[1][safeI1].toFixed(2)} m/s  t=${skillData.t[1][safeI1].toFixed(2)}s  (${hp1} hp)`;
     },
-    [currentSnapshot, courseId, binSearch],
+    [trackSnapshot, courseId, binSearch],
   );
 
   const handleMouseLeave = useCallback(() => {
@@ -1956,6 +1985,39 @@ function App() {
     [uma2, wrapUmaForRaceTrack],
   );
 
+  // The mode switch, drawn in the header, under the phone header and in the More sheet.
+  const modeButtons = () => (
+    <>
+      <button
+        type="button"
+        class={mode === "compare" ? "active" : ""}
+        aria-pressed={mode === "compare"}
+        onClick={() => setMode("compare")}
+      >
+        <GitCompare size={14} />
+        Compare
+      </button>
+      <button
+        type="button"
+        class={mode === "skill" ? "active" : ""}
+        aria-pressed={mode === "skill"}
+        onClick={() => setMode("skill")}
+      >
+        <Zap size={14} />
+        Skill
+      </button>
+      <button
+        type="button"
+        class={mode === "optimizer" ? "active" : ""}
+        aria-pressed={mode === "optimizer"}
+        onClick={() => setMode("optimizer")}
+      >
+        <Wand2 size={14} />
+        Optimizer
+      </button>
+    </>
+  );
+
   return (
     <Language.Provider value="en-global">
       <IntlProvider definition={STRINGS}>
@@ -1973,6 +2035,7 @@ function App() {
             {/* HEADER BAR - two rows via CSS grid: presets/track + mode/run/settings
                 on top, race conditions and GlobalSim field controls below. */}
             <header class="v2-header">
+              <h1 class="v2-sr-only">Yet Another Umalator</h1>
               <div class="v2-header-left">
                 <CustomSelect
                   value={selectedPresetId}
@@ -2005,6 +2068,10 @@ function App() {
                     setCourseId(id);
                   }}
                 />
+                {/* Phones only: the header's own switch is hidden there. */}
+                <div class="v2-mode-toggle v2-mobile-mode-toggle" role="group" aria-label="Mode">
+                  {modeButtons()}
+                </div>
               </div>
 
               <div class="v2-header-center">
@@ -2035,31 +2102,18 @@ function App() {
               </div>
 
               <div class="v2-header-right">
-                <div class="v2-mode-toggle">
-                  <button
-                    type="button"
-                    class={mode === "compare" ? "active" : ""}
-                    onClick={() => setMode("compare")}
-                  >
-                    <GitCompare size={14} />
-                    Compare
-                  </button>
-                  <button
-                    type="button"
-                    class={mode === "skill" ? "active" : ""}
-                    onClick={() => setMode("skill")}
-                  >
-                    <Zap size={14} />
-                    Skill
-                  </button>
-                  <button
-                    type="button"
-                    class={mode === "optimizer" ? "active" : ""}
-                    onClick={() => setMode("optimizer")}
-                  >
-                    <Wand2 size={14} />
-                    Optimizer
-                  </button>
+                {/* The edge tab alone was easy to miss. Hidden where the drawer is always open. */}
+                <Button
+                  variant="secondary"
+                  className="v2-umas-btn"
+                  icon={<UserPen size={14} />}
+                  title="Edit Uma 1 and Uma 2: stats, aptitudes and skills"
+                  onClick={() => { setUmaDrawerOpen(true); }}
+                >
+                  Edit umas
+                </Button>
+                <div class="v2-mode-toggle" role="group" aria-label="Mode">
+                  {modeButtons()}
                 </div>
                 <Button
                   variant="primary"
@@ -2094,6 +2148,7 @@ function App() {
                           <button
                             type="button"
                             class={`v2-theme-btn ${darkMode ? 'active' : ''}`}
+                            aria-pressed={darkMode}
                             onClick={(e) => {
                               e.stopPropagation();
                               setDarkMode(true);
@@ -2104,6 +2159,7 @@ function App() {
                           <button
                             type="button"
                             class={`v2-theme-btn ${!darkMode ? 'active' : ''}`}
+                            aria-pressed={!darkMode}
                             onClick={(e) => {
                               e.stopPropagation();
                               setDarkMode(false);
@@ -2116,6 +2172,7 @@ function App() {
                           <button
                             type="button"
                             class={`v2-theme-btn v2-theme-btn-glass ${glassMode ? 'active' : ''}`}
+                            aria-pressed={glassMode}
                             onClick={(e) => {
                               e.stopPropagation();
                               setGlassMode(!glassMode);
@@ -2141,7 +2198,9 @@ function App() {
                                 e.stopPropagation();
                                 setColorPalette(palette);
                               }}
-                              title={palette.split('-').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')}
+                              title={paletteName(palette)}
+                              aria-label={`${paletteName(palette)} accent`}
+                              aria-pressed={colorPalette === palette}
                             />
                           ))}
                         </div>
@@ -2156,6 +2215,7 @@ function App() {
                           <button
                             type="button"
                             class="v2-zoom-btn"
+                            aria-label="Smaller text"
                             onClick={(e) => {
                               e.stopPropagation();
                               setUiScale(Math.max(80, uiScale - 5));
@@ -2168,6 +2228,7 @@ function App() {
                           <button
                             type="button"
                             class="v2-zoom-btn"
+                            aria-label="Larger text"
                             onClick={(e) => {
                               e.stopPropagation();
                               setUiScale(Math.min(120, uiScale + 5));
@@ -2412,7 +2473,10 @@ function App() {
                           <span class="v2-switch-slider" />
                           <span class="v2-switch-label">Hide Owned</span>
                         </label>
-                        <label class="v2-switch">
+                        <label
+                          class="v2-switch"
+                          title="Hide the purple (×) skills: negative skills that make the uma worse when they fire"
+                        >
                           <input
                             type="checkbox"
                             checked={hidePurple}
@@ -2481,9 +2545,8 @@ function App() {
                           <div class="v2-skill-chart-progress">
                             {Object.entries(skillChartProgress).map(
                               ([workerId, progress]) => (
-                                <div key={workerId} class="v2-worker-progress">
-                                  Worker {workerId}: Round {progress.round}/
-                                  {progress.total}
+                                <div key={workerId} class="v2-worker-progress" role="status">
+                                  Round {progress.round} of {progress.total}
                                 </div>
                               ),
                             )}
@@ -2583,6 +2646,10 @@ function App() {
                     onDisplayRunChange={setDisplayRun}
                     roster={compareRoster}
                     dirty={compareRunKey !== null && compareRunKey !== compareSetupKey}
+                    sameUmas={results && compareRoster
+                      ? JSON.stringify(compareRoster.uma1) === JSON.stringify(compareRoster.uma2)
+                      : JSON.stringify(uma1) === JSON.stringify(uma2)}
+                    onEditUmas={() => { handleMobileViewChange("uma"); setActiveUmaTab(2); }}
                   />
                 ) : null}
 
@@ -2661,6 +2728,7 @@ function App() {
                         <button
                           type="button"
                           class="v2-uma-swap"
+                          aria-label="Swap Uma 1 and Uma 2"
                           onClick={handleSwapUmas}
                         >
                           <ArrowLeftRight size={14} />
@@ -2808,6 +2876,7 @@ function App() {
                     }
                     skillnames={skillnames}
                     result={calcStats(results!.results)[displayRun]}
+                    runName={displayRun}
                   />
                 ) : (
                   <p
@@ -2938,6 +3007,7 @@ function App() {
                   <button
                     type="button"
                     class="v2-skill-popover-close"
+                    aria-label="Close"
                     onClick={() => setPopoverSkillId(null)}
                   >
                     <X size={16} />
@@ -3020,6 +3090,7 @@ function App() {
                     <h3>Settings</h3>
                     <button
                       type="button"
+                      aria-label="Close settings"
                       onClick={() => {
                         setMobileSettingsOpen(false);
                         setMobileView("track");
@@ -3041,31 +3112,8 @@ function App() {
                     </div>
                     <div class="v2-mobile-settings-section">
                       <h4>Mode</h4>
-                      <div class="v2-mode-toggle" style={{ display: "flex" }}>
-                        <button
-                          type="button"
-                          class={mode === "compare" ? "active" : ""}
-                          onClick={() => setMode("compare")}
-                        >
-                          <GitCompare size={14} />
-                          Compare
-                        </button>
-                        <button
-                          type="button"
-                          class={mode === "skill" ? "active" : ""}
-                          onClick={() => setMode("skill")}
-                        >
-                          <Zap size={14} />
-                          Skill
-                        </button>
-                        <button
-                          type="button"
-                          class={mode === "optimizer" ? "active" : ""}
-                          onClick={() => setMode("optimizer")}
-                        >
-                          <Wand2 size={14} />
-                          Optimizer
-                        </button>
+                      <div class="v2-mode-toggle" role="group" aria-label="Mode" style={{ display: "flex" }}>
+                        {modeButtons()}
                       </div>
                     </div>
                     <div class="v2-mobile-settings-section">
@@ -3128,6 +3176,7 @@ function App() {
                         <label class="v2-switch">
                           <input
                             type="checkbox"
+                            aria-label="Dark mode"
                             checked={darkMode}
                             onChange={() => setDarkMode(!darkMode)}
                           />
@@ -3139,6 +3188,7 @@ function App() {
                         <label class="v2-switch">
                           <input
                             type="checkbox"
+                            aria-label="Glass"
                             checked={glassMode}
                             onChange={() => setGlassMode(!glassMode)}
                           />
@@ -3154,6 +3204,9 @@ function App() {
                               type="button"
                               class={`v2-color-swatch ${palette} ${colorPalette === palette ? 'active' : ''}`}
                               onClick={() => setColorPalette(palette)}
+                              title={paletteName(palette)}
+                              aria-label={`${paletteName(palette)} accent`}
+                              aria-pressed={colorPalette === palette}
                             />
                           ))}
                         </div>

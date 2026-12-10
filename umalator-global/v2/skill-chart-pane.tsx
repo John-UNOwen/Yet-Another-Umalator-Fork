@@ -440,9 +440,20 @@ export function SkillChartPane(props: SkillChartPaneProps) {
 					{table.getHeaderGroups().map(headerGroup => (
 						<tr key={headerGroup.id}>
 							{headerGroup.headers.map(header => (
-								<th key={header.id} colSpan={header.colSpan}>
+								<th key={header.id} colSpan={header.colSpan}
+									aria-sort={header.column.getIsSorted() === 'asc' ? 'ascending' : header.column.getIsSorted() === 'desc' ? 'descending' : undefined}>
 									{!header.isPlaceholder && (
 										<div
+											// The header's own label sorts on click, so Enter and Space do the same for keyboard users.
+											{...(header.column.getCanSort() ? {
+												role: 'button',
+												tabIndex: 0,
+												onKeyDown: (e: KeyboardEvent) => {
+													if (e.key !== 'Enter' && e.key !== ' ') return;
+													e.preventDefault();
+													header.column.getToggleSortingHandler()?.(e);
+												},
+											} : {})}
 											class={`v2-column-header ${({
 												'asc': 'sorted-asc',
 												'desc': 'sorted-desc',

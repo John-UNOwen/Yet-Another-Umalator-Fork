@@ -216,6 +216,7 @@ export function UmaPortrait({ outfitId, onSelect, hideNotInGame = false, rosterR
 				<img
 					src={outfitId ? resolveBase((icons as any)[outfitId]) : randomMob}
 					alt={uma?.name[1] || 'Select character'}
+					class={outfitId ? undefined : 'v2-uma-portrait-placeholder'}
 				/>
 				<div class="v2-uma-portrait-badge">
 					<img src={`${BASE_PATH}/icons/utx_ico_umamusume_00.png`} alt="" />
@@ -319,6 +320,7 @@ export function StatInput({ label, icon, value, onChange }: StatInputProps) {
 					type="number"
 					min="1"
 					max="2000"
+					aria-label={label}
 					value={draft !== null ? draft : value}
 					onFocus={() => setDraft(String(value))}
 					onInput={e => {
@@ -463,7 +465,7 @@ export function StrategySelect({ value, onChange }: StrategySelectProps) {
 
 	return (
 		<div class="v2-strategy-row">
-			<span class="v2-strategy-label">Style</span>
+			<span class="v2-strategy-label">Running style</span>
 			<CustomSelect
 				value={value}
 				onChange={v => onChange(v as Strategy)}
@@ -533,7 +535,7 @@ export function CollapsibleSection({ title, defaultOpen = false, children, badge
 	return (
 		<div class={`v2-collapsible-section ${isOpen ? 'open' : ''}`}>
 			<button class="v2-collapsible-header" onClick={() => setIsOpen(!isOpen)}>
-				<ChevronRight size={16} class={`v2-collapsible-icon ${isOpen ? 'open' : ''}`} />
+				<ChevronRight size={16} className={`v2-collapsible-icon ${isOpen ? 'open' : ''}`} />
 				<span class="v2-collapsible-title">{title}</span>
 				{headerAction}
 				{badge !== undefined && <span class="v2-collapsible-badge">{badge}</span>}

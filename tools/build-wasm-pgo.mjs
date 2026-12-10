@@ -254,7 +254,7 @@ async function verifyPkg(dir, workloadPath) {
   const item = workload.requests.find((entry) => entry.entries.includes('run_compact'));
   const mod = await import(pathToFileURL(path.join(dir, 'globalsim_wasm.js')).href + `?verify=${Date.now()}`);
   const init = mod.default ?? mod.init;
-  await init(fs.readFileSync(path.join(dir, 'globalsim_wasm_bg.wasm')));
+  await init({ module_or_path: fs.readFileSync(path.join(dir, 'globalsim_wasm_bg.wasm')) });
   mod.set_skill_table(fs.readFileSync(SKILLS, 'utf8'));
   mod.register_geometry(item.courseId,
     fs.readFileSync(path.join(ROOT, 'vendor', 'GlobalSim', 'data', 'course_geometry', `${item.courseId}.json`), 'utf8'));

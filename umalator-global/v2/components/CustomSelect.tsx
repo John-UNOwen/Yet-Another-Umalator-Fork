@@ -76,14 +76,44 @@ export function CustomSelect({
 		}
 	}, [isOpen]);
 
-	// Close on escape
+	const optionButtons = () =>
+		Array.from(dropdownRef.current?.querySelectorAll<HTMLButtonElement>('button:not([disabled])') ?? []);
+	const close = (refocus: boolean) => {
+		setIsOpen(false);
+		if (refocus) triggerRef.current?.focus();
+	};
+
+	// The list is portaled to <body>, out of the Tab order, so keyboard use needs
+	// focus moved into it: the chosen option first, then the arrow keys walk it.
 	useEffect(() => {
-		function handleEscape(e: KeyboardEvent) {
-			if (e.key === 'Escape') setIsOpen(false);
+		if (!isOpen || !position) return;
+		const items = optionButtons();
+		const chosen = dropdownRef.current?.querySelector<HTMLButtonElement>('button.selected:not([disabled])');
+		(chosen ?? items[0])?.focus({ preventScroll: true });
+		chosen?.scrollIntoView({ block: 'nearest' });
+	}, [isOpen, position]);
+
+	useEffect(() => {
+		function handleKey(e: KeyboardEvent) {
+			if (e.key === 'Escape') { close(true); return; }
+			// Back on the trigger first, so Tab carries on from where the select sits.
+			if (e.key === 'Tab') { close(true); return; }
+			const items = optionButtons();
+			if (!items.length) return;
+			const at = items.indexOf(document.activeElement as HTMLButtonElement);
+			let next = -1;
+			if (e.key === 'ArrowDown') next = at < 0 ? 0 : Math.min(items.length - 1, at + 1);
+			else if (e.key === 'ArrowUp') next = at < 0 ? items.length - 1 : Math.max(0, at - 1);
+			else if (e.key === 'Home') next = 0;
+			else if (e.key === 'End') next = items.length - 1;
+			if (next < 0) return;
+			e.preventDefault();
+			items[next].focus({ preventScroll: true });
+			items[next].scrollIntoView({ block: 'nearest' });
 		}
 		if (isOpen) {
-			document.addEventListener('keydown', handleEscape);
-			return () => document.removeEventListener('keydown', handleEscape);
+			document.addEventListener('keydown', handleKey);
+			return () => document.removeEventListener('keydown', handleKey);
 		}
 	}, [isOpen]);
 
@@ -106,6 +136,7 @@ export function CustomSelect({
 		<div
 			ref={dropdownRef}
 			class="v2-select-dropdown v2-select-dropdown-portal"
+			role="listbox"
 			style={{
 				position: 'fixed',
 				top: `${position.top}px`,
@@ -118,16 +149,18 @@ export function CustomSelect({
 					key={String(option.value)}
 					type="button"
 					class={`v2-select-option ${option.value === value ? 'selected' : ''} ${option.disabled ? 'disabled' : ''}`}
+					role="option"
+					aria-selected={option.value === value}
 					onClick={() => {
 						if (!option.disabled) {
 							onChange(option.value);
-							setIsOpen(false);
+							close(true);
 						}
 					}}
 					disabled={option.disabled}
 				>
 					{option.label}
-					{option.value === value && <Check class="v2-select-check" size={14} />}
+					{option.value === value && <Check className="v2-select-check" size={14} />}
 				</button>
 			))}
 		</div>,
@@ -144,13 +177,21 @@ export function CustomSelect({
 					ref={triggerRef}
 					type="button"
 					class="v2-select-trigger"
+					aria-haspopup="listbox"
+					aria-expanded={isOpen}
 					onClick={() => !disabled && setIsOpen(!isOpen)}
+					onKeyDown={(e) => {
+						if (!isOpen && !disabled && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+							e.preventDefault();
+							setIsOpen(true);
+						}
+					}}
 					disabled={disabled}
 				>
 					<span class="v2-select-value">
 						{selectedOption ? selectedOption.label : placeholder}
 					</span>
-					<ChevronDown class="v2-select-chevron" size={14} />
+					<ChevronDown className="v2-select-chevron" size={14} />
 				</button>
 			</div>
 			{dropdownContent}

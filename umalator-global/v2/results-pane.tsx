@@ -528,7 +528,7 @@ function GlobalSimStatsBlock({ gs, isRunning }: { gs: GlobalSimStats; isRunning:
 					{Number.isFinite(gs.ci95[0]) ? <>{fmtL(gs.ci95[0])} <span class="v2-gs-tile-sep">to</span> {fmtL(gs.ci95[1])} <span class="v2-gs-tile-unit">L</span></> : '—'}
 				</GsTile>
 				{hasSpurt && (
-					<GsTile label="Full spurt"><span class="uma1">{pct(gs.fullSpurtRate1 ?? NaN)}</span><span class="v2-gs-tile-sep">/</span><span class="uma2">{pct(gs.fullSpurtRate2 ?? NaN)}</span></GsTile>
+					<GsTile label="Full spurt" wide><span class="uma1">{pct(gs.fullSpurtRate1 ?? NaN)}</span><span class="v2-gs-tile-sep">/</span><span class="uma2">{pct(gs.fullSpurtRate2 ?? NaN)}</span></GsTile>
 				)}
 				{gs.hpEmptyLeft1 ? (
 					<GsTile
@@ -550,9 +550,9 @@ function GlobalSimStatsBlock({ gs, isRunning }: { gs: GlobalSimStats; isRunning:
 						<span class="uma1">{pct(survival(gs.hpEmptyLeft1, gs.hpSurvivalN1))}</span><span class="v2-gs-tile-sep">/</span><span class="uma2">{pct(survival(gs.hpEmptyLeft2, gs.hpSurvivalN2))}</span>
 					</GsTile>
 				) : (
-					<GsTile label="HP ran out"><span class="uma1">{pct(gs.hpEmptyRate1)}</span><span class="v2-gs-tile-sep">/</span><span class="uma2">{pct(gs.hpEmptyRate2)}</span></GsTile>
+					<GsTile label="HP ran out" wide><span class="uma1">{pct(gs.hpEmptyRate1)}</span><span class="v2-gs-tile-sep">/</span><span class="uma2">{pct(gs.hpEmptyRate2)}</span></GsTile>
 				)}
-				<GsTile label="Rushed"><span class="uma1">{pct(gs.rushingRate1)}</span><span class="v2-gs-tile-sep">/</span><span class="uma2">{pct(gs.rushingRate2)}</span></GsTile>
+				<GsTile label="Rushed" wide><span class="uma1">{pct(gs.rushingRate1)}</span><span class="v2-gs-tile-sep">/</span><span class="uma2">{pct(gs.rushingRate2)}</span></GsTile>
 			</div>
 			<div className="v2-gs-placings">
 				<span className="v2-gs-section-title">Finishing place</span>
@@ -589,9 +589,23 @@ interface V2ResultsPaneProps {
 	roster?: CompareRoster | null;
 	/** The umas, course, conditions or field changed since these results were run. */
 	dirty?: boolean;
+	/** Uma 1 and Uma 2 are the same build (the run's, or the current ones before a run). */
+	sameUmas?: boolean;
+	/** Opens the uma editor, from the same-build notice. */
+	onEditUmas?: () => void;
 }
 
-export function V2ResultsPane({ results, isRunning, progress, onRunSimulation, displayRun, onDisplayRunChange, roster, dirty }: V2ResultsPaneProps) {
+/** Two identical builds tie every race, which a first run otherwise shows as a page of zeros. */
+function SameUmasNotice({ onEditUmas }: { onEditUmas?: () => void }) {
+	return (
+		<div class="v2-opt-notice" role="status">
+			Uma 1 and Uma 2 are the same build, so every race is a tie. Change one of them to compare.
+			{onEditUmas && <> <button type="button" class="v2-link-btn" onClick={onEditUmas}>Edit umas</button></>}
+		</div>
+	);
+}
+
+export function V2ResultsPane({ results, isRunning, progress, onRunSimulation, displayRun, onDisplayRunChange, roster, dirty, sameUmas, onEditUmas }: V2ResultsPaneProps) {
 
 	const stats = useMemo(() => {
 		if (!results) return null;
@@ -617,11 +631,14 @@ export function V2ResultsPane({ results, isRunning, progress, onRunSimulation, d
 						<span>Running simulation{progress ? ` ${progress}%` : '...'}</span>
 					</div>
 				) : (
-					onRunSimulation && (
-						<button class="v2-button v2-button-primary v2-button-md" onClick={onRunSimulation}>
-							Run Simulation
-						</button>
-					)
+					<div class="v2-results-start">
+						{sameUmas && <SameUmasNotice onEditUmas={onEditUmas} />}
+						{onRunSimulation && (
+							<button class="v2-button v2-button-primary v2-button-md" onClick={onRunSimulation}>
+								Run Simulation
+							</button>
+						)}
+					</div>
 				)}
 			</div>
 		);
@@ -634,6 +651,7 @@ export function V2ResultsPane({ results, isRunning, progress, onRunSimulation, d
 					The umas, course, conditions or field changed since this run, so these results are for the old setup. Press RUN to update them.
 				</div>
 			)}
+			{sameUmas && !isRunning && <SameUmasNotice onEditUmas={onEditUmas} />}
 			{/* Summary stats */}
 			<ResultsSummary stats={stats!} samples={results.results.length} displayRun={displayRun} />
 

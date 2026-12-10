@@ -431,7 +431,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 	const [chosen, setChosen] = useState<Set<string>>(() => new Set(props.candidates));
 	const [mustHave, setMustHave] = useState<Set<string>>(() => new Set());
 	const [filter, setFilter] = useState('');
-	const [budget, setBudget] = useState(10000);
+	const [budget, setBudget] = useState(4000);
 	const [reserve, setReserve] = useState(0);
 	const [objective, setObjective] = useState<ObjectiveKind>(DEFAULT_OBJECTIVE);
 	const [preset, setPreset] = useState<EffortPreset>('standard');
@@ -1445,10 +1445,7 @@ function OptimizerResults(props: {
 									: <span class="v2-opt-muted">no skills added</span>}
 							</div>
 							{missing.length > 0 && (
-								<div class="v2-opt-missing">
-									<span class="v2-opt-muted">Not in this build, but in #1:</span>
-									<div class="v2-opt-chips">{missing.map((id) => <SkillChip id={id} key={id} tone="missing" />)}</div>
-								</div>
+								<MissingSkills ids={missing} />
 							)}
 						</div>
 					);
@@ -1475,6 +1472,31 @@ function OptimizerResults(props: {
 				{leftOut > 0 ? ` · ${leftOut} skill${leftOut === 1 ? '' : 's'} left the pool before the search` : ''}
 			</div>
 		</section>
+	);
+}
+
+// A build far behind #1 can miss most of its skills, and the full list buried the builds under it.
+const MISSING_SHOWN = 8;
+
+/** The #1 skills a build lacks: the first few, and the rest behind a toggle. */
+function MissingSkills({ ids }: { ids: string[] }) {
+	const [all, setAll] = useState(false);
+	const shown = all ? ids : ids.slice(0, MISSING_SHOWN);
+	const hidden = ids.length - shown.length;
+	return (
+		<div class="v2-opt-missing">
+			<span class="v2-opt-muted">Not in this build, but in #1 ({ids.length}):</span>
+			<div class="v2-opt-chips">
+				{shown.map((id) => <SkillChip id={id} key={id} tone="missing" />)}
+				{(hidden > 0 || all) && ids.length > MISSING_SHOWN && (
+					<button type="button" class="v2-link-btn v2-opt-missing-more"
+						onClick={(e) => { e.stopPropagation(); setAll(!all); }}
+						onKeyDown={(e) => e.stopPropagation()}>
+						{all ? 'Show fewer' : `+${hidden} more`}
+					</button>
+				)}
+			</div>
+		</div>
 	);
 }
 

@@ -185,7 +185,7 @@ export function SimAdvancedControls({
 				? "Chrome blocked this page from reaching your local server. Allow Local network in this site's settings, then press Check."
 				: simServer.access === 'prompt' && needsGestureFor(simServer.url)
 					? 'Press Check to use your local sim server. Chrome asks once for permission to reach it.'
-					: 'Sim server not running. Start it, then press Check.';
+					: 'No sim server found. It is optional: simulations run in this browser tab. To run them outside the tab, start sim-server.bat from the repository, then press Check.';
 	return (
 		<div class="v2-sim-advanced">
 			{setThreads && (
@@ -248,8 +248,8 @@ export function SimAdvancedControls({
 
 			<span class="v2-globalsim-notice">
 				Compare, skill chart and the optimizer run the GlobalSim full-field engine (9-runner mob field, margin in lengths, vs Base points).
-				{typeof globalsimUncoveredCount === 'number' && (
-					` ${globalsimUncoveredCount} skills not yet supported by GlobalSim.`
+				{typeof globalsimUncoveredCount === 'number' && globalsimUncoveredCount > 0 && (
+					` ${globalsimUncoveredCount} in-game skill${globalsimUncoveredCount === 1 ? ' is' : 's are'} not yet supported by GlobalSim.`
 				)}
 			</span>
 		</div>

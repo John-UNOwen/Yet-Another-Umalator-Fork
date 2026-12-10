@@ -71,7 +71,7 @@ function SaveTraineeModal({ isOpen, onClose, onSave, defaultName }: SaveTraineeM
 		<Modal
 			isOpen={isOpen}
 			onClose={onClose}
-			title="Save Trainee"
+			title="Save build"
 			size="sm"
 			footer={
 				<>
@@ -617,7 +617,7 @@ export function TraineesTab({
 						onClick={() => handleOpenSaveModal(1)}
 						icon={<Save size={12} />}
 					>
-						Save Trainee{showUma2Button ? ' (1)' : ''}
+						Save Uma 1
 					</Button>}
 					{showUma2Button && (
 						<Button
@@ -626,7 +626,7 @@ export function TraineesTab({
 							onClick={() => handleOpenSaveModal(2)}
 							icon={<Save size={12} />}
 						>
-							Save Trainee (2)
+							Save Uma 2
 						</Button>
 					)}
 					{!pickLabel && <Button
@@ -647,6 +647,7 @@ export function TraineesTab({
 					<Tooltip content={viewMode === 'sections' ? 'Switch to folder view' : 'Switch to section view'} position="top">
 						<button
 							class="v2-view-toggle-btn"
+							aria-label={viewMode === 'sections' ? 'Switch to folder view' : 'Switch to section view'}
 							onClick={() => setViewMode(v => v === 'sections' ? 'drilldown' : 'sections')}
 						>
 							{viewMode === 'sections' ? <Layers size={16} /> : <List size={16} />}
@@ -661,7 +662,7 @@ export function TraineesTab({
 					<Upload size={48} strokeWidth={1} />
 					<p>No saved builds yet</p>
 					<p class="v2-trainees-empty-hint">
-						Configure an uma and click "Save Trainee" to save your first build
+						Set up an uma and click "Save Uma 1" to save your first build
 					</p>
 				</div>
 			) : viewMode === 'sections' ? (

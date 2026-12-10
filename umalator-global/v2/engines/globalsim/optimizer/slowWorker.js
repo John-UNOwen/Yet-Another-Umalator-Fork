@@ -29,7 +29,7 @@ async function loadWasm() {
 	const dynImport = new Function('u', 'return import(u)');
 	const mod = await dynImport(pathToFileURL(path.join(workerData.pkgDir, 'globalsim_wasm.js')).href + `?w=${wasmSeq++}`);
 	const init = mod.default ?? mod.init;
-	await init(fs.readFileSync(path.join(workerData.pkgDir, 'globalsim_wasm_bg.wasm')));
+	await init({ module_or_path: fs.readFileSync(path.join(workerData.pkgDir, 'globalsim_wasm_bg.wasm')) });
 	return {
 		register_geometry: (courseId, jsonText) => mod.register_geometry(courseId, jsonText),
 		PreparedRace: mod.PreparedRace,
