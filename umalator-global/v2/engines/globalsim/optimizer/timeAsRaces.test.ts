@@ -201,6 +201,9 @@ test('the count schedule is the count preset with the timed tunables kept', t =>
 	t.equal(tuned.gSeedsMin, 800, 'a user verify setting survives the conversion');
 	t.equal(tuned.gSeedsCap, 3_200, 'and so does its cap');
 	t.equal(tuned.contribSeeds, 500, 'as do the worth races');
+	const same = countSchedule(applyTuning(STANDARD, { verifySeeds: STANDARD.gSeedsMin }), 250_000);
+	t.equal(same.gSeedsMin, STANDARD.gSeedsMin, 'a typed value equal to the timed preset\'s is still the user\'s');
+	t.equal(same.gSeedsCap, 4 * STANDARD.gSeedsMin, 'with its 4x cap');
 	const q = countSchedule(effortConfig('quick'), 60_000);
 	t.equal(q.gSeedsMin, 700, 'Quick takes its own count verify floor');
 	t.equal(q.timeBudgetMs, Infinity, 'and no clock');

@@ -375,8 +375,10 @@ export async function runGlobalsimSkillChart(input: GlobalsimSkillChartInput): P
 	const collector = createChartCollector(input.distance, input.skills);
 	const buildErrors: string[] = [];
 
-	// Baseline for the FULL seed list, once (shared by every skill and round).
-	const baseBuild = buildGlobalsimChartJobs(input, BASE_KEY, input.uma, seeds);
+	// Baseline for round 1's seeds, shared by every skill. Round 2 races the
+	// baseline on its own seeds only when a skill survives, so a fast chart or
+	// a round 2 with no survivors races no baseline it never pairs.
+	const baseBuild = buildGlobalsimChartJobs(input, BASE_KEY, input.uma, seeds1);
 	buildErrors.push(...baseBuild.errors);
 	if (!baseBuild.jobs.length) throw new Error(`GlobalSim chart baseline setup failed: ${buildErrors.join('; ') || 'no seeds'}`);
 
@@ -457,13 +459,15 @@ export async function runGlobalsimSkillChart(input: GlobalsimSkillChartInput): P
 			if (survivors.length) {
 				for (const v of survivors) collector.markRound(v.skill, 2);
 				input.onRound?.(2, 2);
-				const r2Jobs: PoolJob[] = [];
+				const base2 = buildGlobalsimChartJobs(input, BASE_KEY, input.uma, seeds2, { idTag: 'r2.' });
+				buildErrors.push(...base2.errors);
+				const r2Jobs: PoolJob[] = [...base2.jobs];
 				for (const v of survivors) {
 					const built = buildGlobalsimChartJobs(input, v.key, v.horse, seeds2, { trackSkillId: v.skill, idTag: 'r2.' });
 					if (built.errors.length) { buildErrors.push(...built.errors); continue; }
 					r2Jobs.push(...built.jobs);
 				}
-				if (r2Jobs.length) await runBatch(r2Jobs);
+				if (r2Jobs.length > base2.jobs.length) await runBatch(r2Jobs);
 			}
 		}
 	} finally {

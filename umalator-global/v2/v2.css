@@ -768,6 +768,12 @@ body {
   text-transform: uppercase;
 }
 
+/* Share button: copies the setup link, same height as RUN and settings */
+.v2-share-btn.v2-button {
+  padding: 0 var(--space-md);
+  height: 34px;
+}
+
 /* Settings button (icon-only, extends Button) */
 .v2-settings-btn.v2-button {
   padding: 0;
@@ -2252,6 +2258,20 @@ body {
   .v2-preset-select {
     width: 160px;
   }
+}
+
+/* Below about 1040px the selects and the actions overlap on one row, so the
+   actions get a row of their own. */
+@media (max-width: 1100px) {
+  .v2-header {
+    grid-template-columns: 1fr;
+    grid-template-areas:
+      "left"
+      "right"
+      "center"
+      "sub";
+  }
+  .v2-header-right { justify-content: flex-end; }
 }
 
 @media (max-width: 900px) {
@@ -6629,6 +6649,13 @@ body {
     display: none;
   }
 
+  /* These share the toggle's look but have no other home on phones: the Team
+     card's Uma 1 / Uma 2 switch and the More sheet's Layout switch. */
+  .v2-mode-toggle.v2-cd-build-toggle,
+  .v2-mobile-settings .v2-mode-toggle.v2-field-layout-toggle {
+    display: flex;
+  }
+
   /* Footer adjustments */
   .v2-footer {
     padding-bottom: calc(var(--space-lg) + 64px + env(safe-area-inset-bottom, 0));
@@ -8768,7 +8795,7 @@ tr:hover .v2-skill-hide-btn {
 	.v2-gs-tile.wide { grid-column: 1 / -1; }
 }
 
-/* Configure team: team badges on the grid cells */
+/* Edit field: team badges on the grid cells */
 .v2-team-cell[class*="team-"] { position: relative; }
 .v2-team-cell.team-0 { box-shadow: inset 0 3px 0 var(--color-primary); }
 .v2-team-cell.team-1 { box-shadow: inset 0 3px 0 #4a9eff; }
@@ -9464,7 +9491,7 @@ tr:hover .v2-skill-hide-btn {
   min-height: 0;
 }
 
-/* Header: the Edit teams button in front of the Field select. An outlined
+/* Header: the Edit field button in front of the Field select. An outlined
    accent button, so it reads as an action and not as a select or as the
    active half of the Mob field / Head-to-head switch beside it. */
 .v2-field-team-btn.v2-button {

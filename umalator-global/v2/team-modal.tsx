@@ -1,5 +1,5 @@
 /**
- * Configure team: make, edit and delete the mob fields (team presets), and lay
+ * Edit field: make, edit and delete the mob fields (team presets), and lay
  * out the 9 gates on a 3×3 grid. One cell is the tested uma; the other 8 are
  * the runners it races against. A runner is edited with the uma panel, or
  * picked from the Saved and Umas tabs.
@@ -338,7 +338,7 @@ export function TeamModal(props: TeamModalProps) {
 	const selRunner = typeof sel === 'number' ? runners[sel] : null;
 
 	return (
-		<Modal isOpen={isOpen} onClose={onClose} title="Configure team" size="xl" className="v2-team-modal">
+		<Modal isOpen={isOpen} onClose={onClose} title="Edit field" size="xl" className="v2-team-modal">
 			<div class="v2-team-toolbar">
 				<CustomSelect value={fieldId} onChange={(v) => onFieldChange(v as string)} options={options} className="v2-team-select" />
 				<div class="v2-team-actions">
@@ -360,8 +360,7 @@ export function TeamModal(props: TeamModalProps) {
 				</div>
 			) : (
 				<div class="v2-team-note">
-					Built-in field, read-only. Duplicate it to make your own. A copy races its runners'
-					skills at level 3, like your own umas, where the built-in races them at level 1.
+					Built-in field, read-only. Duplicate it to make your own.
 				</div>
 			)}
 
@@ -370,7 +369,7 @@ export function TeamModal(props: TeamModalProps) {
 					<span class="v2-team-setting-label">Gate</span>
 					<div class="v2-mode-toggle v2-field-layout-toggle" role="group" aria-label="Gate">
 						<button type="button" class={fixed ? 'active' : ''} onClick={() => { if (!fixed) setGate(0); }}>Fixed</button>
-						<button type="button" class={!fixed ? 'active' : ''} onClick={() => setGate('auto')}>Random</button>
+						<button type="button" class={!fixed ? 'active' : ''} onClick={() => setGate('auto')}>Auto (per seed)</button>
 					</div>
 				</div>
 				<div class="v2-team-setting">

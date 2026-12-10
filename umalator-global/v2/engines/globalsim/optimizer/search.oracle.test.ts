@@ -916,6 +916,51 @@ test('count mode never pairs restarts on the device branch', async t => {
 	t.end();
 });
 
+// Custom fixed work: one race budget, sized per distinct starting build and
+// shared out start by start. Without the split the first climb on a wide pool
+// spent most of the budget and the later starts never ran.
+test('custom count: every distinct start runs on its share of the races, and the run repeats', async t => {
+	const inst = genInstance(11, 100, 101);
+	const PER = 25_000;
+	const base: EffortConfig = {
+		...TEST_CFG, preset: 'custom', restarts: 6, dMaxIters: 2, kicks: 4, climbRaces: 400_000,
+		raceBudget: 6 * PER, timeBudgetMs: Infinity, gSeedsMin: 200, gSeedsCap: 400, contribSeeds: 100,
+	};
+	const run = async (cfg: EffortConfig) => {
+		const ev = new OracleEval(inst);
+		const marks: number[] = [];
+		let searchEnd = -1;
+		const res = await runOptimizer(ev, { space: inst.space, scenarioIdx: 0, objective: 'meanLead', aggregation: 'mean', effort: cfg },
+			createController(), (p) => {
+				const m = /restart (\d+)\//.exec(p.note ?? '');
+				if (m && marks[+m[1] - 1] == null) marks[+m[1] - 1] = ev.racesRun();
+				if (p.stage === 'verify' && searchEnd < 0) searchEnd = ev.racesRun();
+			});
+		const out = { res, marks, searchEnd, races: ev.racesRun() };
+		ev.dispose();
+		return out;
+	};
+	const split = await run({ ...base, splitRacesPerStart: true, racesPerStart: PER });
+	const st = split.res.starts!;
+	t.ok(st && st.asked === 6 && st.distinct >= 3 && st.distinct <= 6, `starts reported, several distinct (${JSON.stringify(st)})`);
+	t.equal(st.ran, st.distinct, 'every distinct start ran');
+	const budget = st.distinct * PER;
+	// One batch can carry a start past its line before the next check sees it.
+	const SLACK = 10_000;
+	t.ok(split.searchEnd <= budget + SLACK, `the search stayed in the per-distinct-start budget (${split.searchEnd} of ${budget})`);
+	for (let k = 0; k < split.marks.length; k++) {
+		const end = k + 1 < split.marks.length ? split.marks[k + 1] : split.searchEnd;
+		const share = (budget - split.marks[k]) / (st.distinct - k);
+		t.ok(end - split.marks[k] <= share + SLACK, `start ${k + 1} spent ${end - split.marks[k]} of its ${Math.round(share)} share`);
+	}
+	const again = await run({ ...base, splitRacesPerStart: true, racesPerStart: PER });
+	t.deepEqual({ id: again.res.best.build.id, races: again.races }, { id: split.res.best.build.id, races: split.races }, 'the same seed and settings repeat the run');
+	const whole = await run(base);
+	t.ok(whole.res.starts!.ran < st.ran, `without the split fewer starts run (${whole.res.starts!.ran} vs ${st.ran})`);
+	t.comment(`unsplit marks ${JSON.stringify(whole.marks)}, split marks ${JSON.stringify(split.marks)}`);
+	t.end();
+});
+
 // The race climb under a time limit. The harness sleeps in proportion to the
 // races it runs (120 per ms), so a 6 s limit behaves like a real one. The
 // certify climb lets its first restart's waves run into the limit (the career

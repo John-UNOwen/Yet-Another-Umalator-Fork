@@ -922,7 +922,9 @@ function App() {
     setUma1(state);
   }, []);
 
+  // A reset wipes the build and the autosave keeps it, so both ask first.
   const handleUma1Reset = useCallback(() => {
+    if (!window.confirm("Reset Uma 1 to the default build? Its unsaved build is lost.")) return;
     setUma1(defaultUmaState);
   }, []);
 
@@ -935,6 +937,7 @@ function App() {
   }, []);
 
   const handleUma2Reset = useCallback(() => {
+    if (!window.confirm("Reset Uma 2 to the default build? Its unsaved build is lost.")) return;
     setUma2(defaultUmaState);
   }, []);
 
@@ -946,7 +949,7 @@ function App() {
     setUma2(defaultUmaState);
   }, []);
 
-  // Copy Link, from the header menu and the phone settings sheet. A short
+  // Copy Link, from the header Share button and the phone settings sheet. A short
   // notice says it worked. When the clipboard refuses, the link is shown so
   // it can be copied by hand.
   // A newer deploy than this page: offered as a reload (update-check.tsx).
@@ -983,25 +986,30 @@ function App() {
     setUma2(uma1);
   }, [uma1, uma2]);
 
-  // Optimizer "Open in Compare": copy the optimized uma (uma1) and apply the
-  // recommended build's added skills (group-exclusive, same rule as the chart
+  // Optimizer "Open in Compare": copy the uma the run optimized and apply the
+  // build's added skills (group-exclusive, same rule as the chart
   // double-click) as Uma 2, so it can be compared against the current build.
-  const handleOpenInCompare = useCallback((addedSkillIds: string[]) => {
+  const handleOpenInCompare = useCallback((addedSkillIds: string[], baseUma?: UmaState) => {
+    const base = baseUma ?? uma1;
+    // Uma 2 may hold a build of its own, which this replaces.
+    const own = JSON.stringify(uma2);
+    if (own !== JSON.stringify(defaultUmaState) && own !== JSON.stringify(uma1)
+      && !window.confirm("Replace Uma 2 with this build? Uma 2's current build is lost.")) return;
     setUma2(() => {
-      let skills = [...uma1.skills];
+      let skills = [...base.skills];
       for (const skillId of addedSkillIds) {
         const groupId = (skillmeta as Record<string, { groupId?: string }>)[skillId]?.groupId;
         if (!groupId) continue;
         skills = skills.filter((id) => (skillmeta as Record<string, { groupId?: string }>)[id]?.groupId !== groupId);
         if (!skills.includes(skillId)) skills.push(skillId);
       }
-      return { ...uma1, skills };
+      return { ...base, skills };
     });
     // Uma 2 only exists in Compare mode: without the switch the drawer selected
     // a tab that is not drawn and showed nothing.
     setMode("compare");
     setActiveUmaTab(2);
-  }, [uma1]);
+  }, [uma1, uma2]);
 
   // The Uma 2 tab is drawn only in Compare mode. Leaving Compare with it
   // selected would leave the drawer empty, so fall back to Uma 1.
@@ -1224,6 +1232,9 @@ function App() {
   // field change, the table is marked stale instead of passing for current.
   const chartSetupKey = JSON.stringify([uma1, courseId, ground, weather, season, time, activeMobPreset, globalsimGate]);
   const [chartRunKey, setChartRunKey] = useState<string | null>(null);
+  // The same for Compare: both umas and the layout matter there too.
+  const compareSetupKey = JSON.stringify([uma1, uma2, courseId, ground, weather, season, time, activeMobPreset, globalsimGate, globalsimLayout]);
+  const [compareRunKey, setCompareRunKey] = useState<string | null>(null);
   const handleRunSkillChart = useCallback((runSeed: number) => {
     chartAbortRef.current?.abort();
     chartAbortRef.current = null;
@@ -1396,6 +1407,7 @@ function App() {
     globalsimThreads,
     simServerOnline,
     globalsimWorkerFactory,
+    globalsimGpuFactory,
     skillPool,
     chartFocusOn,
     chartIncluded,
@@ -1422,11 +1434,11 @@ function App() {
     // A team with a runner the engine refuses would race the Default field
     // instead: say so rather than run a field the user didn't pick.
     if (activeTeam && activeField.errors.length) {
-      setGlobalsimError(`The field "${activeTeam.name}" can't run: ${activeField.errors.join(" ")} Fix it in Team, or pick another field.`);
+      setGlobalsimError(`The field "${activeTeam.name}" can't run: ${activeField.errors.join(" ")} Fix it in Edit field, or pick another field.`);
       return;
     }
     if (mode === "compare" && globalsimLayout === "team" && teamProblem) {
-      setGlobalsimError(`Team mode can't run: ${teamProblem} Set the teams in Edit teams.`);
+      setGlobalsimError(`Team mode can't run: ${teamProblem} Set the teams in Edit field.`);
       return;
     }
     // A run is when an old page meets a newer engine, so look for a deploy now.
@@ -1450,6 +1462,7 @@ function App() {
       setCompareRunning(true);
       track("compare-run");
       setResults(null);
+      setCompareRunKey(compareSetupKey);
       // The runners as they race, so the results name and show them even
       // after the field or the builds change.
       setCompareRoster({
@@ -1582,8 +1595,10 @@ function App() {
     globalsimThreads,
     simServerOnline,
     globalsimWorkerFactory,
+    globalsimGpuFactory,
     teamTags,
     teamProblem,
+    compareSetupKey,
   ]);
 
   // Get current snapshot based on displayRun selection
@@ -1638,7 +1653,7 @@ function App() {
         if ((e as any)?.name !== "AbortError") console.warn("[GlobalSim] skill track view failed:", e);
       });
     return () => controller.abort();
-  }, [mode, chartRunning, selectedSkillForChart, skillChartResults, globalsimThreads, simServerOnline, globalsimWorkerFactory]);
+  }, [mode, chartRunning, selectedSkillForChart, skillChartResults, globalsimThreads, simServerOnline, globalsimWorkerFactory, globalsimGpuFactory]);
 
   // Skill chart snapshot - selected skill's run data for visualization
   const skillChartSnapshot = useMemo(() => {
@@ -2054,6 +2069,15 @@ function App() {
                 >
                   {runLabel}
                 </Button>
+                <Button
+                  variant="secondary"
+                  className="v2-share-btn"
+                  icon={<Link size={14} />}
+                  title="Copy a link to this setup"
+                  onClick={() => void handleCopyLink()}
+                >
+                  Share
+                </Button>
                 <Dropdown
                   trigger={
                     <Button variant="secondary" className="v2-settings-btn" ariaLabel="Settings">
@@ -2155,13 +2179,6 @@ function App() {
                         </div>
                       ),
                     },
-                    { id: "divider-link", label: "", divider: true },
-                    {
-                      id: "copy-link",
-                      label: "Copy Link",
-                      icon: <Link size={16} />,
-                      onClick: () => void handleCopyLink(),
-                    },
                   ]}
                 />
               </div>
@@ -2180,7 +2197,7 @@ function App() {
                     setAutoSeed={setAutoSeed}
                     hideNotInGame={hideNotInGame}
                     setHideNotInGame={setHideNotInGame}
-                    samplesIgnored={mode === "skill"}
+                    samplesIgnored={mode !== "compare"}
                   />
                 </div>
                 <button
@@ -2565,6 +2582,7 @@ function App() {
                     displayRun={displayRun}
                     onDisplayRunChange={setDisplayRun}
                     roster={compareRoster}
+                    dirty={compareRunKey !== null && compareRunKey !== compareSetupKey}
                   />
                 ) : null}
 
@@ -2691,7 +2709,7 @@ function App() {
                       onChange={handleUma1Change}
                       onLoad={handleUma1Load}
                       onReset={handleUma1Reset}
-                      onResetAll={handleResetAll}
+                      onResetAll={mode === "compare" ? handleResetAll : undefined}
                       title={mode === "compare" ? "Umamusume 1" : "Umamusume"}
                       courseDistance={
                         (courseData as Record<string, { distance: number }>)[
@@ -2710,7 +2728,7 @@ function App() {
                       onChange={handleUma2Change}
                       onLoad={handleUma2Load}
                       onReset={handleUma2Reset}
-                      onResetAll={handleResetAll}
+                      onResetAll={mode === "compare" ? handleResetAll : undefined}
                       title="Umamusume 2"
                       courseDistance={
                         (courseData as Record<string, { distance: number }>)[
@@ -2768,7 +2786,7 @@ function App() {
               </button>
 
               <div class="v2-drawer-header">
-                <h2>Race Summary</h2>
+                <h2>Race Summary{results?.runData ? ` · ${displayRun} run` : ""}</h2>
                 <button
                   aria-label="Close the race summary"
                   onClick={() => {
@@ -2781,14 +2799,15 @@ function App() {
               </div>
 
               <div class="v2-drawer-content">
-                {results?.runData?.medianrun ? (
+                {currentSnapshot ? (
+                  // The same run the track overlay shows, so the two views agree.
                   <RaceSummary
-                    medianrun={results.runData.medianrun}
+                    medianrun={currentSnapshot}
                     courseDistance={
                       (courseData as any)[courseId]?.distance ?? 2000
                     }
                     skillnames={skillnames}
-                    result={calcStats(results.results).median}
+                    result={calcStats(results!.results)[displayRun]}
                   />
                 ) : (
                   <p
@@ -3086,10 +3105,20 @@ function App() {
                         setAutoSeed={setAutoSeed}
                         hideNotInGame={hideNotInGame}
                         setHideNotInGame={setHideNotInGame}
-                        samplesIgnored={mode === "skill"}
+                        samplesIgnored={mode !== "compare"}
                         globalsimUncoveredCount={globalsimUncoveredCount}
                         threads={globalsimThreads}
                         setThreads={setGlobalsimThreads}
+                        simServer={{
+                          url: simServerUrl, setUrl: setSimServerUrl,
+                          token: simServerToken, setToken: setSimServerToken,
+                          online: simServerOnline, cores: simServerCores,
+                          tokenRejected: simServerTokenRejected, access: simAccess,
+                          engineError: simServerEngineError,
+                          check: () => { void checkSimServer({ gesture: true }); },
+                          gpu: simServerGpuPlan,
+                        }}
+                        lastJob={lastSimJob}
                       />
                     </div>
                     <div class="v2-mobile-settings-section">

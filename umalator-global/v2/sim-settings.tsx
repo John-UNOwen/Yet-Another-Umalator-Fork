@@ -28,7 +28,7 @@ interface SimCommonProps {
 	setSeed: (v: number) => void;
 	autoSeed: boolean;
 	setAutoSeed: (v: boolean) => void;
-	/** Set in Skill mode: the chart races a fixed seed count, so Samples has no effect there. */
+	/** Set outside Compare: the chart and the optimizer size their own races, so Samples has no effect there. */
 	samplesIgnored?: boolean;
 	hideNotInGame: boolean;
 	setHideNotInGame: (v: boolean) => void;
@@ -100,7 +100,7 @@ export function SimCommonControls({
 					value={samples}
 					onInput={handleSamplesChange}
 					disabled={samplesIgnored}
-					title={samplesIgnored ? 'The skill chart races a fixed 200 seeds per skill (50 in Fast mode), so Samples applies to Compare only.' : undefined}
+					title={samplesIgnored ? 'Samples applies to Compare only. The skill chart races a fixed 200 seeds per skill (50 in Fast mode), and the optimizer sets its own race counts.' : undefined}
 					min={1}
 					max={MAX_SAMPLES}
 				/>

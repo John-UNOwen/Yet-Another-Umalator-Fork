@@ -38,7 +38,7 @@ import { createGlobalsimWorkerCore, WasmApi } from './workerCore';
 import {
 	runGlobalsimSkillChart, createChartCollector, buildGlobalsimChartJobs, withSkillSwappedIn,
 	GlobalsimSkillChartInput, CHART_FILTER_MAX_L, CHART_FILTER_SPREAD_L,
-	CHART_DEFAULT_SEEDS, CHART_MAX_SEEDS, resolveChartSeedCount,
+	CHART_DEFAULT_SEEDS, CHART_FAST_SEEDS, CHART_MAX_SEEDS, resolveChartSeedCount,
 } from './chart';
 import { newAggregate, addPair, summarizeAggregate, ci95, medianOf, SeedCompactRecord } from './metrics';
 import type { SkillChartResult } from '../../skill-chart-types';
@@ -405,10 +405,12 @@ class CountingChartWorker implements WorkerLike {
 	private respond(m: any): void {
 		if (m.type === 'prepare') { this.fire({ type: 'prepared', id: m.id, setupKey: m.setupKey, ok: true }); return; }
 		if (m.type === 'run') {
-			// The baseline pass runs over the FULL resolved seed list once — its
-			// dispatch count IS the effective per-skill total.
-			if (String(m.jobId).split('|')[0] === 'base') for (const s of m.seeds as number[]) this.baselineSeeds.add(s);
-			const records = (m.seeds as number[]).map(seed => ({ seed, finishTimeRaw: 10.5, finishOrder: 1 }));
+			// The baseline is raced on round 1's seeds, then on round 2's when a
+			// skill survives, so its dispatch count IS the effective per-skill total.
+			const base = String(m.jobId).split('|')[0] === 'base';
+			if (base) for (const s of m.seeds as number[]) this.baselineSeeds.add(s);
+			// The skill's gain varies by seed, so it passes round 1's filter and round 2 runs.
+			const records = (m.seeds as number[]).map(seed => ({ seed, finishTimeRaw: base ? 10.5 : 10.5 - (seed % 7) * 0.1, finishOrder: 1 }));
 			this.fire({ type: 'chunk', jobId: m.jobId, ok: true, records });
 		}
 	}
@@ -430,5 +432,15 @@ test('seed cap: sampleCount 10000 dispatches ≤ CHART_MAX_SEEDS baseline seeds 
 	t.equal(dispatched, CHART_MAX_SEEDS, 'effective per-skill total is exactly the cap (1000, not 10000)');
 	t.ok(rows.length === 1, 'one skill row produced');
 	t.ok((rows[0].globalsim?.n ?? 0) <= CHART_MAX_SEEDS, `row sample count ≤ ${CHART_MAX_SEEDS}`);
+	t.end();
+});
+
+test('fast mode races the baseline only on the seeds its one round uses', async t => {
+	const workers: CountingChartWorker[] = [];
+	const factory: WorkerFactory = () => { const w = new CountingChartWorker(); workers.push(w); return w; };
+	await runGlobalsimSkillChart(chartInput({ skills: ['200011'], fastMode: true, threads: 2, workerFactory: factory }));
+	let dispatched = 0;
+	for (const w of workers) dispatched += w.baselineSeeds.size;
+	t.equal(dispatched, CHART_FAST_SEEDS, `the baseline raced ${CHART_FAST_SEEDS} seeds, not the full ${CHART_DEFAULT_SEEDS}`);
 	t.end();
 });

@@ -429,11 +429,13 @@ export function SkillChartPane(props: SkillChartPaneProps) {
 	return (
 		<div class={`v2-skill-chart-wrapper${props.dirty ? ' dirty' : ''}`} ref={root}>
 			<table class="v2-skill-chart-table">
-				{gsActive && props.dirty && (
-					<caption class="v2-skill-chart-note" style={{ captionSide: 'top', textAlign: 'left', fontSize: 12, opacity: 0.75, padding: '4px 8px' }}>
-						<strong>The build, course or conditions changed since this run: press RUN to measure them.</strong>
-					</caption>
-				)}
+				<caption class="v2-skill-chart-note" style={{ captionSide: 'top', textAlign: 'left', fontSize: 12, opacity: 0.75, padding: '4px 8px' }}>
+					{gsActive && props.dirty && (
+						<div><strong>The build, course or conditions changed since this run: press RUN to measure them.</strong></div>
+					)}
+					{/* Double-click is the only add gesture on a row and touch screens rarely send it. */}
+					<div>Click a row to show it on the track. To add a skill to Uma 1, double-click its row or click its icon.</div>
+				</caption>
 				<thead>
 					{table.getHeaderGroups().map(headerGroup => (
 						<tr key={headerGroup.id}>

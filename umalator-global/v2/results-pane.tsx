@@ -587,9 +587,11 @@ interface V2ResultsPaneProps {
 	onDisplayRunChange: (run: 'mean' | 'median' | 'min' | 'max') => void;
 	/** Who raced the Compare on screen (names and stats for the runner details). */
 	roster?: CompareRoster | null;
+	/** The umas, course, conditions or field changed since these results were run. */
+	dirty?: boolean;
 }
 
-export function V2ResultsPane({ results, isRunning, progress, onRunSimulation, displayRun, onDisplayRunChange, roster }: V2ResultsPaneProps) {
+export function V2ResultsPane({ results, isRunning, progress, onRunSimulation, displayRun, onDisplayRunChange, roster, dirty }: V2ResultsPaneProps) {
 
 	const stats = useMemo(() => {
 		if (!results) return null;
@@ -627,6 +629,11 @@ export function V2ResultsPane({ results, isRunning, progress, onRunSimulation, d
 
 	return (
 		<div class="v2-results-pane">
+			{dirty && !isRunning && (
+				<div class="v2-opt-notice warn" role="status">
+					The umas, course, conditions or field changed since this run, so these results are for the old setup. Press RUN to update them.
+				</div>
+			)}
 			{/* Summary stats */}
 			<ResultsSummary stats={stats!} samples={results.results.length} displayRun={displayRun} />
 

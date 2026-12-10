@@ -765,6 +765,8 @@ async function runSingleScenario(
 	// §3.B.2: every restart's final build; the shortlist always includes them
 	// (Stage G can only choose among the builds it is given).
 	const restartEnds: BuildRefLite[] = [];
+	/** Starting builds asked for, found distinct by Stage C, and begun. */
+	const startsInfo = { asked: Math.max(1, cfg.restarts), distinct: 0, ran: 0 };
 	// §C certificates per restart end: p1 = every feasible N1 move (drop, add,
 	// swap, 2-for-1, 1-for-2) had its UCB on Δ below δ_min; p2 = the N2 screen
 	// (2-for-2 among the 8 lowest-value owned × the 8 best free) was clean too.
@@ -780,8 +782,9 @@ async function runSingleScenario(
 	const pinnedShort = new Set<string>();
 	// Every result reports the restart ends, a stopped run's too (Until
 	// stopped only ever ends by Stop).
-	const withEnds = <R extends { restartEnds?: unknown }>(res: R): R => {
+	const withEnds = <R extends { restartEnds?: unknown; starts?: unknown }>(res: R): R => {
 		res.restartEnds = restartEnds.map(b => ({ id: b.id, selection: [...b.selection] }));
+		if (startsInfo.distinct > 0) res.starts = { ...startsInfo };
 		return res;
 	};
 	// F5: two restarts run at once on a timed run, so one incumbent per restart
@@ -1060,6 +1063,7 @@ async function runSingleScenario(
 		const b = remember(refOf(selFromKnap(sol.selection.values())));
 		if (!startBuilds.some(s => s.id === b.id)) startBuilds.push(b);
 	}
+	const distinctStarts = startBuilds.length;
 	// Stage A opening book (§8 A): prior strong builds become extra restart
 	// points when still affordable + legal. Re-filtered against the CURRENT
 	// space, so a stale book entry can only ever be skipped, never misused.
@@ -1072,6 +1076,13 @@ async function runSingleScenario(
 		if (!startBuilds.some(s => s.id === b.id)) startBuilds.push(b);
 	}
 	emit('knapsack', `${startBuilds.length} restart points`, startBuilds.length ? provisional(startBuilds[startBuilds.length - 1]) : undefined);
+	startsInfo.distinct = distinctStarts;
+	// Custom fixed work with no race count set pays for the starts the knapsack
+	// really found, which can be fewer than asked once duplicates are dropped.
+	if (cfg.racesPerStart && input.scenarioRaceBudget == null) {
+		budgetRaces = Math.max(1, startBuilds.length) * cfg.racesPerStart;
+		dbg('race budget from', startBuilds.length, 'distinct starts:', budgetRaces);
+	}
 
 	// ── Stage E: surrogate model state (§8 E) ─────────────────────────────────
 	// Every cached build with a decent search-ℓ estimate becomes a training
@@ -1153,8 +1164,12 @@ async function runSingleScenario(
 	/** One restart's whole search: Stage D, the climb, the ILS and its end. The
 	 *  clock and the route view belong to this restart, so two restarts can run on
 	 *  different pools at the same time without sharing a budget. */
-	const runRestart = async (s: number, sev: SearchEvaluator, clock: { at: number; deadline: number }, isPolish: boolean): Promise<void> => {
+	const runRestart = async (s: number, sev: SearchEvaluator, clock: { at: number; deadline: number; raceEnd?: number }, isPolish: boolean): Promise<void> => {
+		if (!isPolish && !passOf[s]) startsInfo.ran++;
 		const dDeadline = Number.isFinite(clock.deadline) ? clock.at + CLIMB_STAGE_D_SHARE * (clock.deadline - clock.at) : Infinity;
+		/** The race count this restart stops at (its share of a split budget). */
+		const raceEnd = clock.raceEnd ?? Infinity;
+		const overShare = (): boolean => sev.racesRun() >= raceEnd;
 		let X = startBuilds[s];
 		const value = new Map<string, number>();   // in-context option values (ℓ deltas)
 		const valueN = new Map<string, number>();  // …and the seed count each was measured at
@@ -1206,7 +1221,7 @@ async function runSingleScenario(
 			}
 		};
 		for (let it = 0; it < (isPolish ? 0 : cfg.dMaxIters); it++) {
-			if (overBudget() || (!converted && Date.now() > dDeadline)) break;
+			if (overBudget() || overShare() || (!converted && Date.now() > dDeadline)) break;
 			// §E: sell known-dead skills before weighing the round (free).
 			X = sellDead(X);
 			pinSearch(s, X); // §K: the incumbent of this round's ladders is pinned
@@ -1328,7 +1343,7 @@ async function runSingleScenario(
 				ns: NS_SEARCH, scenarioIdx: si, incumbent: X,
 				candidates: cands.sort((a, b) => (a.id < b.id ? -1 : 1)), pick: searchPick, cfg,
 				prior: diffPrior(surrogate, X), // the raw fit, not the r2-gated one (see diffPrior)
-				stopped: () => ctrl.stopped() || overBudget() || (!converted && Date.now() > dDeadline),
+				stopped: () => ctrl.stopped() || overBudget() || overShare() || (!converted && Date.now() > dDeadline),
 			});
 			if (bres.truncated) { dbg('  D batch truncated, the branch window is over'); break; }
 			if (bres.priorCut) dbg('  prior-cut', bres.priorCut, 'of', cands.length, 'candidates (Δ-SE bound under δ_min)');
@@ -1485,7 +1500,7 @@ async function runSingleScenario(
 		// restart cannot spend the whole budget before a boundary sees it. The
 		// polish reads a shorter window, when it still has races to give back.
 		const climbOut = (): boolean => {
-			if (ctrl.stopped() || overBudget()) return true;
+			if (ctrl.stopped() || overBudget() || overShare()) return true;
 			if (converted) {
 				const races = sev.racesRun() - climbRaces0;
 				const ms = Date.now() - climbAt;
@@ -1506,7 +1521,7 @@ async function runSingleScenario(
 		 *  time left in its slice at this restart's own rate. A fresh restart has
 		 *  no rate yet, so the race budget alone decides until one is measured. */
 		const climbRoom = (): number => {
-			const byRaces = climbBudget - (sev.racesRun() - climbRaces0);
+			const byRaces = Math.min(climbBudget - (sev.racesRun() - climbRaces0), raceEnd - sev.racesRun());
 			if (converted || !Number.isFinite(clock.deadline)) return byRaces;
 			const measured = sev.racesRun() - restartRaces0;
 			if (measured <= 0) return byRaces;
@@ -1607,7 +1622,7 @@ async function runSingleScenario(
 				// Per-wave rung ceiling: the ladder may never outgrow the restart's
 				// remaining climb budget — the bandit cannot check races mid-ladder,
 				// so the budget is converted into a per-candidate seed cap here.
-				const remain = climbBudget - (sev.racesRun() - climbRaces0);
+				const remain = Math.min(climbBudget - (sev.racesRun() - climbRaces0), raceEnd - sev.racesRun());
 				const rungCeil = Number.isFinite(remain)
 					? Math.min(climbRungCeil, Math.max(BANDIT_CHUNK_SIZE * 5, Math.floor(remain / (wave.length + 1))))
 					: climbRungCeil;
@@ -1934,7 +1949,13 @@ async function runSingleScenario(
 			restartAt = null;
 			s++;
 		} else {
-			await runRestart(s, ev, { at, deadline }, isPolish);
+			// Custom fixed work: each start gets the races left over the starts
+			// left, so an early start cannot spend the later ones' share and what
+			// one leaves carries to the next. Races, not time, keep it repeatable.
+			const raceEnd = cfg.splitRacesPerStart && Number.isFinite(budgetRaces) && !isPolish
+				? ev.racesRun() + Math.max(0, budgetRaces - (ev.racesRun() - races0)) / Math.max(1, startBuilds.length - s)
+				: undefined;
+			await runRestart(s, ev, { at, deadline, raceEnd }, isPolish);
 			restartMs.push(Date.now() - at); // §K time left: and its duration
 			restartAt = null;
 		}

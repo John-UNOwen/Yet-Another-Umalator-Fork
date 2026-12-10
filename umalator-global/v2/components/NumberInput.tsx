@@ -132,7 +132,10 @@ export function NumberInput({
 	};
 
 	const bump = (dir: 1 | -1) => {
-		const base = value ?? min ?? 0;
+		// An empty box steps from the value its placeholder shows, which is what
+		// the field means while it is empty.
+		const shown = placeholder != null && placeholder.trim() !== '' ? Number(placeholder) : NaN;
+		const base = value ?? (Number.isFinite(shown) ? shown : min ?? 0);
 		const next = round(clamp(base + dir * step, min, max), precision);
 		lastCommitted.current = next;
 		onChange(next);

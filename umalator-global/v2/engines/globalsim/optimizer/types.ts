@@ -229,6 +229,10 @@ export interface OptimizerResult {
 	 *  measurement reads which restart reached the recommendation and how far
 	 *  the ends sit apart, so restart diversity is visible without a rerun. */
 	restartEnds?: { id: string; selection: string[] }[];
+	/** Starting builds: asked for (the preset's restarts), distinct after the
+	 *  knapsack dropped duplicates, and begun before the budget, the clock or
+	 *  Stop ended the search. Absent when the run stopped before Stage C. */
+	starts?: { asked: number; distinct: number; ran: number };
 	/** What bounded the run and where it came from: the mode (a clock or a race
 	 *  budget), the preset and the run seed, so a saved or shared result can be
 	 *  reproduced. The seed is absent when the caller ran without one. A timed

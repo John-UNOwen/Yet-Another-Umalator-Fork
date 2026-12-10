@@ -10,7 +10,7 @@ import test from 'tape';
 import {
 	applyTuning, DEFAULT_CUSTOM, DEFAULT_OBJECTIVE, DEFAULT_WORTH_RACES, EFFORT_MODE_STORAGE_KEY, effortConfig, forkRacesEnabled, isCountEffort, KICK_GROW_AFTER, kickLevelOf,
 	loadEffortMode, loadWorthRaces, parseEffortMode, parseWorthRaces, QUICK_COUNT, saveEffortMode, saveWorthRaces, SEED_LIST_SIZE, STANDARD, STANDARD_COUNT, THOROUGH, TUNING_LIMITS,
-	UNTIL_STOPPED, WORTH_RACES_STORAGE_KEY,
+	UNTIL_STOPPED, WORTH_RACES_STORAGE_KEY, THOROUGH_COUNT, CUSTOM_RACES_PER_START, CUSTOM_RACES_MIN,
 } from './config';
 import type { EffortPreset } from './types';
 
@@ -77,7 +77,24 @@ test('count presets are the timed ones plus a race budget and fixed verify seeds
 		t.equal(count.preset, timed.preset, `${preset}: same preset name`);
 		t.ok(isCountEffort(count) && !isCountEffort(timed), `${preset}: only the count version is count mode`);
 	}
-	t.deepEqual(effortConfig('custom', DEFAULT_CUSTOM, 'count'), effortConfig('custom'), 'Custom has no count version');
+	const custom = effortConfig('custom', { starts: 10, minutes: 40 }, 'count');
+	t.deepEqual(custom, {
+		...THOROUGH_COUNT, preset: 'custom', restarts: 10, raceBudget: 1_270_000,
+		splitRacesPerStart: true, racesPerStart: CUSTOM_RACES_PER_START,
+	}, 'Custom count: Thorough count at the user starts, 127,000 races each, split per start, no clock');
+	const typed = effortConfig('custom', { starts: 3, minutes: 0, races: 500_000 }, 'count');
+	t.equal(typed.racesPerStart, undefined, 'a typed count stays the total: no per-start resize');
+	t.equal(typed.splitRacesPerStart, true, 'a typed count is still split per start');
+	for (const p of ['quick', 'standard', 'thorough'] as EffortPreset[]) {
+		const c = effortConfig(p, DEFAULT_CUSTOM, 'count');
+		t.ok(!c.splitRacesPerStart && c.racesPerStart == null, `${p}: the calibrated count preset is not split`);
+	}
+	t.ok(isCountEffort(custom), 'Custom count is count mode');
+	t.equal(effortConfig('custom', { starts: 1, minutes: 0 }, 'count').raceBudget, CUSTOM_RACES_PER_START, 'one start: one share');
+	t.equal(effortConfig('custom', { starts: 3, minutes: 0, races: 500_000 }, 'count').raceBudget, 500_000, 'a set count wins');
+	t.equal(effortConfig('custom', { starts: 3, minutes: 0, races: 5 }, 'count').raceBudget, CUSTOM_RACES_MIN, 'a tiny count is raised to the floor');
+	t.equal(effortConfig('custom', { starts: 3, minutes: 0, races: 0 }, 'count').raceBudget, 3 * CUSTOM_RACES_PER_START, '0 means the default');
+	t.notOk(isCountEffort(effortConfig('custom', { starts: 3, minutes: 0, races: 500_000 })), 'timed Custom ignores the race count');
 	t.deepEqual(effortConfig('untilStopped', DEFAULT_CUSTOM, 'count'), effortConfig('untilStopped'), 'Until stopped has no count version');
 	// A timed preset a caller hands a race budget keeps its clock, so its Stage G
 	// tail still follows the time. That is not count mode.

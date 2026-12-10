@@ -678,6 +678,11 @@ class WarmSession implements SimLaneWorker {
 		this.scheduleIdleClose();
 	}
 
+	/** Idle in the cache with its session open and its engine alive. */
+	isUsable(): boolean {
+		return !this.adopted && !this.closed && !this.poisoned;
+	}
+
 	/** Every other exit closes the session for real. */
 	terminate(): void {
 		this.adopted = false;
@@ -737,6 +742,7 @@ function takeWarmSession(key: string): WarmSession | undefined {
 		const session = free?.shift();
 		if (!session) return undefined;
 		if (free!.length === 0) warmSessions.delete(key);
+		if (session.isUsable()) return session.take();
 		session.terminate();
 	}
 }

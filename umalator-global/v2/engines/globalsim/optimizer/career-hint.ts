@@ -12,7 +12,9 @@ export const WIDE_CAREER_OPTIONS = 78;
 
 /** The pane's hint for a career that offers a wide pool, or null unless Quick is
  *  the chosen preset and the career offers at least WIDE_CAREER_OPTIONS skills. */
-export function wideCareerHint(preset: EffortPreset, offeredCount: number): string | null {
+export function wideCareerHint(preset: EffortPreset, offeredCount: number, fromCareer = true): string | null {
 	if (preset !== 'quick' || offeredCount < WIDE_CAREER_OPTIONS) return null;
-	return `This career offers ${offeredCount.toLocaleString('en-US')} skills. On pools this wide, Standard usually finds a build about 0.2 lengths better than Quick.`;
+	const n = offeredCount.toLocaleString('en-US');
+	const lead = fromCareer ? `This career offers ${n} skills.` : `This pool has ${n} skills.`;
+	return `${lead} On pools this wide, Standard usually finds a build about 0.2 lengths better than Quick.`;
 }

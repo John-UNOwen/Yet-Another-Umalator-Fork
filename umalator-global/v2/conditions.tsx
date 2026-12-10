@@ -174,7 +174,7 @@ export function GlobalsimFieldControls({
 						onClick={globalsimField.onConfigureTeam}
 						icon={<Users size={15} />}
 					>
-						Edit teams
+						Edit field
 					</Button>
 				</Tooltip>
 			)}

@@ -421,7 +421,7 @@ fan-club state, the training levels and `live_data_set`.
 
 ### Team presets and race import
 
-The **Edit teams** button in front of the Field select opens `v2/team-modal.tsx`: make, duplicate,
+The **Edit field** button in front of the Field select opens `v2/team-modal.tsx`: make, duplicate,
 rename and delete fields, and lay out the 9 gates on a 3×3 grid (one cell is the tested uma).
 The modal also holds the Gate (Fixed / Random) and Layout (Team / Mob field / Head-to-head) switches,
 which are the same settings as the header's.

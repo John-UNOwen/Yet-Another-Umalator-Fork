@@ -37,7 +37,7 @@ import { GroundCondition, Weather, Season, Time, Grade } from '../../../../uma-s
 import { runGlobalsimCompare } from './compare';
 import type { WorkerFactory } from './pool';
 import { createGlobalsimWorkerCore, WasmApi } from './workerCore';
-import { SimWorker, pingSimServer } from './simLink';
+import { SimWorker, pingSimServer, simSessionFactory } from './simLink';
 import { engineVerdict, isRepeatMsgSeq } from './sim-server';
 
 const REPO = path.resolve(__dirname, '..', '..', '..', '..');
@@ -353,6 +353,27 @@ function fakeMaster() {
 		close: () => new Promise<void>((r) => { for (const h of held.splice(0)) h.res.destroy(); server.closeAllConnections(); server.close(() => r()); }),
 	};
 }
+
+test('a retained session is handed to the next pool instead of a new one', async () => {
+	const master = fakeMaster();
+	const url = await master.url();
+	try {
+		const factory = simSessionFactory(url, '', 'wasm');
+		const first = factory() as ReturnType<typeof factory> & { retain(): void; terminate(): void };
+		let prepared = 0;
+		first.addEventListener('message', (e: { data: any }) => { if (e.data?.type === 'prepared') prepared++; });
+		first.postMessage({ type: 'prepare', id: 1, setupKey: 'k' });
+		await waitFor('the prepared reply', () => prepared === 1);
+		first.retain();
+		const second = factory();
+		assert.equal(second, first, 'the factory hands back the retained session');
+		assert.equal(master.status().sessions, 1, 'and opens no second session');
+		(second as typeof first).terminate();
+		const third = factory();
+		assert.notEqual(third, first, 'a terminated session is not handed out again');
+		(third as typeof first).terminate();
+	} finally { await master.close(); }
+});
 
 test('a dropped multiplex poll is retried, so the sessions stay alive', async () => {
 	const master = fakeMaster();

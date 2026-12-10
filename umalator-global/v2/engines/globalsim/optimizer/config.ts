@@ -29,7 +29,8 @@
  * Count mode (§N19) is the same three presets with a fixed number of search
  * races instead of a clock, so the same career, preset and run seed return the
  * same build on any machine. The count versions sit beside the timed ones and
- * are reached through effortConfig's mode argument.
+ * are reached through effortConfig's mode argument. Custom has one too, built
+ * from Thorough's at the user's starting builds and race count.
  */
 
 import type { AggregationKind, EffortMode, EffortPreset, ObjectiveKind } from './types';
@@ -59,6 +60,12 @@ export interface EffortConfig {
 	 *  scale with the option count, since the measured careers' median search
 	 *  races differ by 1.035x to 1.093x against the climb budget's 2.075x. */
 	raceBudget?: number;
+	/** Custom fixed work with no race count set: Stage C replaces raceBudget
+	 *  with this many races per distinct starting build. */
+	racesPerStart?: number;
+	/** Custom fixed work: each start may spend the races left over the starts
+	 *  left, so every start runs. The calibrated presets leave it off. */
+	splitRacesPerStart?: boolean;
 	/** Stage G verification seeds: minimum per scenario, then hard cap. */
 	gSeedsMin: number;
 	gSeedsCap: number;
@@ -100,6 +107,9 @@ export interface EffortConfig {
 	contribSeeds?: number;
 	/** Builds verified and reported (5, or 3 after Stop). */
 	shortlistSize?: number;
+	/** The user set the checking races, so a timed run that switches to its
+	 *  count schedule keeps them, even at the timed preset's own value. */
+	verifySeedsSet?: boolean;
 }
 
 const SCREEN_COMMON = {
@@ -223,8 +233,23 @@ export interface CustomEffort {
 	starts: number;
 	/** Time limit in minutes, 0 for none. */
 	minutes: number;
+	/** Fixed work: search races for the run. Absent, or 0, gives
+	 *  CUSTOM_RACES_PER_START for each starting build. */
+	races?: number;
 }
 export const CUSTOM_STARTS_MAX = 50;
+/** Fixed-work Custom: Thorough's count budget per starting build (635,000 / 5). */
+export const CUSTOM_RACES_PER_START = Math.round((THOROUGH_COUNT.raceBudget ?? 0) / THOROUGH_COUNT.restarts);
+/** The smallest fixed-work Custom budget: about what noise calibration and
+ *  screening spend before the first climb on a small pool. */
+export const CUSTOM_RACES_MIN = 10_000;
+/** The races a fixed-work Custom run searches for: the user's count, or the
+ *  per-start default. */
+export function customRaceBudget(c: CustomEffort): number {
+	const starts = Math.max(1, Math.min(CUSTOM_STARTS_MAX, Math.round(Number(c.starts) || 1)));
+	const races = Math.round(Number(c.races) || 0);
+	return races > 0 ? Math.max(CUSTOM_RACES_MIN, races) : starts * CUSTOM_RACES_PER_START;
+}
 /** Highest SP budget the pane accepts. The knapsack runs on the main thread
  *  and its cost grows with the budget: at 20,000 SP and 340 skill groups one
  *  pick of the starting builds takes about 2.5 s. A real career ends well
@@ -232,19 +257,32 @@ export const CUSTOM_STARTS_MAX = 50;
 export const MAX_SP_BUDGET = 20000;
 export const DEFAULT_CUSTOM: CustomEffort = { starts: 10, minutes: 40 };
 
-export function customEffortConfig(c: CustomEffort): EffortConfig {
+/** Fixed work takes THOROUGH_COUNT with the user's starts and race budget, and
+ *  ignores the time limit. */
+export function customEffortConfig(c: CustomEffort, mode: EffortMode = 'timed'): EffortConfig {
 	const starts = Math.max(1, Math.min(CUSTOM_STARTS_MAX, Math.round(Number(c.starts) || 1)));
+	if (mode === 'count') {
+		const given = Math.round(Number(c.races) || 0) > 0;
+		return {
+			...THOROUGH_COUNT, preset: 'custom', restarts: starts, raceBudget: customRaceBudget(c), splitRacesPerStart: true,
+			...(given ? {} : { racesPerStart: CUSTOM_RACES_PER_START }),
+		};
+	}
 	const minutes = Math.max(0, Number(c.minutes) || 0);
 	return { ...THOROUGH, preset: 'custom', restarts: starts, timeBudgetMs: minutes > 0 ? minutes * 60_000 : Infinity };
 }
 
+/** The presets the Timed / Fixed work switch applies to. */
+export const FIXED_WORK_PRESETS: readonly EffortPreset[] = ['quick', 'standard', 'thorough', 'custom'];
+
 export function effortConfig(preset: EffortPreset, custom: CustomEffort = DEFAULT_CUSTOM, mode: EffortMode = 'timed'): EffortConfig {
 	if (mode === 'count') {
-		// Custom and Until stopped have no count version: they keep their own run.
+		// Until stopped has no count version: it has no end to count to.
 		switch (preset) {
 			case 'quick': return QUICK_COUNT;
 			case 'thorough': return THOROUGH_COUNT;
 			case 'standard': return STANDARD_COUNT;
+			case 'custom': return customEffortConfig(custom, 'count');
 			default: break;
 		}
 	}
@@ -283,9 +321,8 @@ export function timeAsRacesRequested(cfg?: EffortConfig): boolean {
  *  climbRaces included, stays the timed preset's, and a converted Quick's Stage
  *  D depth is the one exception: its second round rides its own flag. */
 export function countSchedule(cfg: EffortConfig, raceBudget: number): EffortConfig {
-	const timed = effortConfig(cfg.preset);
 	const counter = effortConfig(cfg.preset, DEFAULT_CUSTOM, 'count');
-	const userSeeds = cfg.gSeedsMin !== timed.gSeedsMin || cfg.gSeedsCap !== timed.gSeedsCap;
+	const userSeeds = !!cfg.verifySeedsSet;
 	return {
 		...cfg, dMaxIters: countDMaxIters(cfg.preset, cfg.dMaxIters),
 		timeBudgetMs: Infinity, raceBudget, concurrentRestarts: false,
@@ -407,6 +444,7 @@ export function applyTuning(cfg: EffortConfig, t: SearchTuning = {}): EffortConf
 		// positions (it is drawn from 3 × that many seeds, then cut back).
 		out.gSeedsMin = n;
 		out.gSeedsCap = Math.min(SEED_LIST_SIZE, 4 * n);
+		out.verifySeedsSet = true;
 	}
 	if (given(t.contribSeeds)) out.contribSeeds = Math.round(clampTo(t.contribSeeds, L.contribSeeds));
 	if (given(t.buildsShown)) out.shortlistSize = Math.round(clampTo(t.buildsShown, L.buildsShown));
