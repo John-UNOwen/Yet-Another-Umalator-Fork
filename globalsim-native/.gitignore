@@ -1,6 +1,11 @@
 # cargo build output and the built addon live here; regenerate with the README command.
 target/
 globalsim_native.node
+# tools/fetch-engine.mjs: the downloaded engine's stamp, a download in progress,
+# and the previous file while it is being replaced.
+.engine-key
+*.download
+*.bak
 
 # PGO scratch: instrumented and optimized build trees, raw profiles, stamp.
 pgo/build/

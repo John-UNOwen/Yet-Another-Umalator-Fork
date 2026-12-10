@@ -1,0 +1,174 @@
+name: Engine release
+
+# Publishes the prebuilt engine that sim-server.bat downloads (tools/fetch-engine.mjs):
+# the wasm pkg and the Windows x64 native addon, on a prerelease tagged
+# engine-<key>. The key hashes the committed binding crates and the engine pin,
+# so a checkout only ever downloads binaries built from its own sources. A key
+# that already has a release is skipped.
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - globalsim-native/**
+      - globalsim-wasm/**
+      - vendor/GlobalSim
+      - tools/fetch-engine.mjs
+      - tools/build-native.mjs
+      - .github/workflows/engine-release.yml
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  key:
+    name: Engine key
+    runs-on: ubuntu-latest
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+      exists: ${{ steps.exists.outputs.exists }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: key
+        run: echo "key=$(node tools/fetch-engine.mjs --print-key)" >> "$GITHUB_OUTPUT"
+      - id: exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "engine-${{ steps.key.outputs.key }}" --repo "$GITHUB_REPOSITORY" --json assets \
+               --jq '.assets[].name' 2>/dev/null | grep -qx engine.json; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  wasm:
+    name: wasm pkg
+    needs: key
+    if: needs.key.outputs.exists != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            globalsim-wasm/target
+          key: ${{ runner.os }}-cargo-wasm-release-${{ hashFiles('globalsim-wasm/Cargo.lock', 'vendor/GlobalSim/Cargo.lock') }}
+
+      # Pinned like ci.yml: a wasm-pack whose wasm-bindgen differs from the lockfile breaks the pkg.
+      - name: Cache wasm-pack 0.15.1
+        id: cache-wasm-pack
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-pack
+          key: ${{ runner.os }}-wasm-pack-0.15.1
+
+      - name: Install wasm-pack 0.15.1
+        if: steps.cache-wasm-pack.outputs.cache-hit != 'true'
+        run: cargo install wasm-pack --version 0.15.1 --locked
+
+      - name: Add wasm32 target
+        run: rustup target add wasm32-unknown-unknown
+
+      - name: Build globalsim-wasm
+        working-directory: globalsim-wasm
+        run: wasm-pack build --target web --release --out-dir pkg
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-wasm
+          path: |
+            globalsim-wasm/pkg/globalsim_wasm.js
+            globalsim-wasm/pkg/globalsim_wasm_bg.wasm
+          if-no-files-found: error
+
+  native:
+    name: native addon (win32-x64)
+    needs: key
+    if: needs.key.outputs.exists != 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            globalsim-native/target
+          key: ${{ runner.os }}-cargo-native-${{ hashFiles('globalsim-native/Cargo.lock', 'vendor/GlobalSim/Cargo.lock') }}
+
+      # Baseline x86-64 (no target-cpu), so the addon loads on any 64-bit Windows PC.
+      - name: Build the addon
+        run: node tools/build-native.mjs
+
+      # The app's optimizer needs the fork entry. Without it every optimizer race
+      # takes the slow path, so a build missing it must not ship.
+      - name: Check the addon loads
+        shell: bash
+        run: |
+          node -e "const m=require('./globalsim-native/globalsim_native.node');const p=m.PreparedRace.prototype;for(const f of ['run_compact','run_compact_field','run_compact_gated','run_fork_compact']){if(typeof p[f]!=='function'){console.error('missing '+f);process.exit(1)}}console.log('addon ok')"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-native
+          path: globalsim-native/globalsim_native.node
+          if-no-files-found: error
+
+  publish:
+    name: Publish engine-${{ needs.key.outputs.key }}
+    needs: [key, wasm, native]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: engine-wasm
+          path: out
+      - uses: actions/download-artifact@v4
+        with:
+          name: engine-native
+          path: native
+      - name: Write the manifest
+        env:
+          KEY: ${{ needs.key.outputs.key }}
+        run: |
+          mv native/globalsim_native.node out/globalsim_native-win32-x64.node
+          node -e "
+            const fs=require('fs'),c=require('crypto');
+            const files={};
+            for(const n of fs.readdirSync('out')){const b=fs.readFileSync('out/'+n);files[n]={sha256:c.createHash('sha256').update(b).digest('hex'),size:b.length};}
+            fs.writeFileSync('out/engine.json',JSON.stringify({key:process.env.KEY,commit:process.env.GITHUB_SHA,files},null,2)+'\n');
+          "
+          cat out/engine.json
+      # engine.json goes up last: fetch-engine.mjs reads it first, so a
+      # half-uploaded release reads as missing rather than broken.
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: engine-${{ needs.key.outputs.key }}
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "Engine $TAG" \
+              --notes "Prebuilt engine for sim-server.bat (tools/fetch-engine.mjs). Built from $GITHUB_SHA."
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            out/globalsim_wasm.js out/globalsim_wasm_bg.wasm out/globalsim_native-win32-x64.node
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber out/engine.json

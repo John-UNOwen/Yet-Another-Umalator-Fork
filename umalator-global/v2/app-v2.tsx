@@ -364,6 +364,8 @@ function App() {
   // has never asked, and an ungestured request would be denied silently.
   const [simAccess, setSimAccess] = useState<SimAccess>("unknown");
   const [simServerTokenRejected, setSimServerTokenRejected] = useState(false);
+  // The server answered but has no engine, so work stays in the browser.
+  const [simServerEngineError, setSimServerEngineError] = useState<string | undefined>(undefined);
   // The server's gpu verdict: the extra lane opens only when /ping reports a
   // usable (exact and batch-capable) device.
   const [simServerGpu, setSimServerGpu] = useState(false);
@@ -384,6 +386,7 @@ function App() {
     setSimServerGated(!!(r.gpu?.ok && r.gpu.batch && r.gpu.gated));
     setSimServerGpuPlan(r.gpu ?? null);
     setSimServerTokenRejected(r.tokenRequired === true && r.authed === false);
+    setSimServerEngineError(r.engineError);
     if (opts?.gesture) setSimAccess(await simAccessState());
     saveSimServerSettings(simServerUrl, simServerToken);
     // The startup check measured this device's launch floor and slope, so the
@@ -2203,6 +2206,7 @@ function App() {
                     token: simServerToken, setToken: setSimServerToken,
                     online: simServerOnline, cores: simServerCores,
                     tokenRejected: simServerTokenRejected, access: simAccess,
+                    engineError: simServerEngineError,
                     check: () => { void checkSimServer({ gesture: true }); },
                     gpu: simServerGpuPlan,
                   }}

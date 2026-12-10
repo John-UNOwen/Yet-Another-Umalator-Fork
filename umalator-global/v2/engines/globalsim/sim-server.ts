@@ -8,7 +8,9 @@
  * ## Architecture
  *
  *   master (this file)  plain node http server, zero deps:
- *     GET    /ping                 → {ok, cores, tokenRequired, authed}
+ *     GET    /ping                 → {ok, cores, tokenRequired, authed, engine}
+ *                                    (ok and engine.ok are false when neither
+ *                                    the addon nor the wasm pkg loads)
  *     POST   /session              → {sessionId,backend}  (forks ONE child,
  *                                    optional body {"engine":"wasm"|"native"|
  *                                    "gpu"}. SIM_SERVER_BACKENDS=wasm,native
@@ -78,7 +80,9 @@ const flag = (name: string, dflt?: string): string | undefined => {
 const HERE = __dirname;
 const REPO_ROOT = path.resolve(HERE, '..', '..', '..', '..');
 const GEOM_DIR = path.join(REPO_ROOT, 'vendor', 'GlobalSim', 'data', 'course_geometry');
-const WASM_PKG = path.join(REPO_ROOT, 'globalsim-wasm', 'pkg');
+/** The wasm-bindgen pkg. SIM_SERVER_WASM_PKG points the check and the children
+ *  at another one. */
+const WASM_PKG = path.resolve(process.env.SIM_SERVER_WASM_PKG || path.join(REPO_ROOT, 'globalsim-wasm', 'pkg'));
 /** The napi addon. SIM_SERVER_NATIVE_ADDON points the check and the children at
  *  another build. */
 const NATIVE_NODE = path.resolve(
@@ -351,6 +355,50 @@ function nativeAddonVerdict(): { ok: boolean; reason: string } {
 	}
 }
 
+/** The wasm backend loads these two files in every child, so a missing pkg
+ *  means every session's first job fails. */
+function wasmPkgVerdict(): { ok: boolean; reason: string } {
+	for (const name of ['globalsim_wasm.js', 'globalsim_wasm_bg.wasm']) {
+		if (!fs.existsSync(path.join(WASM_PKG, name))) return { ok: false, reason: `missing ${path.join('globalsim-wasm', 'pkg', name)}` };
+	}
+	return { ok: true, reason: '' };
+}
+
+export interface EngineVerdict {
+	/** At least one CPU backend loads, so the server can race. */
+	ok: boolean;
+	/** Why not, when ok is false. */
+	reason: string;
+	/** The rotation with the backends that cannot load taken out (gpu kept). */
+	rotation: Backend[];
+	/** CPU backends left out of the rotation, and why. */
+	dropped: Array<{ backend: Backend; reason: string }>;
+}
+
+/**
+ * Which CPU backends in the rotation can load. /ping reports ok only when one
+ * can, so the app keeps its in-browser engine instead of sending work to a
+ * server that cannot race. A backend that cannot load leaves the rotation
+ * rather than failing the whole server.
+ */
+export function engineVerdict(
+	backends: readonly Backend[],
+	native: { ok: boolean; reason: string },
+	wasm: { ok: boolean; reason: string },
+): EngineVerdict {
+	const cpus = backends.filter(b => b !== 'gpu');
+	const considered: Backend[] = cpus.length ? cpus : ['wasm'];
+	const verdictOf = (b: Backend) => (b === 'native' ? native : wasm);
+	const usable = considered.filter(b => verdictOf(b).ok);
+	const dropped = considered.filter(b => !verdictOf(b).ok)
+		.map(b => ({ backend: b, reason: b === 'native' ? `native addon unavailable: ${native.reason}` : `wasm engine unavailable: ${wasm.reason}` }));
+	if (usable.length === 0) {
+		const parts = [...new Set(considered)].map(b => (b === 'native' ? `the native addon is unavailable (${native.reason})` : wasm.reason));
+		return { ok: false, reason: `no engine: ${parts.join(', and ')}`, rotation: [...backends], dropped };
+	}
+	return { ok: true, reason: '', rotation: [...usable, ...backends.filter(b => b === 'gpu')], dropped };
+}
+
 function masterMain(): void {
 	// Number(x) || fallback would turn the ephemeral `--port=0` into 8765.
 	const portArg = Number(flag('port', '8765'));
@@ -367,16 +415,42 @@ function masterMain(): void {
 		.split(',').map(b => b.trim()).filter((b): b is Backend => b === 'wasm' || b === 'native' || b === 'gpu');
 	let backends: Backend[];
 	let defaultSource: string;
+	// Loading the addon here holds the .node file open for the server's life (a
+	// rebuild then cannot replace it on Windows), so only a rotation that races
+	// native loads it. Otherwise it stays unchecked, and an explicit native
+	// session finds out in its own child.
+	const addonChecked = namedBackends.length === 0 || namedBackends.includes('native');
+	const addon = addonChecked ? nativeAddonVerdict() : { ok: false, reason: 'not checked (SIM_SERVER_BACKENDS has no native)' };
 	if (namedBackends.length > 0) {
 		backends = namedBackends;
 		defaultSource = 'SIM_SERVER_BACKENDS';
 	} else {
-		const addon = nativeAddonVerdict();
 		backends = [addon.ok ? 'native' : 'wasm'];
 		defaultSource = addon.ok ? 'native addon loaded' : `native addon unavailable, ${addon.reason}`;
 	}
+	const wasmPkg = wasmPkgVerdict();
+	const engineReady = engineVerdict(backends, addon, wasmPkg);
+	for (const d of engineReady.dropped) {
+		if (engineReady.ok) console.log(`[sim-server] left out of the rotation: ${d.reason}`);
+	}
+	backends = engineReady.rotation;
 	const rotated = backends.filter(b => b !== 'gpu');
 	console.log(`[sim-server] engine-less sessions: ${rotated.length ? rotated.join(',') : 'wasm'} (${defaultSource})`);
+	/** Why a session pinned to this backend cannot race, or null when it can
+	 *  (or when the server did not check, as for an unloaded addon). */
+	const refusal = (b: Backend): string | null => {
+		if (b === 'wasm' && !wasmPkg.ok) return `wasm engine unavailable: ${wasmPkg.reason}`;
+		if (b === 'native' && addonChecked && !addon.ok) return `native addon unavailable: ${addon.reason}`;
+		return null;
+	};
+	if (!engineReady.ok) {
+		console.error('');
+		console.error('[sim-server] This server has no engine to race with, so the app will keep');
+		console.error(`[sim-server] using the browser instead. (${engineReady.reason})`);
+		console.error('[sim-server] Start it with sim-server.bat, which downloads the engine, or build');
+		console.error('[sim-server] one here: npm run build:globalsim-native');
+		console.error('');
+	}
 	let backendTurn = 0;
 	// The race program's disk cache binds source bytes, device and driver, so an
 	// image from another build is a miss and never a wrong load. It defaults under
@@ -536,7 +610,10 @@ function masterMain(): void {
 			if (p === '/ping') {
 				const gpu = probeGpu();
 				json(res, 200, {
-					ok: true, cores: os.cpus().length, tokenRequired: !!token,
+					// ok is false when no engine loads: the app then keeps its own.
+					ok: engineReady.ok, cores: os.cpus().length, tokenRequired: !!token,
+					engine: { ok: engineReady.ok, reason: engineReady.reason },
+					...(engineReady.ok ? {} : { error: engineReady.reason }),
 					// /ping sits before the auth gate, so it must report the token
 					// verdict itself, else a wrong token looks connected.
 					authed,
@@ -573,6 +650,8 @@ function masterMain(): void {
 				let engine: unknown;
 				try { engine = (JSON.parse((await readBody(req)) || '{}') as any).engine; } catch { /* body optional */ }
 				const requested: Backend | undefined = engine === 'native' || engine === 'wasm' || engine === 'gpu' ? engine : undefined;
+				const refused = requested === 'gpu' ? null : requested ? refusal(requested) : engineReady.ok ? null : engineReady.reason;
+				if (refused) { json(res, 503, { error: refused }); return; }
 				if (requested === 'gpu') {
 					// A pinned gpu session waits for the startup check instead of racing it.
 					const gpu = gpuProbe ?? await startGpuProbe();

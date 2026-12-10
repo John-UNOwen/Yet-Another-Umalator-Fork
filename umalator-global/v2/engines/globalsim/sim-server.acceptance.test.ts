@@ -38,7 +38,7 @@ import { runGlobalsimCompare } from './compare';
 import type { WorkerFactory } from './pool';
 import { createGlobalsimWorkerCore, WasmApi } from './workerCore';
 import { SimWorker, pingSimServer } from './simLink';
-import { isRepeatMsgSeq } from './sim-server';
+import { engineVerdict, isRepeatMsgSeq } from './sim-server';
 
 const REPO = path.resolve(__dirname, '..', '..', '..', '..');
 const SERVER = path.join(__dirname, 'sim-server.ts');
@@ -175,6 +175,52 @@ test('engine-less session falls back to wasm when the native addon cannot load',
 		assert.ok(out().includes('[sim-server] engine-less sessions: wasm (native addon unavailable'),
 			'the startup log names the wasm fallback');
 		await fetch(`${url}/session/${s.sessionId}`, { method: 'DELETE' });
+	} finally { stop(proc); }
+});
+
+test('a server with no engine says so on ping and refuses sessions', async () => {
+	const missingAddon = path.join(REPO, 'globalsim-native', 'missing-native-addon.node');
+	const missingPkg = path.join(REPO, 'globalsim-wasm', 'missing-pkg');
+	const { proc, url } = await spawnMaster([], { SIM_SERVER_BACKENDS: '', SIM_SERVER_NATIVE_ADDON: missingAddon, SIM_SERVER_WASM_PKG: missingPkg });
+	try {
+		const r = await pingSimServer(url);
+		assert.equal(r.ok, false, 'the app must not send work to a server that cannot race');
+		assert.match(r.engineError ?? '', /no engine/);
+		const open = await fetch(`${url}/session`, { method: 'POST', body: '{}' });
+		assert.equal(open.status, 503);
+	} finally { stop(proc); }
+});
+
+test('engineVerdict drops a backend that cannot load and fails only when none can', () => {
+	const ok = { ok: true, reason: '' };
+	const bad = (reason: string) => ({ ok: false, reason });
+	const native = engineVerdict(['native'], ok, bad('missing pkg'));
+	assert.equal(native.ok, true, 'native alone needs no pkg');
+	assert.deepEqual(native.rotation, ['native']);
+	assert.equal(engineVerdict(['wasm'], ok, ok).ok, true);
+	const none = engineVerdict(['wasm'], bad('no addon'), bad('missing pkg'));
+	assert.equal(none.ok, false);
+	assert.match(none.reason, /^no engine: missing pkg/);
+	const both = engineVerdict(['native', 'wasm'], ok, bad('missing pkg'));
+	assert.equal(both.ok, true, 'one working backend keeps the server usable');
+	assert.deepEqual(both.rotation, ['native'], 'the broken backend leaves the rotation');
+	assert.match(both.dropped[0].reason, /^wasm engine unavailable: missing pkg/);
+	const badAddon = engineVerdict(['native', 'wasm', 'gpu'], bad('old'), ok);
+	assert.deepEqual(badAddon.rotation, ['wasm', 'gpu'], 'gpu stays, native goes');
+	assert.match(engineVerdict(['native'], bad('old'), ok).reason, /native addon is unavailable \(old\)/);
+	assert.equal(engineVerdict(['gpu'], bad('no addon'), ok).ok, true, 'a gpu-only rotation races cpu sessions on wasm');
+});
+
+test('a server with a bad addon still opens wasm sessions', async () => {
+	const missingAddon = path.join(REPO, 'globalsim-native', 'missing-native-addon.node');
+	const { proc, url } = await spawnMaster([], { SIM_SERVER_BACKENDS: 'native,wasm', SIM_SERVER_NATIVE_ADDON: missingAddon });
+	try {
+		assert.equal((await pingSimServer(url)).ok, true, 'wasm still races');
+		const def = await fetch(`${url}/session`, { method: 'POST', body: '{}' });
+		assert.equal(def.status, 200);
+		assert.equal(((await def.json()) as any).backend, 'wasm', 'the rotation skips the broken native backend');
+		const pinned = await fetch(`${url}/session`, { method: 'POST', body: JSON.stringify({ engine: 'native' }) });
+		assert.equal(pinned.status, 503, 'a session pinned to the broken backend is refused');
 	} finally { stop(proc); }
 });
 

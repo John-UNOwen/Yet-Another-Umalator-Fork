@@ -25,6 +25,10 @@ if not exist "node_modules\ts-node" (
         exit /b 1
     )
 )
+rem The engine is not in git: download the build that matches this checkout.
+rem A local cargo build is kept. Without network the server still starts and
+rem tells the app it has no engine, so the app keeps using the browser.
+node tools\fetch-engine.mjs
 if /i "%~1"=="--self-test" goto self-test
 echo Starting the local sim server. Leave this window open while simulating.
 echo To stop: press Ctrl+C in this window, or just close it.

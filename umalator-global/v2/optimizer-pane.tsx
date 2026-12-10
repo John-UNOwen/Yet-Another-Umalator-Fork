@@ -466,6 +466,9 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 	const [progress, setProgress] = useState<LiveProgress | null>(null);
 	const [runResult, setRunResult] = useState<RunSnapshot | null>(null);
 	const [warnings, setWarnings] = useState<string[]>([]);
+	// Engine job failures while the run is going. The full list joins the
+	// warnings at the end, but a run whose engine cannot race may not end soon.
+	const [liveJobErrors, setLiveJobErrors] = useState<{ count: number; error: string } | null>(null);
 	const [message, setMessage] = useState<string | null>(null); // errors and hints share one line
 	/** Exclusion list: the master switch and the ids put back by hand. */
 	const [focusOn, setFocusOn] = useState(true);
@@ -688,6 +691,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 		setRunResult(null);
 		setProgress(null);
 		setWarnings([]);
+		setLiveJobErrors(null);
 		rateRef.current = [];
 		// A previous run's pool must not linger (dispose before each new run).
 		evRef.current?.dispose();
@@ -813,6 +817,8 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 				current = { id: simIdentity(space, []), selection: [] };
 			}
 
+			const seenJobErrors = new Map<string, number>();
+			let latestJobError = '';
 			const res = await runOptimizer(
 				ev,
 				{
@@ -842,6 +848,20 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 						const samples = rateRef.current;
 						pushRateSample(samples, { races: q.racesRun, at: lastUiRef.current });
 						setProgress({ ...q, receivedAt: lastUiRef.current, raceRate: raceRateOf(samples) ?? undefined });
+						// Fork fallbacks re-race their seeds the ordinary way, so nothing
+						// is lost and they are no alarm. The log is keyed by message in
+						// first-seen order, so the latest failure is the message whose
+						// count grew most since the last update.
+						let count = 0;
+						let grew = 0;
+						for (const f of ev?.jobErrorLog() ?? []) {
+							if (f.error.startsWith('fork fallback:')) continue;
+							count += f.count;
+							const delta = f.count - (seenJobErrors.get(f.error) ?? 0);
+							if (delta > grew) { grew = delta; latestJobError = f.error; }
+							seenJobErrors.set(f.error, f.count);
+						}
+						setLiveJobErrors(count ? { count, error: latestJobError } : null);
 					};
 					const wait = 100 - (Date.now() - lastUiRef.current);
 					if (p.stage === 'done' || wait <= 0) {
@@ -1172,6 +1192,11 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 					{progress ? <ProgressView progress={progress} objective={objective} untilStopped={preset === 'untilStopped'}
 						limitMs={cfgNow.timeBudgetMs} />
 						: <div class="v2-opt-muted">Starting the engine…</div>}
+					{liveJobErrors && (
+						<div class="v2-opt-notice error" role="alert">
+							Engine jobs failed {liveJobErrors.count}× so far. Latest: {liveJobErrors.error}
+						</div>
+					)}
 					<div class="v2-opt-muted">Press STOP to end the run early and check what it has found.</div>
 				</section>
 			)}

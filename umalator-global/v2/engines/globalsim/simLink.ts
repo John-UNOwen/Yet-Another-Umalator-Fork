@@ -57,6 +57,9 @@ export interface PingResult {
 		pending?: boolean;
 	};
 	error?: string;
+	/** The server is up but no engine loads there, and why. ok is false then,
+	 *  so the app keeps its in-browser engine. */
+	engineError?: string;
 }
 
 /** 'auto' when stored as 'auto'/empty; otherwise the stored absolute URL. */
@@ -167,8 +170,13 @@ export async function pingSimServer(
 				pending: j.gpu.pending === true,
 			}
 			: undefined;
+		const engineError = j.engine && typeof j.engine === 'object' && j.engine.ok === false
+			? String(j.engine.reason || 'no engine')
+			: undefined;
 		return {
-			ok: j.ok === true,
+			// A server without an engine would take every job and race none.
+			ok: j.ok === true && !engineError,
+			...(engineError ? { engineError, error: engineError } : {}),
 			cores: j.cores,
 			tokenRequired: !!j.tokenRequired,
 			authed: typeof j.authed === 'boolean' ? j.authed : undefined,

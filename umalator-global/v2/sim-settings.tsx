@@ -50,6 +50,8 @@ interface SimAdvancedProps {
 		cores?: number;
 		/** The server answered but refused the token, so every call will 401. */
 		tokenRejected: boolean;
+		/** The server answered but has no engine (and why), so it is not used. */
+		engineError?: string;
 		/** Chrome's Local Network Access state for this origin. */
 		access: SimAccess;
 		check: () => void;
@@ -177,6 +179,8 @@ export function SimAdvancedControls({
 			? simServer.tokenRejected
 				? 'Sim server connected, but it rejected the token. Enter the token it was started with, then press Check.'
 				: `Sim server connected: ${simServer.cores ?? 'all'} cores. Workers run outside the browser tab; Auto now uses every core with no tab-memory cost.`
+			: simServer.engineError
+				? `Sim server is running but has no engine, so simulations stay in the browser (${simServer.engineError}). Restart it with sim-server.bat, which downloads the engine, then press Check.`
 			: simServer.access === 'denied'
 				? "Chrome blocked this page from reaching your local server. Allow Local network in this site's settings, then press Check."
 				: simServer.access === 'prompt' && needsGestureFor(simServer.url)
