@@ -4663,7 +4663,9 @@ body {
   font-size: var(--font-base);
   font-weight: 500;
   color: var(--color-text);
-  white-space: nowrap;
+  /* max-content keeps short labels on one line, since a fixed box near the right edge would otherwise shrink */
+  width: max-content;
+  max-width: min(320px, calc(100vw - 16px));
   pointer-events: none;
   animation: tooltipFadeIn 0.12s ease-out forwards;
 }

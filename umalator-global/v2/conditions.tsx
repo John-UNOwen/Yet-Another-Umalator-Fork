@@ -58,13 +58,11 @@ interface CompactConditionsProps {
 /** Compare's field layouts: 3 teams of 3, each build alone against 8 mobs, or both builds in one race. */
 export type FieldLayout = 'team' | 'mob' | 'h2h';
 
-export const LAYOUT_OPTIONS: { value: FieldLayout; label: string }[] = [
-	{ value: 'team', label: 'Team' },
-	{ value: 'mob', label: 'Mob field' },
-	{ value: 'h2h', label: 'Head-to-head' },
+export const LAYOUT_OPTIONS: { value: FieldLayout; label: string; title: string }[] = [
+	{ value: 'team', label: 'Team', title: '3 teams of 3: you and 2 teammates against 2 rival teams' },
+	{ value: 'mob', label: 'Mob field', title: 'Each build races alone against 8 mobs' },
+	{ value: 'h2h', label: 'Head-to-head', title: 'Both umas in one race with 7 mobs, so they can block and debuff each other' },
 ];
-
-export const LAYOUT_HELP = 'Team: the field as 3 teams of 3 (you and 2 teammates against 2 rival teams); each build races its own race and the results show each team\'s win rate. Mob field: each build races alone against 8 mobs, so margins isolate the builds. Head-to-head: both umas share one race against 7 mobs (mirrored gate pairs, both races averaged), so debuffs, blocking and duels between your builds count, at 2 races per seed.';
 
 export const GATE_OPTIONS = [
 	{ value: 'auto', label: 'Gate: Auto (per seed)' },
@@ -191,11 +189,12 @@ export function GlobalsimFieldControls({
 				className="v2-field-gate-select"
 			/>
 			{globalsimField.showLayout && globalsimField.layout && globalsimField.setLayout && (
-				<div class="v2-mode-toggle v2-field-layout-toggle" role="group" aria-label="Layout" title={LAYOUT_HELP}>
+				<div class="v2-mode-toggle v2-field-layout-toggle" role="group" aria-label="Layout">
 					{LAYOUT_OPTIONS.map((o) => (
 						<button
 							type="button"
 							key={o.value}
+							title={o.title}
 							class={globalsimField.layout === o.value ? 'active' : ''}
 							onClick={() => globalsimField.setLayout!(o.value)}
 						>
@@ -206,7 +205,7 @@ export function GlobalsimFieldControls({
 			)}
 			{globalsimField.showPaired && globalsimField.setPaired && (
 				<Tooltip
-					content="Both builds draw from the same random streams (keyed by race seed, gate and skill), so a one-skill change keeps its activations: the paired margin noise drops ~10× while the distributions stay the same. Off keeps the retail official-parity draws. The Skill Chart always runs paired."
+					content="Both builds share random draws, so noise drops ~10×. Off matches the game's draws."
 					position="bottom"
 				>
 					<label class="v2-switch v2-field-paired-toggle">

@@ -187,7 +187,7 @@ function HintCost(props: { id: string; cost: number; hint: number; disabled: boo
 	const upOff = disabled || hint >= MAX_HINT_LEVEL;
 	const partner = hintLinkedIds(id).find((x) => x !== id);
 	const title = (hint > 0 ? `Hint level ${hint}: ${hintDiscountPercent(hint)}% off` : 'No hint: full price')
-		+ (partner ? `. Shared with ${skillName(partner)}, as in the game` : '');
+		+ (partner ? `. Shared with ${skillName(partner)}` : '');
 	return (
 		<span class="v2-opt-hint" title={title}>
 			<button type="button" class={`v2-hint-btn v2-hint-down${downOff ? ' disabled' : ''}`} disabled={downOff}
@@ -280,8 +280,8 @@ const presetLabel = (p: EffortPreset): string => PRESETS.find((x) => x.value ===
 /** Quick picks beside the worth box: the count, what it costs, and what it buys. */
 const WORTH_PICKS: { value: number; label: string; title: string }[] = [
 	{ value: DEFAULT_WORTH_RACES, label: `Default ${DEFAULT_WORTH_RACES}`, title: 'What the pane starts on' },
-	{ value: 500, label: 'Balanced 500', title: 'A middle count, for a tighter per-skill number at more races' },
-	{ value: 1_000, label: 'Precise 1,000', title: 'More races, so each per-skill number is tighter, and the run takes longer' },
+	{ value: 500, label: 'Balanced 500', title: 'Tighter numbers than Default, at more races' },
+	{ value: 1_000, label: 'Precise 1,000', title: 'More races: tighter numbers, slower run' },
 ];
 /** Until stopped is a time preset only: it has no end to count to. */
 const countPreset = (p: EffortPreset): boolean => FIXED_WORK_PRESETS.includes(p);
@@ -364,7 +364,7 @@ function WorthBar(props: { d: ContributionDiff | null; lo: number; hi: number })
 	const width = `${((Math.abs(d.mean) / span) * 100).toFixed(2)}%`;
 	return (
 		<div class={`v2-opt-worth-cell${resolved ? '' : ' unresolved'}`}
-			title={`${d.seeds.toLocaleString()} shared races${resolved ? '' : ': the 95% interval holds 0, so this is indistinguishable from no effect'}`}>
+			title={`${d.seeds.toLocaleString()} shared races${resolved ? '' : ', no clear effect'}`}>
 			<div class="v2-opt-bar">
 				<span class="v2-opt-bar-ci" style={{ left: pos(d.ci95[0]), width: `${((Math.min(hi, d.ci95[1]) - Math.max(lo, d.ci95[0])) / span * 100).toFixed(2)}%` }} />
 				<span class={`v2-opt-bar-fill${d.mean < 0 ? ' neg' : ''}`} style={{ left, width }} />
@@ -1088,9 +1088,9 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 
 				<div class="v2-opt-switches">
 					<Switch checked={wideSearch} disabled={running} onChange={setWideSearch}
-						label={<span title="Starting builds are held further apart and half of them come from a shuffled knapsack, and a shake-up that keeps failing swaps more skills. Each start covers more ground, so give the run more time.">Wider search</span>} />
+						label={<span title="Spread the starting builds further apart. Give the run more time.">Wider search</span>} />
 					<Switch checked={useBook} disabled={running} onChange={setUseBook}
-						label={<span title="Start from the best builds earlier runs found for this race, and save this run's best builds for next time. Fixed work runs only save them, so the same seed still repeats a run.">Use saved builds{usableBuilds ? ` (${usableBuilds})` : ''}</span>} />
+						label={<span title="Start from saved builds for this race, then save this run's. Fixed work only saves.">Use saved builds{usableBuilds ? ` (${usableBuilds})` : ''}</span>} />
 				</div>
 
 				<details class="v2-opt-advanced">
@@ -1169,7 +1169,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 					<Input value={filter} placeholder="Filter skills…" iconLeft={<Search size={14} />} disabled={running}
 						className="v2-opt-filter" onInput={setFilter} />
 					<Button size="sm" variant="secondary" icon={<Upload size={14} />} disabled={running} onClick={importCareer}
-						title="Load a Hachimi career dump or a umadump career snapshot: sets the uma from that career (outfit, stats, aptitudes, mood, learned skills) and takes its SP budget and hint levels. A Hachimi dump also limits the pool to what that career was offering, a snapshot to what it could buy: the hint tiers it has and the skills its outfit brings">
+						title="Load a Hachimi or umadump career: uma, SP, hints and skill pool">
 						Import career
 					</Button>
 					<Button size="sm" variant="ghost" disabled={running}
@@ -1426,7 +1426,7 @@ function OptimizerResults(props: {
 								<span class="v2-opt-build-rank">#{i + 1}</span>
 								{i === 0 && <Badge variant="primary" size="sm">Recommended</Badge>}
 								{i > 0 && row.tiedWithBest && (
-									<Badge variant="neutral" size="sm" outline title="The 95% interval of its difference from #1 holds 0, so the two cannot be told apart">
+									<Badge variant="neutral" size="sm" outline title="Can't be told apart from #1 (95% interval holds 0)">
 										Tie with #1
 									</Badge>
 								)}
@@ -1524,7 +1524,7 @@ function BuildBreakdown(props: {
 			<div class="v2-opt-breakdown-head">
 				<h4>Build #{rank} · {row.build.selection.length} skill{row.build.selection.length === 1 ? '' : 's'} · {row.sp.toLocaleString()} SP</h4>
 				{onOpenInCompare && (
-					<Button size="sm" variant="secondary" title="Load this build as Uma 2, on the uma this run optimized, to compare it against Uma 1"
+					<Button size="sm" variant="secondary" title="Load this build as Uma 2 to compare it with Uma 1"
 						onClick={() => onOpenInCompare([...mustHave, ...row.build.selection])}>
 						Open in Compare
 					</Button>
@@ -1536,8 +1536,8 @@ function BuildBreakdown(props: {
 						<tr>
 							<th>Skill</th>
 							<th class="num">SP</th>
-							<th class="num" title="Share of this build's races in which the skill activated. Under 5% is flagged.">Fires</th>
-							<th title="How much ground the build loses without this skill, in lengths. The bar is the average, the thin line the 95% interval. A faint bar crosses zero, so the run cannot tell it from no effect.">Worth if dropped</th>
+							<th class="num" title="Share of races where the skill fired. Under 5% is flagged">Fires</th>
+							<th title="Lengths lost without this skill. Bar: mean, line: 95% range, faint: no clear effect">Worth if dropped</th>
 							<th class="num" title="Worth per 100 SP spent on the skill">Per 100 SP</th>
 						</tr>
 					</thead>
@@ -1548,7 +1548,7 @@ function BuildBreakdown(props: {
 									<div class="v2-opt-skill-cell">
 										<SkillImg id={id} />
 										<span>{skillName(id)}</span>
-										{activationCountSkill(id) && <span class="v2-opt-muted" title="It only fires after other skills have, so its rate is measured from races, not predicted">*</span>}
+										{activationCountSkill(id) && <span class="v2-opt-muted" title="Fires only after other skills, so this rate is measured, not predicted">*</span>}
 									</div>
 								</td>
 								<td class="num">{cost}</td>

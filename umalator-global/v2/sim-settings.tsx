@@ -100,7 +100,7 @@ export function SimCommonControls({
 					value={samples}
 					onInput={handleSamplesChange}
 					disabled={samplesIgnored}
-					title={samplesIgnored ? 'Samples applies to Compare only. The skill chart races a fixed 200 seeds per skill (50 in Fast mode), and the optimizer sets its own race counts.' : undefined}
+					title={samplesIgnored ? 'Compare only. The Skill chart and Optimizer set their own race counts' : undefined}
 					min={1}
 					max={MAX_SAMPLES}
 				/>
@@ -189,7 +189,7 @@ export function SimAdvancedControls({
 	return (
 		<div class="v2-sim-advanced">
 			{setThreads && (
-				<Tooltip content="Sim workers (Auto = every CPU core, minus one for the UI; the local sim server runs them outside the browser tab)" position="bottom">
+				<Tooltip content="Sim workers. Auto uses every CPU core but one" position="bottom">
 					<label class="v2-setting">
 						<span class="v2-setting-label">Sim threads</span>
 						<select

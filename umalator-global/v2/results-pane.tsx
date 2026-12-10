@@ -190,7 +190,7 @@ interface ResultsSummaryProps {
 function ResultsSummary({ stats, samples, displayRun }: ResultsSummaryProps) {
 	return (
 		<>
-		<div class="v2-results-summary" title="Finish margin in lengths (L). + means Uma 2 finished ahead, - means Uma 1 did.">
+		<div class="v2-results-summary" title="Finish margin in lengths: + Uma 2 ahead, - Uma 1 ahead">
 			<div class={`v2-results-stat${displayRun === 'min' ? ' highlight' : ''}`}>
 				<span class="v2-results-stat-label">Min</span>
 				<span class="v2-results-stat-value uma1">{formatBashin(stats.min)}</span>
@@ -543,7 +543,7 @@ function GlobalSimStatsBlock({ gs, isRunning }: { gs: GlobalSimStats; isRunning:
 								value={survivalM}
 								onInput={onSurvivalInput}
 								aria-label="Metres from the finish"
-								title="Running out of HP inside this distance from the finish still counts as lasting"
+								title="HP running out this close to the finish still counts as lasting"
 							/>{' '}m from the finish</>}
 						note={<>HP ran out at all: {pct(gs.hpEmptyRate1)} / {pct(gs.hpEmptyRate2)}</>}
 					>

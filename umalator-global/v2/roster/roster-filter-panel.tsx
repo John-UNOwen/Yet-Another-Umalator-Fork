@@ -58,7 +58,7 @@ export function RosterFilterPanel({ filters, onChange, sort, onSortChange, avail
 		<div class="rosterFilters">
 			<div
 				class="rosterFilterRow"
-				title="Your roster code has no timestamps, so 'Newest' uses the order uma.guide exports (training order, oldest to newest)."
+				title="No timestamps, so Newest uses uma.guide's export order"
 			>
 				<span class="rosterFilterLabel">Sort</span>
 				<CustomSelect

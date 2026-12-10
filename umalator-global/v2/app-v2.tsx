@@ -2475,7 +2475,7 @@ function App() {
                         </label>
                         <label
                           class="v2-switch"
-                          title="Hide the purple (×) skills: negative skills that make the uma worse when they fire"
+                          title="Hide purple (×) skills, which make the uma worse"
                         >
                           <input
                             type="checkbox"

@@ -116,7 +116,7 @@ export function RosterUmaCard({ uma, course, showUma2, onLoadUma1, onLoadUma2, o
 				)}
 				{uma.rank_score != null && <span>Rating {uma.rank_score}</span>}
 				{unknown > 0 && (
-					<span class="rosterCardWarn" title="Skills in this roster that Global doesn't have — excluded from SP and not loaded">
+					<span class="rosterCardWarn" title="Skills Global doesn't have: not counted in SP and not loaded">
 						{unknown} unrecognised
 					</span>
 				)}

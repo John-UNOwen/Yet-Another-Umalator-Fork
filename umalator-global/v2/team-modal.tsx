@@ -26,7 +26,7 @@ import {
 	gridCells, swapCells, moveYou, GridCell, isBuiltinField, fieldGate, MAX_NAME,
 	TeamTag, TEAM_LABELS, activeTeamTags, rowTeams, pairTags, unpairTags,
 } from './team-presets';
-import { FieldLayout, LAYOUT_OPTIONS, LAYOUT_HELP } from './conditions';
+import { FieldLayout, LAYOUT_OPTIONS } from './conditions';
 
 type Layout = FieldLayout;
 type EditorTab = 'edit' | 'umas';
@@ -374,9 +374,9 @@ export function TeamModal(props: TeamModalProps) {
 				</div>
 				<div class="v2-team-setting">
 					<span class="v2-team-setting-label">Layout</span>
-					<div class="v2-mode-toggle v2-field-layout-toggle" role="group" aria-label="Layout" title={LAYOUT_HELP}>
+					<div class="v2-mode-toggle v2-field-layout-toggle" role="group" aria-label="Layout">
 						{LAYOUT_OPTIONS.map((o) => (
-							<button type="button" key={o.value} class={layout === o.value ? 'active' : ''} onClick={() => setLayout(o.value)}>{o.label}</button>
+							<button type="button" key={o.value} title={o.title} class={layout === o.value ? 'active' : ''} onClick={() => setLayout(o.value)}>{o.label}</button>
 						))}
 					</div>
 				</div>

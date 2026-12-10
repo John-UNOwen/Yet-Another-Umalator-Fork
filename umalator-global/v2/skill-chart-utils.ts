@@ -155,29 +155,13 @@ export function calculateSkillCost(
  * Returns null if skill is not character-specific or uma doesn't exist
  *
  * Skill ID patterns:
- * - Unique: 100XXX (e.g., 100681 → uma 1068, outfit 106801)
- * - Inherited: 90XXX or 9XXXX (e.g., 900681 → uma 1068)
+ * - Unique: 1VXXX1, outfit variant V+1 of uma 1XXX (e.g., 110261 → outfit 102602)
+ * - Inherited: 9VXXX1, the same digits after the 9 (e.g., 910261 → outfit 102602)
  */
 export function umaForUniqueSkill(skillId: string): string | null {
-	const sid = parseInt(skillId);
+	// An inherited unique keeps its outfit's digits, so it maps like the unique it comes from.
+	const sid = skillId.length === 6 && skillId[0] === '9' ? parseInt('1' + skillId.slice(1)) : parseInt(skillId);
 
-	// Handle inherited skills (9xxxxx pattern)
-	if (skillId[0] === '9' && skillId.length >= 6) {
-		// Extract uma ID: 90XXX → uma 10XX, 9XXXX → uma 1XXX
-		// Pattern: 9 + (uma_id - 1000 padded to 4 digits) + variant
-		const umaDigits = skillId.slice(1, 5); // e.g., "0068" from "900681"
-		const umaId = 1000 + parseInt(umaDigits, 10); // 1000 + 68 = 1068
-		const baseUmaId = umaId.toString();
-
-		// Return first outfit for this uma (01 suffix)
-		const outfitId = `${baseUmaId}01`;
-		if (umas[baseUmaId] && umas[baseUmaId].outfits[outfitId]) {
-			return outfitId;
-		}
-		return null;
-	}
-
-	// Handle unique skills (100xxx-199xxx pattern)
 	if (sid < 100000 || sid >= 200000) return null;
 
 	const remainder = sid - 100001;

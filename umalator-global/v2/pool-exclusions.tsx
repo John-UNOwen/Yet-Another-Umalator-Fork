@@ -41,7 +41,7 @@ export function PoolExclusionList(props: PoolExclusionListProps) {
 			</summary>
 			{open && <>
 			<label style={{ display: 'flex', gap: 6, alignItems: 'center', margin: '4px 0', cursor: 'pointer' }}
-				title="Leave out skills whose own condition cannot hold in this race, or that the app check finds no activation window for. Turning this off puts them all back, so the run simulates them too.">
+				title="Leave out skills that can't activate in this race. Off simulates them too.">
 				<input type="checkbox" checked={focusOn} disabled={disabled} onChange={() => onFocusChange(!focusOn)} />
 				<span>Leave out skills that cannot fire here</span>
 			</label>
@@ -51,7 +51,7 @@ export function PoolExclusionList(props: PoolExclusionListProps) {
 					const engine = e.kind === 'engine';
 					return (
 						<label key={e.id} class="v2-pool-exclusion" style={{ display: 'flex', gap: 6, alignItems: 'center', padding: '2px 4px', cursor: engine ? 'default' : 'pointer', opacity: engine ? 0.6 : 1 }}
-							title={engine ? 'The engine has no definition for this skill, so it cannot be simulated' : 'Include anyway'}>
+							title={engine ? 'The engine can\'t simulate this skill' : 'Include anyway'}>
 							<input type="checkbox" checked={!engine && (!focusOn || included.has(e.id))}
 								disabled={disabled || engine || !focusOn} onChange={() => onToggle(e.id)} />
 							<span style={{ flex: '0 1 auto' }}>{skillName(e.id)}</span>

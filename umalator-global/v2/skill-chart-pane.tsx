@@ -21,6 +21,8 @@ import { skillDisplayName } from './skill-name';
 import skillmeta from '../../skill_meta.json';
 import umas from '../../umas.json';
 import icons from '../../icons.json';
+// The game's gold ring icons, uncropped. Outfits the asset dump lacks fall back to icons.json.
+import ringIcons from '../../icons-ring.json';
 import notInGame from '../not-in-game.json';
 import { resolveBase } from '../../components/base-path';
 import { skillIconUrl } from './icon-urls';
@@ -65,7 +67,7 @@ function formatMeanCell(info: any) {
 	if (!gs) return formatBasinn(info);
 	const mean = info.getValue() as number;
 	const half = Number.isFinite(gs.ci95[0]) && Number.isFinite(gs.ci95[1]) ? (gs.ci95[1] - gs.ci95[0]) / 2 : NaN;
-	const title = `GlobalSim margin: mean ± 95% CI · ${gs.n} paired seeds · ahead ${(gs.winRate * 100).toFixed(1)}% / behind ${(gs.lossRate * 100).toFixed(1)}% / tie ${(gs.tieRate * 100).toFixed(1)}%`;
+	const title = `Mean ± 95% CI over ${gs.n} paired seeds`;
 	return (
 		<span class="v2-gs-chart-mean" title={title}>
 			{Number.isFinite(mean) ? `${mean.toFixed(2).replace('-0.00', '0.00')} ±${Number.isFinite(half) ? half.toFixed(2) : '—'} L` : '—'}
@@ -89,10 +91,11 @@ function SkillNameCell(props: { id: string; showUmaIcons: boolean }) {
 
 	if (showUmaIcons) {
 		const umaId = umaForUniqueSkill(id);
-		if (umaId && icons[umaId]) {
+		const icon = umaId && (ringIcons[umaId] || icons[umaId]);
+		if (icon) {
 			return (
 				<div class="v2-skill-chart-skill-name">
-					<img src={resolveBase(icons[umaId])} alt="" />
+					<img src={resolveBase(icon)} alt="" />
 					<span>{name}</span>
 				</div>
 			);
@@ -288,7 +291,7 @@ export function SkillChartPane(props: SkillChartPaneProps) {
 		},
 		sortDescFirst: true,
 	}, {
-		header: (c: any) => <span onClick={c.header.column.getToggleSortingHandler()} title="Share of races the swap finished ahead, minus 50. Ties count as not ahead, so a swap that changes nothing scores -50. Not a race win rate.">vs Base</span>,
+		header: (c: any) => <span onClick={c.header.column.getToggleSortingHandler()} title="% of races ahead of the base, minus 50. Ties count as not ahead">vs Base</span>,
 		id: 'gsbase',
 		// Sorting on winRate is monotone in (winRate - 0.5), so the accessor can
 		// stay the raw rate and keep the existing NaN-to-bottom ordering.
