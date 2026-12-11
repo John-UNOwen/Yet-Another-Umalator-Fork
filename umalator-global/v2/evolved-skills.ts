@@ -29,6 +29,18 @@ export function evolvedSkillOutfit(id: string): string | undefined {
 	return table[id]?.outfit;
 }
 
+/**
+ * Base skill → this outfit's evolution of it. A career evolves the base once it is
+ * learned and the outfit's awakening rank and conditions are met; the optimizer
+ * assumes they are, so buying the base races the evolution.
+ */
+export function evolutionsFor(outfitId: string | undefined): Map<string, string> {
+	const out = new Map<string, string>();
+	if (!outfitId) return out;
+	for (const [id, e] of Object.entries(table)) if (e.outfit === outfitId && e.base) out.set(e.base, id);
+	return out;
+}
+
 /** Whether an uma in this outfit can have the skill: every skill except another outfit's evolved ones. */
 export function skillFitsOutfit(id: string, outfitId: string | undefined): boolean {
 	if (!isEvolvedSkill(id)) return true;

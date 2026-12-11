@@ -11,8 +11,8 @@
  * the search's provisional estimates.
  */
 
-import { h, Fragment } from 'preact';
-import { useState, useRef, useEffect, useMemo } from 'preact/hooks';
+import { h, Fragment, createContext } from 'preact';
+import { useState, useRef, useEffect, useMemo, useContext } from 'preact/hooks';
 import { Wand2 } from 'lucide-react';
 
 import { buildSpace, BuildSpace, activationCountSkill, simIdentity } from './engines/globalsim/optimizer/space';
@@ -55,6 +55,7 @@ import { fromJS, Map as ImmMap } from 'immutable';
 import { skillDisplayName } from './skill-name';
 import skillmeta from '../../skill_meta.json';
 import { track } from './analytics';
+import { evolutionsFor } from './evolved-skills';
 
 /** GPU-2 measures concurrent restarts on a time-bound run before this opens.
  *  Until then every run keeps the foreground lane and the full thread count. */
@@ -165,12 +166,22 @@ function kindOf(id: string): SkillKind {
 	return 'other';
 }
 
+/** The outfit's evolutions (base → evolved), so a bought skill shows what it races as. */
+const EvolveContext = createContext<ReadonlyMap<string, string>>(new Map());
+
+/** A bought skill's name, with the evolution it races as. */
+function boughtName(evolve: ReadonlyMap<string, string>, id: string): string {
+	const evo = evolve.get(id);
+	return evo ? `${skillName(id)} → ${skillName(evo)}` : skillName(id);
+}
+
 function SkillChip(props: { id: string; tone?: 'added' | 'missing' | 'must' }) {
 	const { id, tone } = props;
+	const name = boughtName(useContext(EvolveContext), id);
 	return (
-		<span class={`v2-opt-chip${tone ? ` ${tone}` : ''}`} title={`${skillName(id)} (${id})`}>
+		<span class={`v2-opt-chip${tone ? ` ${tone}` : ''}`} title={`${name} (${id})`}>
 			<SkillImg id={id} />
-			<span>{skillName(id)}</span>
+			<span>{name}</span>
 		</span>
 	);
 }
@@ -626,15 +637,17 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 	const hintedInPool = useMemo(() => candidates.filter((id) => (hints.get(id) ?? 0) > 0).length, [candidates, hints]);
 	const mustCost = useMemo(() => costOfIds(mustHave), [mustHave, hints, ownedByGroup]);
 	const spendable = Math.max(0, (Number(budget) || 0) - (Number(reserve) || 0));
+	/** This outfit's evolutions: buying the base races the evolved skill. */
+	const evolve = useMemo(() => evolutionsFor(String((uma as any)?.outfitId ?? '')), [uma]);
 	/** What the wide-career hint counts when no career is imported: the option
 	 *  space the run will search, so Off choices change it. */
 	const optionCount = useMemo(() => {
 		const space = buildSpace({
-			purchasable: [...chosen, ...mustHave], include: [...mustHave], ownedByGroup, fixedIds: [], hints,
+			purchasable: [...chosen, ...mustHave], include: [...mustHave], ownedByGroup, fixedIds: [], hints, evolve,
 			budget: Math.max(0, Math.min(MAX_SP_BUDGET, Math.floor(Number(budget) || 0)) - Math.max(0, Math.floor(Number(reserve) || 0))),
 		});
 		return space.error ? 0 : space.options.length;
-	}, [chosen, mustHave, ownedByGroup, hints, budget, reserve]);
+	}, [chosen, mustHave, ownedByGroup, hints, budget, reserve, evolve]);
 
 	const stop = () => ctrlRef.current?.stop();
 
@@ -660,11 +673,11 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 		if (!bk || !savedBuilds) return 0;
 		const must = [...mustHave];
 		const space = buildSpace({
-			purchasable: [...chosen, ...must], include: must, ownedByGroup, fixedIds: [], hints,
+			purchasable: [...chosen, ...must], include: must, ownedByGroup, fixedIds: [], hints, evolve,
 			budget: Math.max(0, Math.min(MAX_SP_BUDGET, Math.floor(Number(budget) || 0)) - Math.floor(Number(reserve) || 0)),
 		});
 		return space.error ? 0 : selectStarts(space, bk).length;
-	}, [bk, bookTick, savedBuilds, chosen, mustHave, ownedByGroup, hints, budget, reserve]);
+	}, [bk, bookTick, savedBuilds, chosen, mustHave, ownedByGroup, hints, budget, reserve, evolve]);
 
 	// ── career import ─────────────────────────────────────────────────────────
 	const [career, setCareer] = useState<CareerImport | null>(null);
@@ -742,7 +755,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 		// Must-have skills are locks: always in, their cost reserved once
 		// (space.ts include), so they never appear in a build's `selection`.
 		const space: BuildSpace = buildSpace({
-			purchasable: [...chosen, ...runMust], include: runMust, ownedByGroup, fixedIds: [], hints, budget: budgetUse,
+			purchasable: [...chosen, ...runMust], include: runMust, ownedByGroup, fixedIds: [], hints, budget: budgetUse, evolve,
 		});
 		setWarnings(space.warnings);
 		const fail = (msg: string) => {
@@ -1006,6 +1019,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 	const L = TUNING_LIMITS;
 
 	return (
+		<EvolveContext.Provider value={evolve}>
 		<div class="v2-optimizer">
 			{/* ── Setup ── */}
 			<section class="v2-opt-card v2-opt-setup">
@@ -1223,7 +1237,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 									return (
 										<div class={`v2-opt-skill ${st}`} key={id}>
 											<SkillImg id={id} />
-											<span class="v2-opt-skill-name" title={id}>{skillName(id)}</span>
+											<span class="v2-opt-skill-name" title={id}>{boughtName(evolve, id)}</span>
 											<HintCost id={id} cost={cost} hint={hints.get(id) ?? 0} disabled={running}
 												onChange={props.onHintChange && ((lv) => props.onHintChange!(id, lv))} />
 											<SegmentedControl<PoolState> value={st} size="sm" ariaLabel={`${skillName(id)}: off, allow or must have`}
@@ -1274,6 +1288,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 				</section>
 			)}
 		</div>
+		</EvolveContext.Provider>
 	);
 }
 
@@ -1507,6 +1522,7 @@ function BuildBreakdown(props: {
 	hints: Map<string, number>; ownedByGroup: Map<string, string>; onOpenInCompare?: (ids: string[]) => void;
 }) {
 	const { row, rank, mustHave, hints, ownedByGroup, onOpenInCompare } = props;
+	const evolve = useContext(EvolveContext);
 	const contribs = new Map((row.contributions ?? []).map((c) => [c.id, c]));
 	const items = row.build.selection.map((id) => {
 		const cost = calculateSkillCost(id, hints, ownedByGroup);
@@ -1525,7 +1541,7 @@ function BuildBreakdown(props: {
 				<h4>Build #{rank} · {row.build.selection.length} skill{row.build.selection.length === 1 ? '' : 's'} · {row.sp.toLocaleString()} SP</h4>
 				{onOpenInCompare && (
 					<Button size="sm" variant="secondary" title="Load this build as Uma 2 to compare it with Uma 1"
-						onClick={() => onOpenInCompare([...mustHave, ...row.build.selection])}>
+						onClick={() => onOpenInCompare([...mustHave, ...row.build.selection].map((id) => evolve.get(id) ?? id))}>
 						Open in Compare
 					</Button>
 				)}
@@ -1547,7 +1563,7 @@ function BuildBreakdown(props: {
 								<td>
 									<div class="v2-opt-skill-cell">
 										<SkillImg id={id} />
-										<span>{skillName(id)}</span>
+										<span>{boughtName(evolve, id)}</span>
 										{activationCountSkill(id) && <span class="v2-opt-muted" title="Fires only after other skills, so this rate is measured, not predicted">*</span>}
 									</div>
 								</td>

@@ -80,6 +80,8 @@ export interface BuildSpace {
 	warnings: string[];
 	/** Non-empty when the space is unusable (e.g. locks alone bust the budget). */
 	error?: string;
+	/** Bought or learned id → the skill raced in its place (the outfit's evolution). */
+	evolve?: ReadonlyMap<string, string>;
 }
 
 export interface SpaceInput {
@@ -97,6 +99,9 @@ export interface SpaceInput {
 	knownSkillIds?: ReadonlySet<string>;
 	/** Free-form skill ids the engine must not see (safety mirror of the chart's filter). */
 	isOfferable?: (id: string) => boolean;
+	/** Base skill → the outfit's evolution, raced whenever the base is in a build
+	 *  (evolutionsFor). Options, costs and hints stay on the base id. */
+	evolve?: ReadonlyMap<string, string>;
 }
 
 /** Build the option space. Pure over data (no engine, no DOM). */
@@ -213,20 +218,28 @@ export function buildSpace(input: SpaceInput): BuildSpace {
 		const arr = groups.get(o.groupId);
 		if (arr) arr.push(o); else groups.set(o.groupId, [o]);
 	}
-	return { ownedByGroup, fixedIds, forcedCost, options, byId, groups, budget: input.budget, warnings };
+	// An evolution the engine table lacks would never reach the engine: race the base.
+	const evolve = new Map([...(input.evolve ?? [])].filter(([, evo]) => !input.knownSkillIds || input.knownSkillIds.has(evo)));
+	return { ownedByGroup, fixedIds, forcedCost, options, byId, groups, budget: input.budget, warnings, evolve };
+}
+
+/** The skill raced for a bought or learned id: its evolution when the outfit has one. */
+export function racedId(space: BuildSpace, id: string): string {
+	return space.evolve?.get(id) ?? id;
 }
 
 /** Expand a selection into the full simulated skill id list (sorted unique):
  *  fixed + one per group (selection wins over any same-group owned id only
  *  when the option is an upgrade — buildSpace guarantees that pairing). */
 export function simIds(space: BuildSpace, selection: Iterable<string>): string[] {
-	const out = new Set(space.fixedIds);
+	// Raced ids, so a build and its evolved twin never share a cache entry by accident.
+	const out = new Set(space.fixedIds.map((id) => racedId(space, id)));
 	for (const id of selection) {
 		const opt = space.byId.get(id);
 		if (!opt) continue;
 		const owned = space.ownedByGroup.get(opt.groupId);
-		if (owned) out.delete(owned); // upgrade replaces in the simulated list (withSkillSwappedIn parity)
-		out.add(id);
+		if (owned) out.delete(racedId(space, owned)); // upgrade replaces in the simulated list (withSkillSwappedIn parity)
+		out.add(racedId(space, id));
 	}
 	return [...out].sort();
 }

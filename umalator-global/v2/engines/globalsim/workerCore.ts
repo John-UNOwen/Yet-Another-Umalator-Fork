@@ -779,6 +779,12 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 		}
 		// Run touch: the used preparation becomes the most-recently-used one.
 		if (m.setupKey != null) { prepared.delete(m.setupKey); prepared.set(m.setupKey, prep); }
+		// An inline prepare may have evicted another key, and the pool runs the keys it
+		// thinks are held without their request, so every reply after one carries the LRU.
+		const ran = prep;
+		const inlineMeta = () => (inlineMs != null
+			? { prepareMs: inlineMs, held: heldKeys(), multi: typeof ran.race.run_compact_groups === 'function', gated: gatedEntry(ran.race) }
+			: {});
 		const records: (SeedCompactRecord | FullRunData)[] = [];
 		const t0 = nowMs();
 		const full = m.mode === 'full';
@@ -788,7 +794,7 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 			const fork = m.fork;
 			const call = prep.race.run_fork_compact;
 			if (typeof call !== 'function' || full) {
-				deps.postMessage({ type: 'chunk', jobId: m.jobId, mode: m.mode, ok: false, dead: false, error: 'fork run needs the compact fork entry', processed: 0, records: [] });
+				deps.postMessage({ type: 'chunk', jobId: m.jobId, mode: m.mode, ok: false, dead: false, error: 'fork run needs the compact fork entry', processed: 0, records: [], ...inlineMeta() });
 				return;
 			}
 			let text: string;
@@ -801,12 +807,12 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 					deps.postMessage({ type: 'chunk', jobId: m.jobId, mode: m.mode, ok: false, dead: true, error: msg, processed: 0, records: [] });
 					return;
 				}
-				deps.postMessage({ type: 'chunk', jobId: m.jobId, mode: m.mode, ok: false, dead: false, error: `fork run failed: ${msg}`, processed: 0, records: [] });
+				deps.postMessage({ type: 'chunk', jobId: m.jobId, mode: m.mode, ok: false, dead: false, error: `fork run failed: ${msg}`, processed: 0, records: [], ...inlineMeta() });
 				return;
 			}
 			let reply: any;
 			try { reply = JSON.parse(text); } catch (e: any) {
-				deps.postMessage({ type: 'chunk', jobId: m.jobId, mode: m.mode, ok: false, dead: false, error: `fork reply parse failed: ${String(e && e.message || e)}`, processed: 0, records: [] });
+				deps.postMessage({ type: 'chunk', jobId: m.jobId, mode: m.mode, ok: false, dead: false, error: `fork reply parse failed: ${String(e && e.message || e)}`, processed: 0, records: [], ...inlineMeta() });
 				return;
 			}
 			if (reply && typeof reply.forkFallback === 'string') {
@@ -835,10 +841,10 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 					records.push(rec);
 				}
 			} else {
-				deps.postMessage({ type: 'chunk', jobId: m.jobId, mode: m.mode, ok: false, dead: false, error: 'fork reply is not an object', processed: 0, records: [] });
+				deps.postMessage({ type: 'chunk', jobId: m.jobId, mode: m.mode, ok: false, dead: false, error: 'fork reply is not an object', processed: 0, records: [], ...inlineMeta() });
 				return;
 			}
-			deps.postMessage({ type: 'chunk', jobId: m.jobId, mode: m.mode, ok: true, records, runMs: nowMs() - t0 });
+			deps.postMessage({ type: 'chunk', jobId: m.jobId, mode: m.mode, ok: true, records, runMs: nowMs() - t0, ...inlineMeta() });
 			return;
 		}
 		const parts = m.parts && m.parts.length > 1 ? m.parts : null;
@@ -858,7 +864,7 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 					let recs: unknown;
 					try { recs = JSON.parse(text); } catch { recs = null; }
 					if (Array.isArray(recs) && recs.length === total && recs.every((r) => r && typeof r === 'object')) {
-						deps.postMessage({ type: 'chunk', jobId: m.jobId, mode: m.mode, ok: true, records: recs, runMs: nowMs() - t0 });
+						deps.postMessage({ type: 'chunk', jobId: m.jobId, mode: m.mode, ok: true, records: recs, runMs: nowMs() - t0, ...inlineMeta() });
 						return;
 					}
 				} catch (e: any) {
@@ -914,7 +920,7 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 					return;
 				}
 			}
-			deps.postMessage({ type: 'chunk', jobId: m.jobId, mode: m.mode, ok: true, records, runMs: nowMs() - t0 });
+			deps.postMessage({ type: 'chunk', jobId: m.jobId, mode: m.mode, ok: true, records, runMs: nowMs() - t0, ...inlineMeta() });
 			return;
 		}
 		const compact = m.mode === 'compact' && prep.canCompact;
@@ -937,8 +943,7 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 		}
 		deps.postMessage({
 			type: 'chunk', jobId: m.jobId, mode: m.mode, ok: true, records, runMs: nowMs() - t0,
-			// Inline preparation metadata: the pool mirrors the worker's LRU from it.
-			...(inlineMs != null ? { prepareMs: inlineMs, held: heldKeys(), multi: typeof prep.race.run_compact_groups === 'function', gated: gatedEntry(prep.race) } : {}),
+			...inlineMeta(),
 		});
 	}
 

@@ -34,6 +34,7 @@ import { parseMobPresets } from './mobs';
 import { HorseState, SkillSet } from '../../../../components/HorseDefTypes';
 import { GroundCondition, Weather, Season, Time } from '../../../../uma-skill-tools/RaceParameters';
 import { addPair, newAggregate, summarizeAggregate } from './metrics';
+import { createGlobalsimWorkerCore, PREPARED_LRU } from './workerCore';
 
 // ── fake worker plumbing ─────────────────────────────────────────────────────
 
@@ -1138,6 +1139,32 @@ test('buildCompareJobs: auto gate groups seeds by derived gate (≤9 setups per 
 	const total = v0.reduce((s, j) => s + j.seeds.length, 0);
 	t.equal(total, 200, 'variant 0 covers every seed exactly once');
 	for (const j of jobs) t.ok(j.seeds.length <= DEFAULT_CHUNK_SIZE, 'chunks stay ≤ 25 even inside a gate group');
+	t.end();
+});
+
+test('workerCore: a fork job that prepares inline reports the held keys it evicted', async t => {
+	// The pool mirrors each worker's LRU from these replies and runs held keys
+	// bare, so a reply without them left an evicted key looking held.
+	const out: any[] = [];
+	class FakeRace {
+		free(): void { }
+		run_fork_compact(): string { return JSON.stringify({ forkFallback: 'test' }); }
+	}
+	const core = createGlobalsimWorkerCore({
+		postMessage: (m) => out.push(m),
+		loadWasm: async () => ({ register_geometry: () => { }, PreparedRace: FakeRace as any }),
+		fetchText: async () => '{}',
+	});
+	const request = { courseId: 10504 };
+	for (let i = 0; i < PREPARED_LRU; i++) core.onMessage({ type: 'prepare', id: `p${i}`, setupKey: `k${i}`, request } as any);
+	core.onMessage({ type: 'run', jobId: 'fork', setupKey: 'cold', seeds: [7], mode: 'compact', fork: { seed: 7, gate: 0, variants: [] }, request } as any);
+	for (let i = 0; i < 200 && !out.some((m) => m.type === 'chunk'); i++) await new Promise((r) => setImmediate(r));
+	const reply = out.find((m) => m.type === 'chunk');
+	t.equal(reply?.ok, true, 'fork chunk answered');
+	t.ok(Array.isArray(reply?.held), 'reply carries the held keys');
+	t.ok(reply?.held?.includes('cold'), 'the inline preparation is held');
+	t.notOk(reply?.held?.includes('k0'), 'the evicted oldest key is not reported held');
+	t.deepEqual(reply?.held, core.heldKeys, 'reply matches the worker LRU');
 	t.end();
 });
 

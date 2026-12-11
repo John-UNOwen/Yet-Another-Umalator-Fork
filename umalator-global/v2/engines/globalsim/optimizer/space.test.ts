@@ -8,9 +8,9 @@
 import test from 'tape';
 import path from 'path';
 import { getBaseSkillsToTest, isPurpleSkill, skillGroups } from '../../../skill-chart-utils';
-import { evolvedSkillOutfit, isEvolvedSkill, skillFitsOutfit } from '../../../evolved-skills';
+import { evolutionsFor, evolvedSkillOutfit, isEvolvedSkill, skillFitsOutfit } from '../../../evolved-skills';
 import {
-	affordable, affordableAdds, assertFeasible, buildSpace, costOf, simIdentity, simIds,
+	affordable, affordableAdds, assertFeasible, buildSpace, costOf, racedId, simIdentity, simIds,
 } from './space';
 
 const repoRoot = path.resolve(__dirname, '../../../../');
@@ -228,5 +228,32 @@ test('evolved skills: one outfit each, measured by the chart, never bought', t =
 
 	const space = buildSpace({ purchasable: ownEvolved, ownedByGroup: new Map(), fixedIds: [], hints: new Map(), budget: 10000 });
 	t.equal(space.options.length, 0, 'the optimizer never offers an evolution');
+	return t.end();
+});
+
+test('evolved skills: buying the base races the outfit\'s evolution at the base\'s price', t => {
+	// Silence Suzuka's 100201: Concentration evolves into Fully Focused, Unrestrained into Otherworldly Front-Runner.
+	const evolve = evolutionsFor('100201');
+	t.equal(evolve.get('200431'), '100201111', 'Concentration → Fully Focused');
+	t.equal(evolve.get('200551'), '100201211', 'Unrestrained → Otherworldly Front-Runner');
+	t.equal(evolutionsFor('100101').get('200431'), undefined, 'another outfit has no such evolution');
+	t.equal(evolutionsFor(undefined).size, 0, 'no outfit, no evolutions');
+
+	const plain = buildSpace({ purchasable: ['200431', '200551'], ownedByGroup: new Map(), fixedIds: [], hints: new Map(), budget: 10000 });
+	const space = buildSpace({ purchasable: ['200431', '200551'], ownedByGroup: new Map(), fixedIds: [], hints: new Map(), budget: 10000, evolve });
+	t.same(space.options.map(o => o.id).sort(), ['200431', '200551'], 'the base skills are the options');
+	t.equal(space.byId.get('200431')!.cost, plain.byId.get('200431')!.cost, 'priced as the base');
+	t.same(simIds(space, ['200431']), ['100201111'], 'the build races the evolution');
+	t.notEqual(simIdentity(space, ['200431']), simIdentity(plain, ['200431']), 'evolved and plain builds never share a cache entry');
+	t.equal(racedId(space, '200011'), '200011', 'a skill with no evolution races as itself');
+
+	// A learned base evolves too, and a learned white under a bought base is replaced by the evolution.
+	const learned = buildSpace({ purchasable: ['200551'], ownedByGroup: new Map([['20043', '200431']]), fixedIds: [], hints: new Map(), budget: 10000, evolve });
+	t.same(simIds(learned, []), ['100201111'], 'a learned Concentration races as Fully Focused');
+	const white = buildSpace({ purchasable: ['200431'], ownedByGroup: new Map([['20043', '200432']]), fixedIds: [], hints: new Map(), budget: 10000, evolve });
+	t.same(simIds(white, ['200431']), ['100201111'], 'buying Concentration over a learned Focus races Fully Focused alone');
+
+	const noTable = buildSpace({ purchasable: ['200431'], ownedByGroup: new Map(), fixedIds: [], hints: new Map(), budget: 10000, evolve, knownSkillIds: new Set(['200431']) });
+	t.same(simIds(noTable, ['200431']), ['200431'], 'an evolution outside the engine table races the base');
 	return t.end();
 });

@@ -34,7 +34,7 @@ import { createGlobalsimPool, GlobalsimPool, PoolJob, PoolTiming, resolveThreadC
 import { CACHE_CAP_BYTES, CACHE_PIN_TOP, EffortConfig, FORK_MAX_GHOSTS, FORK_MIN_GROUP, forkRacesEnabled, SEED_LIST_SIZE, VERIFY_SALT } from './config';
 import { EvalCache, NS_SEARCH, NS_VERIFY, nsWithMode } from './cache';
 import { ForkGroupPlan, forkChargeOf, ghostOrderOf, planEnsureForks } from './fork';
-import { BuildSpace, forcedOptions } from './space';
+import { BuildSpace, forcedOptions, racedId } from './space';
 import {
 	ActivationTelemetry, BuildStats, MeanSem, NoiseInfo, ObjectiveKind, ScenarioSpec, SeedSlot, SeedValue,
 } from './types';
@@ -331,6 +331,15 @@ export function createEvaluator(o: EvaluatorOptions): Evaluator {
 	// "Must include" locks (space.ts): implicit in every identity, never in a
 	// selection — the horse must carry them regardless of what is searched.
 	const lockedIds = forcedOptions(o.space).map((f) => f.id);
+	// The engine reports an evolved skill's activations under its own id; the search
+	// and the pane read them by the bought base id, so they are filed under that.
+	const boughtAs = new Map([...(o.space.evolve ?? [])].map(([base, evo]) => [evo, base]));
+	const asBoughtIds = (counts: Record<string, number>): Record<string, number> => {
+		if (!boughtAs.size) return counts;
+		const out: Record<string, number> = Object.create(null);
+		for (const id in counts) { const k = boughtAs.get(id) ?? id; out[k] = (out[k] ?? 0) + counts[id]; }
+		return out;
+	};
 	const horses = new Map<string, HorseState>();   // identity → prepared horse
 	const lists = new Map<string, number[]>();       // `${ns}|${si}` → seed list
 	const indexes = new Map<string, Map<number, number>>();
@@ -417,18 +426,19 @@ export function createEvaluator(o: EvaluatorOptions): Evaluator {
 	 *  locks are never in `selection` (they are implicit in fixedIds/identity),
 	 *  so they are applied first — every simulated build carries them. */
 	function applySelection(selection: readonly string[]): HorseState {
-		let sk = o.baseHorse.get('skills') as unknown as ImmMap<string, string>;
+		// A learned base skill races as the outfit's evolution too (space.evolve).
+		let sk = (o.baseHorse.get('skills') as unknown as ImmMap<string, string>).map((id: string) => racedId(o.space, id)) as ImmMap<string, string>;
 		for (const id of lockedIds) {
 			const gid = metaGroup(id);
 			if (!gid) continue;
 			sk = sk.filter((existing: string) => metaGroup(existing) !== gid) as ImmMap<string, string>;
-			sk = sk.set(gid, id);
+			sk = sk.set(gid, racedId(o.space, id));
 		}
 		for (const id of selection) {
 			const gid = metaGroup(id);
 			if (!gid) continue;
 			sk = sk.filter((existing: string) => metaGroup(existing) !== gid) as ImmMap<string, string>;
-			sk = sk.set(gid, id);
+			sk = sk.set(gid, racedId(o.space, id));
 		}
 		return o.baseHorse.set('skills', sk as never);
 	}
@@ -707,7 +717,7 @@ export function createEvaluator(o: EvaluatorOptions): Evaluator {
 			if (wasMissing) { races++; if (route === 'background') racesBg++; else racesFg++; }
 			cache.set(cns(req.ns), sid(req.scenarioIdx), req.build.id, pos, v);
 			if (wasMissing && v !== 'err' && rec.skillActivations) {
-				cache.foldActivations(cns(req.ns), sid(req.scenarioIdx), req.build.id, rec.skillActivations);
+				cache.foldActivations(cns(req.ns), sid(req.scenarioIdx), req.build.id, asBoughtIds(rec.skillActivations));
 			}
 			return wasMissing;
 		};
@@ -730,7 +740,7 @@ export function createEvaluator(o: EvaluatorOptions): Evaluator {
 				// first fill of the slot, never on a re-delivered chunk and
 				// never for an errored seed.
 				if (wasMissing && v !== 'err' && rec.skillActivations) {
-					cache.foldActivations(cns(req.ns), sid(req.scenarioIdx), req.build.id, rec.skillActivations);
+					cache.foldActivations(cns(req.ns), sid(req.scenarioIdx), req.build.id, asBoughtIds(rec.skillActivations));
 				}
 			}
 		};
