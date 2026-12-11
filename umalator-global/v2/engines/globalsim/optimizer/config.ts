@@ -467,6 +467,10 @@ export function applyTuning(cfg: EffortConfig, t: SearchTuning = {}): EffortConf
 
 /** Pool chunk size for bulk stages (DEFAULT_CHUNK_SIZE parity). */
 export const CHUNK_SIZE = 25;
+/** Floor for adaptiveChunkSize. A cold prepare measured 4-7 ms against 5-13 ms
+ *  per race, so a 4-seed job already spends more time racing than preparing.
+ *  Below that the prepare's share of a job keeps growing. */
+export const ADAPTIVE_CHUNK_MIN_SEEDS = 4;
 /** Finer chunks inside bandit batches (§7.2: "can drop to 10"). */
 export const BANDIT_CHUNK_SIZE = 10;
 /** Bandit first allocation per candidate (§9: "start each candidate at 50 seeds"). */

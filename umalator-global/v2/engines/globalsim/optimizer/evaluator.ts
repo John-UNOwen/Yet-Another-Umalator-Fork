@@ -30,8 +30,8 @@ import { buildGlobalsimChartJobs } from '../chart';
 import { globalsimSeedList, hashString64 } from '../compare';
 import { deriveGate } from '../mobs';
 import { ci95, leadMarginL, SeedCompactRecord } from '../metrics';
-import { createGlobalsimPool, GlobalsimPool, PoolJob, PoolTiming, resolveThreadCount, WorkerFactory } from '../pool';
-import { CACHE_CAP_BYTES, CACHE_PIN_TOP, EffortConfig, FORK_MAX_GHOSTS, FORK_MIN_GROUP, forkRacesEnabled, SEED_LIST_SIZE, VERIFY_SALT } from './config';
+import { createGlobalsimPool, GlobalsimPool, MAX_THREADS, PoolJob, PoolTiming, resolveThreadCount, WorkerFactory } from '../pool';
+import { ADAPTIVE_CHUNK_MIN_SEEDS, CACHE_CAP_BYTES, CACHE_PIN_TOP, CHUNK_SIZE, EffortConfig, FORK_MAX_GHOSTS, FORK_MIN_GROUP, forkRacesEnabled, SEED_LIST_SIZE, VERIFY_SALT } from './config';
 import { EvalCache, NS_SEARCH, NS_VERIFY, nsWithMode } from './cache';
 import { ForkGroupPlan, forkChargeOf, ghostOrderOf, planEnsureForks } from './fork';
 import { BuildSpace, forcedOptions, racedId } from './space';
@@ -314,6 +314,17 @@ export function objectiveOf(st: BuildStats, obj: ObjectiveKind, gain: PairedDiff
 	}
 }
 
+/**
+ * Seeds per ordinary job for one ensure batch. A batch too small to give every
+ * worker a job at the preset chunk splits to about one job per worker, and the
+ * floor keeps a job's cold prepare under half of its races.
+ */
+export function adaptiveChunkSize(pendingSeeds: number, threads: number): number {
+	if (!(pendingSeeds > 0) || !(threads >= 2)) return CHUNK_SIZE;
+	if (Math.ceil(pendingSeeds / CHUNK_SIZE) >= threads) return CHUNK_SIZE;
+	return Math.max(Math.min(CHUNK_SIZE, ADAPTIVE_CHUNK_MIN_SEEDS), Math.ceil(pendingSeeds / threads));
+}
+
 export function createEvaluator(o: EvaluatorOptions): Evaluator {
 	const cache = new EvalCache(o.cacheCapBytes ?? CACHE_CAP_BYTES);
 	// Stream mode for every race (default paired — see EvaluatorOptions.paired).
@@ -322,6 +333,8 @@ export function createEvaluator(o: EvaluatorOptions): Evaluator {
 	// arithmetic), so only cache keys carry the mode.
 	const paired = o.paired !== false;
 	const gateSplit = o.gateSplit ?? (o.gpuFactory != null && o.gpuBranchFactory == null);
+	/** The pool's CPU lane count, which the adaptive chunk rule spreads over. */
+	const threads = Math.max(1, Math.min(MAX_THREADS, o.threads ?? resolveThreadCount()));
 	// A branch lane that answers the gated entries takes one text per build with
 	// a gate per seed. The per-gate shape costs it about twice the device time
 	// per record (S0, 2026-11-26).
@@ -451,7 +464,7 @@ export function createEvaluator(o: EvaluatorOptions): Evaluator {
 				// The branch pool owns the device when one is configured: an extra
 				// lane here would compete with it for the same session.
 				gpuFactory: o.gpuBranchFactory ? undefined : o.gpuFactory,
-				threads: o.threads ?? resolveThreadCount(),
+				threads,
 				skillData: o.skillData,
 				// The optimizer runs an evaluation per batch, so the pool opens
 				// the extra lane on the first batch whose drain can pay for it.
@@ -687,13 +700,19 @@ export function createEvaluator(o: EvaluatorOptions): Evaluator {
 		}
 
 		// ── ordinary jobs for every slot the fork did not take ──
+		let plainSeeds = 0;
+		for (const u of units) plainSeeds += plainByKey.get(u.key)!.length;
+		// The background route runs on the branch pool, whose own lane count is
+		// not the foreground one. A small batch splits finer so no worker idles.
+		const laneThreads = route === 'background' ? Math.max(1, o.gpuBranchThreads ?? 1) : threads;
+		const chunkSize = adaptiveChunkSize(plainSeeds, laneThreads);
 		for (const u of units) {
 			const pending = plainByKey.get(u.key)!;
 			if (!pending.length) continue;
 			const list = getList(u.req.ns, u.req.scenarioIdx);
 			const seeds = pending.map(p => list[p.position]);
 			const variantKey = `${u.req.ns}${u.req.scenarioIdx}|${u.req.build.id}`;
-			const built = buildGlobalsimChartJobs({ ...condsOf(u.req.scenarioIdx), paired, gateBatch }, variantKey, u.horse!, seeds, { idTag });
+			const built = buildGlobalsimChartJobs({ ...condsOf(u.req.scenarioIdx), paired, gateBatch, chunkSize }, variantKey, u.horse!, seeds, { idTag });
 			if (built.errors.length) throw new Error(`optimizer job build failed: ${built.errors.join('; ')}`);
 			for (const job of built.jobs) {
 				jobReq.set(job.id, { req: u.req, seeds: job.seeds });
@@ -827,13 +846,16 @@ export function createEvaluator(o: EvaluatorOptions): Evaluator {
 				if (!forkMeta.has(jobId)) recordFailure(jobId, error);
 			}
 			if (retry.size) {
+				let retrySeeds = 0;
+				for (const positions of retry.values()) retrySeeds += positions.size;
+				const retryChunkSize = adaptiveChunkSize(retrySeeds, laneThreads);
 				const retryJobs: PoolJob[] = [];
 				for (const [key, positions] of retry) {
 					const u = unitByKey.get(key);
 					if (!u) continue;
 					const list = getList(u.req.ns, u.req.scenarioIdx);
 					const seeds = [...positions].sort((a, b) => a - b).map(p => list[p]);
-					const built = buildGlobalsimChartJobs({ ...condsOf(u.req.scenarioIdx), paired, gateBatch }, `${u.req.ns}${u.req.scenarioIdx}|${u.req.build.id}`, u.horse!, seeds, { idTag: `${idTag}r.` });
+					const built = buildGlobalsimChartJobs({ ...condsOf(u.req.scenarioIdx), paired, gateBatch, chunkSize: retryChunkSize }, `${u.req.ns}${u.req.scenarioIdx}|${u.req.build.id}`, u.horse!, seeds, { idTag: `${idTag}r.` });
 					if (built.errors.length) { errorLog.set(`optimizer retry job build failed: ${built.errors.join('; ')}`, 1); continue; }
 					for (const job of built.jobs) {
 						jobReq.set(job.id, { req: u.req, seeds: job.seeds });

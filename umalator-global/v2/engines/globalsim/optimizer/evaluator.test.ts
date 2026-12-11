@@ -23,7 +23,7 @@ import { MobPreset, parseMobPresets } from '../mobs';
 import { createGlobalsimWorkerCore, WasmApi } from '../workerCore';
 import { WorkerFactory, WorkerLike } from '../pool';
 import { calculateSkillCost, isPurpleSkill, skillGroups } from '../../../skill-chart-utils';
-import { BuildRefLite, createEvaluator, calibrateNoise, SearchEvaluator, seedValueOf, statsOf } from './evaluator';
+import { BuildRefLite, createEvaluator, adaptiveChunkSize, calibrateNoise, SearchEvaluator, seedValueOf, statsOf } from './evaluator';
 import { NS_SEARCH, NS_VERIFY } from './cache';
 import { buildSpace, simIdentity } from './space';
 import { ScenarioSpec, SeedSlot } from './types';
@@ -141,6 +141,28 @@ test('seedValueOf folds records; statsOf drops null leads from ℓ stats only', 
 	t.end();
 });
 
+test('adaptiveChunkSize fills the pool on a small batch and keeps a big one', t => {
+	t.equal(adaptiveChunkSize(5000, 19), 25, 'a big batch keeps the preset chunk');
+	t.equal(adaptiveChunkSize(19 * 25, 19), 25, 'a batch giving every worker one job keeps it');
+	t.equal(adaptiveChunkSize(474, 19), 25, 'a batch one job short of that still keeps it');
+	t.equal(adaptiveChunkSize(450, 19), 24, 'a smaller batch splits to about one job per worker');
+	t.equal(adaptiveChunkSize(300, 19), 16, '300 seeds over 19 workers gets 16-seed jobs');
+	t.equal(adaptiveChunkSize(300, 31), 10, 'the same batch over 31 workers gets 10-seed jobs');
+	t.equal(adaptiveChunkSize(200, 31), 7, 'a 200-seed top-up spreads over 31 workers');
+	t.equal(adaptiveChunkSize(100, 31), 4, 'the floor holds at 4 seeds');
+	t.equal(adaptiveChunkSize(10, 31), 4, 'a tiny batch still runs one floor-sized job set');
+	t.equal(adaptiveChunkSize(80, 2), 25, 'two workers already take the preset chunks');
+	t.equal(adaptiveChunkSize(80, 1), 25, 'one worker gains nothing from splitting');
+	t.equal(adaptiveChunkSize(0, 8), 25, 'an empty batch keeps the preset chunk');
+	// Every split keeps the job count within the worker count.
+	for (const [pending, th] of [[100, 31], [200, 31], [300, 31], [300, 19], [150, 19], [80, 8], [40, 19]] as const) {
+		const c = adaptiveChunkSize(pending, th);
+		t.ok(c >= 4 && c <= 25, `${pending} seeds on ${th}: chunk ${c} stays between floor and preset`);
+		t.ok(Math.ceil(pending / c) <= th, `${pending} seeds on ${th}: ${Math.ceil(pending / c)} jobs fit the pool`);
+	}
+	t.end();
+});
+
 // ── live engine integration ─────────────────────────────────────────────────
 
 let ev = mkEval();
@@ -164,6 +186,23 @@ test('ensure fills the cache exactly once (P7 cache reuse)', async t => {
 	t.equal(ev.racesRun(), SEEDS * 3, 'cache hit for base/add1; only add2 ran');
 	const st = ev.stats(NS_SEARCH, 0, base);
 	t.ok(st && st.n === SEEDS && Number.isFinite(st.lead.mean), 'base stats complete with finite mean lead');
+	t.end();
+});
+
+test('a small ensure batch is split to fill the pool', async t => {
+	// 2 builds × 40 seeds on 8 threads: the preset chunk would make 4 jobs, and
+	// the rule splits to 10-seed chunks so every worker gets one.
+	const evW = createEvaluator({
+		workerFactory: factory, threads: 8, space, baseHorse: horse, scenarios, baseSeed: BASE_SEED, skillData: mergedTable,
+	});
+	await evW.ensure([
+		{ ns: NS_SEARCH, scenarioIdx: 0, build: base, positions },
+		{ ns: NS_SEARCH, scenarioIdx: 0, build: add1, positions },
+	]);
+	t.equal(evW.racesRun(), 2 * SEEDS, 'both builds raced once');
+	t.equal(evW.poolTiming().records, 2 * SEEDS, 'every raced seed came back');
+	t.equal(evW.poolTiming().chunks, 8, 'two 40-seed builds ran as 8 jobs, not 4');
+	evW.dispose();
 	t.end();
 });
 
