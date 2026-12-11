@@ -228,8 +228,9 @@ function Histogram({ results, width = 400, height = 100, markerValue }: Histogra
 	const { bins, maxCount } = useMemo(() => {
 		if (results.length === 0) return { bins: [], maxCount: 0 };
 
-		const min = Math.min(...results);
-		const max = Math.max(...results);
+		// A loop, not Math.min(...results): spreading over ~130k margins overflows the call stack.
+		let min = Infinity, max = -Infinity;
+		for (const v of results) { if (v < min) min = v; if (v > max) max = v; }
 		const range = max - min || 1;
 		const binCount = 30;
 		const binWidth = range / binCount;

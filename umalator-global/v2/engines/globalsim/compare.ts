@@ -455,6 +455,23 @@ export function buildCompareJobs(
 	return { jobs, errors };
 }
 
+/**
+ * Puts each chunk's two variants next to each other (gate order kept). A seed's
+ * record waits in memory until its other variant's record arrives, and the
+ * pool takes queued jobs in order, so the variant-major order buildCompareJobs
+ * emits held every UMA 1 record of the run before the first UMA 2 chunk ran.
+ */
+export function interleaveVariants(jobs: PoolJob[]): PoolJob[] {
+	const rest = (j: PoolJob) => j.id.slice(j.id.indexOf('|') + 1);
+	const byRest = new Map<string, PoolJob[]>();
+	for (const j of jobs) {
+		const k = rest(j);
+		const arr = byRest.get(k);
+		if (arr) arr.push(j); else byRest.set(k, [j]);
+	}
+	return [...byRest.values()].flat();
+}
+
 /** Player + mobs in canonical ascending-gateIndex order (adapter's rule, §6.1). */
 export function mergeCanonicalField(player: any, playerGate: number, mobs: any[]): { horses: any[]; playerIndex: number } {
 	const rows = [{ ...player, gateIndex: playerGate }, ...mobs];
@@ -571,8 +588,9 @@ export async function runGlobalsimCompare(input: GlobalsimCompareInput): Promise
 	const layout: GlobalsimFieldLayout = input.fieldLayout ?? 'mob';
 
 	// ── sampling pass (compact per-seed records) ─────────────────────────────
-	const { jobs, errors: buildErrors } = buildCompareJobs(input, seeds, 'compact');
-	if (buildErrors.length) throw new Error(buildErrors.join('\n'));
+	const built = buildCompareJobs(input, seeds, 'compact');
+	if (built.errors.length) throw new Error(built.errors.join('\n'));
+	const jobs = interleaveVariants(built.jobs);
 
 	const agg = newAggregate();
 	const tallies: Tallies = {

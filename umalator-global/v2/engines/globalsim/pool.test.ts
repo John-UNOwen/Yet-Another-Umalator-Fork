@@ -29,7 +29,7 @@ import {
 } from './pool';
 import { pickRotationBackend } from './sim-server';
 import type { Backend } from './sim-server';
-import { buildCompareJobs, globalsimSeedList, hashString64, GlobalsimCompareInput, DEFAULT_CHUNK_SIZE } from './compare';
+import { buildCompareJobs, interleaveVariants, globalsimSeedList, hashString64, GlobalsimCompareInput, DEFAULT_CHUNK_SIZE } from './compare';
 import { parseMobPresets } from './mobs';
 import { HorseState, SkillSet } from '../../../../components/HorseDefTypes';
 import { GroundCondition, Weather, Season, Time } from '../../../../uma-skill-tools/RaceParameters';
@@ -1138,6 +1138,20 @@ test('buildCompareJobs: auto gate groups seeds by derived gate (≤9 setups per 
 	const total = v0.reduce((s, j) => s + j.seeds.length, 0);
 	t.equal(total, 200, 'variant 0 covers every seed exactly once');
 	for (const j of jobs) t.ok(j.seeds.length <= DEFAULT_CHUNK_SIZE, 'chunks stay ≤ 25 even inside a gate group');
+	t.end();
+});
+
+test('interleaveVariants: each chunk is followed by its other variant, so a seed pair completes early', t => {
+	const input = compareInput();
+	const seeds = globalsimSeedList(input.seedBase, 200);
+	const { jobs } = buildCompareJobs(input, seeds, 'compact');
+	const out = interleaveVariants(jobs);
+	t.equal(out.length, jobs.length, 'same jobs');
+	t.deepEqual(new Set(out), new Set(jobs), 'nothing added or dropped');
+	for (let i = 0; i < out.length; i += 2) {
+		t.ok(out[i].id.startsWith('0|') && out[i + 1].id.startsWith('1|'), `pair ${i / 2} is variant 0 then 1`);
+		t.deepEqual(out[i].seeds, out[i + 1].seeds, `pair ${i / 2} races the same seeds`);
+	}
 	t.end();
 });
 
