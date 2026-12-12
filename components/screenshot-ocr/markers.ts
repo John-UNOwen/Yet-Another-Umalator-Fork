@@ -1,7 +1,7 @@
 // The acquisition marker after a skill name, read from the shape of its glyph. The text reader writes `◎` and
-// `○` as the letters `O` and `0`, so the tier has to come from the pixels. The two differ by the width of their
-// hole: `◎` is a thick ring with a small hole, `○` leaves most of its inside empty. Measurements were taken on
-// test/ocr-corpus and on a phone capture 1179 px wide, whose rows sit on a gradient.
+// `○` as the letters `O` and `0`, so the tier has to come from the pixels. `◎` is a ring inside a ring, which a
+// small capture blurs into one thick wall, and `○` leaves most of its inside empty. Measurements were taken on
+// test/ocr-corpus, on a phone capture 1179 px wide whose rows sit on a gradient, and on a digitan.fans card.
 
 import type { Box } from './contract';
 
@@ -33,12 +33,19 @@ export const MIN_SPACE_BEFORE_MARKER = 0.15;
  *  stops the box short of the marker on some captures, by up to a marker's width, so the reach is a row. */
 export const MARKER_REACH = 1.0;
 
-/** The disc around a ring's centre, as a share of its own radius, that tells the two tiers apart: `◎` is
- *  drawn as a thick ring or a ring inside a ring, so its hole is small, while `○` leaves it empty. */
+/** The disc around a ring's centre, as a share of its own radius, that a blurred `◎` fills and `○` leaves empty. */
 export const INNER_DISC_RADIUS = 0.5;
 
 /** The share of that disc ink has to cover before the glyph is the double tier. */
 export const INNER_DISC_INK = 0.15;
+
+/** Where the inner ring of `◎` runs, as shares of the glyph's radius. It measures 0.55 to 0.65. */
+export const INNER_RING_FROM = 0.35;
+export const INNER_RING_TO = 0.75;
+
+/** The inner ring's strength as a share of the outer one's, and how far the gap between them has to fade. */
+export const INNER_RING_STRENGTH = 0.4;
+export const RING_GAP_FADE = 0.85;
 
 const RAYS: readonly (readonly [number, number])[] = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 
@@ -201,6 +208,74 @@ function innerInk(glyph: Piece): number {
 }
 
 /**
+ * How strongly each pixel of a box carries the glyph's own colour, 0 for the panel and 1 for solid ink.
+ * Text can be outlined in a colour on the panel's other side, which counts as none.
+ */
+function toneOf(rgba: Uint8ClampedArray, width: number, box: Box): Float32Array {
+	const counts = new Map<number, [number, number, number, number]>();
+	const at = (x: number, y: number) => ((box.y + y) * width + box.x + x) * 4;
+	// The glyph's corners lie outside its ring, so they show what the ring is drawn on.
+	const radius = Math.max(box.w, box.h) / 2;
+	for (let y = 0; y < box.h; y++) for (let x = 0; x < box.w; x++) {
+		if (Math.hypot(x - (box.w - 1) / 2, y - (box.h - 1) / 2) < radius) continue;
+		const i = at(x, y);
+		const key = ((rgba[i] >> 4) << 8) | ((rgba[i + 1] >> 4) << 4) | (rgba[i + 2] >> 4);
+		const sum = counts.get(key) ?? [0, 0, 0, 0];
+		sum[0] += rgba[i]; sum[1] += rgba[i + 1]; sum[2] += rgba[i + 2]; sum[3]++;
+		counts.set(key, sum);
+	}
+	const tone = new Float32Array(box.w * box.h);
+	const most = [...counts.values()].sort((a, b) => b[3] - a[3])[0];
+	if (!most) return tone;
+	const panel = [most[0] / most[3], most[1] / most[3], most[2] / most[3]];
+	let dir = [0, 0, 0], reach = 0;
+	for (let y = 0; y < box.h; y++) for (let x = 0; x < box.w; x++) {
+		const i = at(x, y);
+		const d = [rgba[i] - panel[0], rgba[i + 1] - panel[1], rgba[i + 2] - panel[2]];
+		const length = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+		if (length > reach) { reach = length; dir = d; }
+	}
+	if (!reach) return tone;
+	for (let y = 0; y < box.h; y++) for (let x = 0; x < box.w; x++) {
+		const i = at(x, y);
+		const along = ((rgba[i] - panel[0]) * dir[0] + (rgba[i + 1] - panel[1]) * dir[1] + (rgba[i + 2] - panel[2]) * dir[2]) / reach;
+		tone[y * box.w + x] = Math.max(0, Math.min(1, along));
+	}
+	return tone;
+}
+
+/**
+ * Whether a second ring runs inside the outer one. Tone is averaged around the whole circle at each radius,
+ * so a seam or a gap in one ring's wall cannot pass for a second ring.
+ */
+export function hasInnerRing(rgba: Uint8ClampedArray, width: number, box: Box): boolean {
+	const tone = toneOf(rgba, width, box);
+	const cx = (box.w - 1) / 2, cy = (box.h - 1) / 2;
+	const radius = Math.max(box.w, box.h) / 2;
+	const bins = Math.ceil(radius) + 1;
+	const sum = new Float32Array(bins), count = new Float32Array(bins);
+	for (let y = 0; y < box.h; y++) for (let x = 0; x < box.w; x++) {
+		const r = Math.hypot(x - cx, y - cy);
+		const low = Math.floor(r), share = r - low;
+		for (const [bin, weight] of [[low, 1 - share], [low + 1, share]]) {
+			if (bin >= bins) continue;
+			sum[bin] += tone[y * box.w + x] * weight;
+			count[bin] += weight;
+		}
+	}
+	const ring = Array.from(sum, (s, i) => (count[i] ? s / count[i] : 0));
+	const from = Math.ceil(radius * INNER_RING_FROM), to = Math.floor(radius * INNER_RING_TO);
+	let outer = to;
+	for (let r = to; r < bins; r++) if (ring[r] > ring[outer]) outer = r;
+	for (let r = from; r <= to; r++) {
+		if (ring[r] < ring[outer] * INNER_RING_STRENGTH) continue;
+		const gap = Math.min(...ring.slice(r, outer + 1));
+		if (gap < ring[r] * RING_GAP_FADE) return true;
+	}
+	return false;
+}
+
+/**
  * The marker at the end of a line's box, or null when the pixels do not answer: no glyph there, one the
  * size or shape of a letter, one with nothing but a letter gap before it, or one too broken to count a ring.
  * A box the detector drew around the marker alone has no gap to judge, so `alone` skips that test.
@@ -220,5 +295,6 @@ export function markerShape(rgba: Uint8ClampedArray, width: number, box: Box, al
 	if (glyph.w / glyph.h < MIN_MARKER_ASPECT || glyph.w / glyph.h > MAX_MARKER_ASPECT) return null;
 	if (centreIsInk(glyph)) return null;
 	if (ringCount(glyph) === 0) return null;
-	return innerInk(glyph) >= INNER_DISC_INK ? '◎' : '○';
+	if (innerInk(glyph) >= INNER_DISC_INK) return '◎';
+	return hasInnerRing(rgba, width, { x: x0 + glyph.left, y: y0 + glyph.top, w: glyph.w, h: glyph.h }) ? '◎' : '○';
 }

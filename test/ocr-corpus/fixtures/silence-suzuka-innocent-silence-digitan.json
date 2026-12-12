@@ -1,0 +1,460 @@
+{
+	"name": "silence-suzuka-innocent-silence-digitan",
+	"scale": 1,
+	"read": {
+		"stats": {
+			"Speed": 1427,
+			"Stamina": 731,
+			"Power": 1098,
+			"Guts": 961,
+			"Wit": 1138
+		},
+		"aptitudes": {
+			"turf": "A",
+			"dirt": "G",
+			"short": "D",
+			"mile": "S",
+			"medium": "A",
+			"long": "E",
+			"nige": "A",
+			"senkou": "C",
+			"sashi": "E",
+			"oikomi": "G"
+		},
+		"skills": [
+			{
+				"text": "The View from the Lead Is Mine!",
+				"name": "The View from the Lead Is Mine!",
+				"match": {
+					"id": "100021",
+					"ids": [
+						"100021"
+					],
+					"name": "The View from the Lead Is Mine!",
+					"score": 1,
+					"margin": 0.48363636363636364,
+					"trims": 0
+				},
+				"level": 3,
+				"box": {
+					"x": 118,
+					"y": 826.409375,
+					"w": 303,
+					"h": 63.80000000000007
+				}
+			},
+			{
+				"text": "Red Shift/LP1211-M",
+				"name": "Red Shift/LP1211-M",
+				"match": {
+					"id": "900041",
+					"ids": [
+						"900041"
+					],
+					"name": "Red Shift/LP1211-M",
+					"score": 1,
+					"margin": 0.63,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 625,
+					"y": 844.353125,
+					"w": 265,
+					"h": 29.90625
+				}
+			},
+			{
+				"text": "Angling and Scheming",
+				"name": "Angling and Scheming",
+				"match": {
+					"id": "900201",
+					"ids": [
+						"900201"
+					],
+					"name": "Angling and Scheming",
+					"score": 1,
+					"margin": 0.5217391304347826,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 119,
+					"y": 954.009375,
+					"w": 283,
+					"h": 38.878125
+				}
+			},
+			{
+				"text": "Runaway",
+				"name": "Runaway",
+				"match": {
+					"id": "202051",
+					"ids": [
+						"202051"
+					],
+					"name": "Runaway",
+					"score": 1,
+					"margin": 0.5,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 624,
+					"y": 957,
+					"w": 116,
+					"h": 33.89375
+				}
+			},
+			{
+				"text": "Right-Handed ©",
+				"name": "Right-Handed ◎",
+				"match": {
+					"id": "200011",
+					"ids": [
+						"200011"
+					],
+					"name": "Right-Handed ◎",
+					"score": 1,
+					"margin": 0.3125,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 118,
+					"y": 1064.6625,
+					"w": 214,
+					"h": 36.884375
+				}
+			},
+			{
+				"text": "Firm Course Menace",
+				"name": "Firm Course Menace",
+				"match": {
+					"id": "200154",
+					"ids": [
+						"200154"
+					],
+					"name": "Firm Course Menace",
+					"score": 1,
+					"margin": 0.3633333333333333,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 625,
+					"y": 1065.659375,
+					"w": 258,
+					"h": 34.890625
+				}
+			},
+			{
+				"text": "Fully Focused",
+				"name": "Fully Focused",
+				"match": {
+					"id": "100201111",
+					"ids": [
+						"100201111"
+					],
+					"name": "Fully Focused",
+					"score": 1,
+					"margin": 0.3157142857142857,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 117,
+					"y": 1177.309375,
+					"w": 181,
+					"h": 36.884375
+				}
+			},
+			{
+				"text": "Early Lead",
+				"name": "Early Lead",
+				"match": {
+					"id": "200532",
+					"ids": [
+						"200532"
+					],
+					"name": "Early Lead",
+					"score": 1,
+					"margin": 0.4,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 623,
+					"y": 1177.309375,
+					"w": 140,
+					"h": 36.884375
+				}
+			},
+			{
+				"text": "Otherworldly Front-Runner",
+				"name": "Otherworldly Front-Runner",
+				"match": {
+					"id": "100201211",
+					"ids": [
+						"100201211"
+					],
+					"name": "Otherworldly Front-Runner",
+					"score": 1,
+					"margin": 0.28125,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 118,
+					"y": 1272.0125,
+					"w": 169,
+					"h": 66.79062499999986
+				}
+			},
+			{
+				"text": "Productive Plan",
+				"name": "Productive Plan",
+				"match": {
+					"id": "200682",
+					"ids": [
+						"200682"
+					],
+					"name": "Productive Plan",
+					"score": 1,
+					"margin": 0.22999999999999998,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 625,
+					"y": 1289.95625,
+					"w": 199,
+					"h": 33.89375
+				}
+			},
+			{
+				"text": "Mile Straightaways ©",
+				"name": "Mile Straightaways ◎",
+				"match": {
+					"id": "201031",
+					"ids": [
+						"201031"
+					],
+					"name": "Mile Straightaways ◎",
+					"score": 1,
+					"margin": 0.21052631578947367,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 118,
+					"y": 1401.60625,
+					"w": 270,
+					"h": 36.884375
+				}
+			},
+			{
+				"text": "Shifting Gears",
+				"name": "Shifting Gears",
+				"match": {
+					"id": "201052",
+					"ids": [
+						"201052"
+					],
+					"name": "Shifting Gears",
+					"score": 1,
+					"margin": 0.3076923076923077,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 623,
+					"y": 1401.60625,
+					"w": 183,
+					"h": 36.884375
+				}
+			},
+			{
+				"text": "Front Runner Straightaways ",
+				"name": "Front Runner Straightaways ◎",
+				"match": {
+					"id": "201241",
+					"ids": [
+						"201241"
+					],
+					"name": "Front Runner Straightaways ◎",
+					"score": 1,
+					"margin": 0.29315789473684206,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 118,
+					"y": 1500.296875,
+					"w": 209,
+					"h": 65.79375000000005
+				}
+			},
+			{
+				"text": "Front Runner Corners ©",
+				"name": "Front Runner Corners ◎",
+				"match": {
+					"id": "201251",
+					"ids": [
+						"201251"
+					],
+					"name": "Front Runner Corners ◎",
+					"score": 1,
+					"margin": 0.37250000000000005,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 625,
+					"y": 1515.25,
+					"w": 294,
+					"h": 30.903125
+				}
+			},
+			{
+				"text": "Superb Gait",
+				"name": "Superb Gait",
+				"match": {
+					"id": "202531",
+					"ids": [
+						"202531"
+					],
+					"name": "Superb Gait",
+					"score": 1,
+					"margin": 0.4,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 623,
+					"y": 1624.90625,
+					"w": 159,
+					"h": 36.884375
+				}
+			},
+			{
+				"text": "Groundwork",
+				"name": "Groundwork",
+				"match": {
+					"id": "201601",
+					"ids": [
+						"201601"
+					],
+					"name": "Groundwork",
+					"score": 1,
+					"margin": 0.6,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 119,
+					"y": 1625.9031249999998,
+					"w": 158,
+					"h": 33.89375
+				}
+			},
+			{
+				"text": "Divine Speed",
+				"name": "Divine Speed",
+				"match": {
+					"id": "202551",
+					"ids": [
+						"202551"
+					],
+					"name": "Divine Speed",
+					"score": 1,
+					"margin": 0.4545454545454546,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 119,
+					"y": 1736.5562499999999,
+					"w": 172,
+					"h": 37.88125
+				}
+			},
+			{
+				"text": "Racing Spirit: Stamina",
+				"name": "Racing Spirit: Stamina",
+				"match": {
+					"id": "210101",
+					"ids": [
+						"210101"
+					],
+					"name": "Racing Spirit: Stamina",
+					"score": 1,
+					"margin": 0.22999999999999998,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 624,
+					"y": 1738.55,
+					"w": 278,
+					"h": 34.890625
+				}
+			}
+		],
+		"name": "Silence Suzuka",
+		"epithet": "[Innocent Silence]",
+		"uniqueLevel": 3
+	},
+	"statNotes": [
+		{
+			"stat": "Speed",
+			"text": "UE1427",
+			"masked": [
+				"1081427",
+				"14151427",
+				"14151427"
+			],
+			"agreed": true
+		},
+		{
+			"stat": "Stamina",
+			"text": "731",
+			"masked": [
+				"1731",
+				"1731",
+				"1731"
+			],
+			"agreed": true
+		},
+		{
+			"stat": "Power",
+			"text": "1098",
+			"masked": [
+				"1098",
+				"1098",
+				"1098"
+			],
+			"agreed": true
+		},
+		{
+			"stat": "Guts",
+			"text": "A 961",
+			"masked": [
+				"1412961",
+				"415152961",
+				"2452961"
+			],
+			"agreed": true
+		},
+		{
+			"stat": "Wit",
+			"text": "1138",
+			"masked": [
+				"138",
+				"138",
+				"138"
+			],
+			"agreed": false
+		}
+	]
+}

@@ -5,7 +5,7 @@
  * Run via: npm run test:ocr
  */
 import test from 'tape';
-import { APTITUDE_WORDS, aptitudeCells, cellBox, header, letterProbes, levelBeside, markerBeside, statColumns, statNumberLine, uniqueLevel } from './layout';
+import { APTITUDE_WORDS, aptitudeCells, cellBox, header, letterProbes, levelBeside, markerBeside, skillLines, statColumns, statNumberLine, uniqueLevel } from './layout';
 import type { OcrLine } from './contract';
 
 const line = (text: string, x: number, y: number, w: number, h = 24, score = 0.99): OcrLine => ({ text, score, box: { x, y, w, h } });
@@ -183,5 +183,52 @@ test('a marker the detector boxed on its own belongs to the name it follows', (t
 	t.equal(markerBeside(name, [name, chip]), null, 'a chip is wider than one, so it is not a marker');
 	t.equal(markerBeside(name, [name, line('O', 433, 790, 20, 19)]), null, 'a box on the row below is not this row’s');
 	t.equal(markerBeside(name, [name, line('O', 141, 738, 20, 19)]), null, 'a box inside the name is not beside it');
+	t.end();
+});
+
+/** The stat row of a digitan.fans card: two labels in one box, and a skill named after a stat below. */
+const CARD: OcrLine[] = [
+	line('Otherworldly Front-Runner', 558, 261, 295, 34),
+	line('s Wit', 879, 412, 106, 38),
+	line('Guts', 679, 412, 104, 37),
+	line(' Speed ♡ Stamina', 63, 414, 341, 33),
+	line('C Power', 464, 415, 130, 33),
+	line('UE1427', 33, 459, 167, 58),
+	line('A 961', 648, 463, 152, 54),
+	line('1138', 914, 465, 89, 52),
+	line('731', 317, 466, 82, 49),
+	line('1098', 515, 467, 86, 48),
+	line('Otherworldly', 118, 1272, 169, 39),
+	line('Front-Runner', 119, 1308, 168, 31),
+	line('Divine Speed', 119, 1737, 172, 38),
+];
+const numbersOf = (lines: OcrLine[]) => statColumns(lines).map((c) => [c.label, statNumberLine(lines, c)?.text]);
+const CARD_NUMBERS = [['Speed', 'UE1427'], ['Stamina', '731'], ['Power', '1098'], ['Guts', 'A 961'], ['Wit', '1138']];
+
+test('two labels in one box still make two columns', (t) => {
+	t.deepEqual(numbersOf(CARD), CARD_NUMBERS, 'and Divine Speed is not the Speed label');
+	t.end();
+});
+
+test('a label the reader lost is placed by the spacing of the others', (t) => {
+	const lost = CARD.map((l) => (l.text.includes('Stamina') ? { ...l, text: 'SpccdStamlna' } : l));
+	t.deepEqual(numbersOf(lost), CARD_NUMBERS, 'three labels are enough');
+	const uneven = [line('Speed', 100, 100), line('Stamina', 200, 100), line('Guts', 900, 100)].map((l) => ({ ...l, box: { ...l.box, w: 60 } }));
+	t.deepEqual(statColumns(uneven).map((c) => c.label), ['Speed', 'Stamina', 'Guts'], 'an uneven row places nothing');
+	t.end();
+});
+
+test('skills named after stats are no stat row', (t) => {
+	t.deepEqual(statColumns([line('Divine Speed', 119, 900, 172), line('Racing Spirit: Stamina', 624, 1000, 278), line('Racing Spirit: Power', 624, 1100, 278)]), [], 'they sit on rows of their own');
+	t.end();
+});
+
+test('the title over the stats is not a skill line', (t) => {
+	const kept = skillLines(CARD);
+	t.notOk(kept.includes(CARD[0]), 'the title is left out');
+	t.ok(kept.includes(CARD[10]) && kept.includes(CARD[12]), 'the skill rows are kept');
+	const beside = line('Groundwork', 1400, 200, 160);
+	t.ok(skillLines([...CARD, beside]).includes(beside), 'a list drawn beside the stats is kept');
+	t.equal(skillLines([CARD[0], CARD[12]]).length, 2, 'a screen without the stat row keeps every line');
 	t.end();
 });

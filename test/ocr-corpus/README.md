@@ -22,6 +22,9 @@ its image.
 | `oguri-cap-starlight-beat.png` | 21 of 21 | Details dialog, skills tab, top of the list |
 | `taiki-shuttle-bubblegum.png` | 17 of 17 | Details dialog, skills tab, inside the dialog |
 
+`silence-suzuka-innocent-silence-digitan` is a sixth fixture with no image in the repo: a 1056 px wide card
+drawn by digitan.fans, 18 of 18 rows. The counts and timings below are for the five captures.
+
 Naming is `<character>-<outfit epithet>[-<device or rank>]`. Two files of the same horse differ by rank or
 scroll position, never by crop.
 
@@ -50,8 +53,8 @@ take an entry's last name, which for a renamed skill is the retired one: `202342
 along. The readers now take index 0, and every row on every screen answers to an offered name.
 
 The tier a marker shows comes from the shape of its glyph, because the reader draws `◎`, `○` and `0` alike. The
-two differ by the width of their hole: `◎` is one wide wall around a hole two pixels across, `○` leaves most of
-its inside empty (`markers.ts`). 14 rows arrived as a letter and the shape settled all 14, 13 as a single ring
+two differ by what is inside: `◎` has a second ring at 0.55 to 0.65 of the radius, which a small capture can blur
+into one wide wall, and `○` leaves most of its inside empty (`markers.ts`). 14 rows arrived as a letter and the shape settled all 14, 13 as a single ring
 and one with two. The double one is Taiki Shuttle's `Pace Chaser Straightaways 0`, which becomes the `◎` tier
 `201311` in the same image where the single ring makes `Tokyo Racecourse O` the `○` tier `200032`. Two rows
 arrived as `©`, which the text settles on its own.

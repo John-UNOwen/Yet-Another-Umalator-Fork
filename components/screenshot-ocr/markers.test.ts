@@ -145,3 +145,30 @@ test('a row drawn on a gradient still answers', (t) => {
 	t.equal(read([...NAME, ring(6, 9)], LINE, true), '○', 'the right half of the row is a second panel shade, not ink');
 	t.end();
 });
+
+/** A card row: brown text with a white outline on a lilac panel, with the marker's rings at these radii. */
+function cardRow(radii: readonly number[]): Uint8ClampedArray {
+	const panel = [221, 218, 238], ink = [123, 63, 21];
+	const rgba = new Uint8ClampedArray(WIDTH * HEIGHT * 4);
+	const cover = (d: number, half: number) => Math.max(0, Math.min(1, half + 0.5 - d));
+	for (let y = 0; y < HEIGHT; y++) {
+		for (let x = 0; x < WIDTH; x++) {
+			const r = distance(x, y, CX, CY);
+			const inName = NAME.some((s) => s(x, y));
+			const white = Math.max(...radii.map((at) => cover(Math.abs(r - at), 3)));
+			const brown = inName ? 1 : Math.max(...radii.map((at) => cover(Math.abs(r - at), 0.8)));
+			for (let c = 0; c < 3; c++) {
+				const under = panel[c] + (255 - panel[c]) * white;
+				rgba[(y * WIDTH + x) * 4 + c] = under + (ink[c] - under) * brown;
+			}
+			rgba[(y * WIDTH + x) * 4 + 3] = 255;
+		}
+	}
+	return rgba;
+}
+
+test('two thin rings around a wide hole are the double tier', (t) => {
+	t.equal(markerShape(cardRow([10, 6.3]), WIDTH, LINE), '◎', 'the inner ring runs outside the inner disc');
+	t.equal(markerShape(cardRow([10]), WIDTH, LINE), '○', 'the white outline inside one ring is not a second ring');
+	t.end();
+});

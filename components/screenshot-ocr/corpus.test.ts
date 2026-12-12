@@ -1,4 +1,4 @@
-// Replays the five corpus scans frozen in test/ocr-corpus/fixtures, so the merge and the build are checked
+// Replays the corpus scans frozen in test/ocr-corpus/fixtures, so the merge and the build are checked
 // over real screenshots without the OCR models. Regenerating them: test/ocr-corpus/README.md.
 
 import test from 'tape';
@@ -65,6 +65,13 @@ const HAND: Record<string, Hand> = {
 		epithet: '[Bubblegum☆Memories]', name: 'Taiki Shuttle', uniqueLevel: 3,
 		skills: ['Joyful Voyage!', 'Victoria por plancha', 'Tokyo Racecourse', 'Straightaway Adept', 'Mile Maven', 'Shifting Gears', 'Pace Chaser Corners', 'Neck and Neck', 'Unstoppable', 'Lights of Vaudeville', 'Budding Blossom', 'Professor of Curvature', 'Nimble Navigator', 'Mile Corners', 'Pace Chaser Straightaways', 'See Ya Later!', 'Full Tilt'],
 	},
+	// A card the digitan.fans site draws, not a game capture.
+	'silence-suzuka-innocent-silence-digitan': {
+		stats: [1427, 731, 1098, 961, 1138],
+		aptitudes: { turf: 'A', dirt: 'G', short: 'D', mile: 'S', medium: 'A', long: 'E', nige: 'A', senkou: 'C', sashi: 'E', oikomi: 'G' },
+		epithet: '[Innocent Silence]', name: 'Silence Suzuka', uniqueLevel: 3,
+		skills: ['The View from the Lead Is Mine!', 'Red Shift/LP1211-M', 'Angling and Scheming', 'Runaway', 'Right-Handed', 'Firm Course Menace', 'Fully Focused', 'Early Lead', 'Otherworldly Front-Runner', 'Productive Plan', 'Mile Straightaways', 'Shifting Gears', 'Front Runner Straightaways', 'Front Runner Corners', 'Groundwork', 'Superb Gait', 'Divine Speed', 'Racing Spirit: Stamina'],
+	},
 };
 
 // The hand-written lists name each skill as a person reads it, without the tier marker the screen prints after
@@ -114,6 +121,13 @@ test('a level chip tells the character own unique from the inherited copy', (t) 
 	t.ok(owns('grass-wonder-stone-piercing-blue', '100111'), 'grass wonder takes its own Where There\'s a Will, There\'s a Way 100111');
 	t.ok(owns('narita-taishin-nevertheless', '100501'), 'narita taishin takes Nemesis 100501');
 	t.ok(owns('copano-rickey-eightfold-fortune', '100981'), 'copano rickey takes Luck Runs My Way 100981');
+	t.end();
+});
+
+test('a double ring the text lost is read from its pixels', (t) => {
+	const row = fixture('silence-suzuka-innocent-silence-digitan').skills!.find((s) => s.name.startsWith('Front Runner Straightaways'))!;
+	t.equal(row.text, 'Front Runner Straightaways ', 'the text carries no marker');
+	t.equal(row.match.id, '201241', 'and the row still settles on the double tier');
 	t.end();
 });
 

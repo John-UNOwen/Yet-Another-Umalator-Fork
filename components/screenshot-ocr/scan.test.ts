@@ -131,3 +131,11 @@ test('a screen with no box over two lines is read once per box', async (t) => {
 	t.deepEqual(scan.read.skills!.map((s) => s.text), ['Mile Maven']);
 	t.end();
 });
+
+test('a title that names a skill is not read as one', async (t) => {
+	const names = [{ id: '202551', name: 'Divine Speed' }, { id: '200532', name: 'Early Lead' }];
+	const scan = await scanScreen(fakeEngine([line('Early Lead', 500, 100, 150), ...STAT_ROWS, line('Divine Speed', 288, 700, 170)]), image(), names);
+	t.deepEqual(scan.read.skills!.map((s) => s.match.id), ['202551'], 'only the row under the stats');
+	t.equal(scan.read.stats.Speed, 1321, 'and that row is not the Speed label');
+	t.end();
+});

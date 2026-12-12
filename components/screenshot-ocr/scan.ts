@@ -5,7 +5,7 @@
 import type { Box, OcrEngine, OcrLine, Preprocessed } from './contract';
 import { GRADES, readLetter } from './aptitudes';
 import type { Grade } from './aptitudes';
-import { aptitudeCells, header, letterProbes, levelBeside, markerBeside, statColumns, statNumberLine, uniqueLevel } from './layout';
+import { aptitudeCells, header, letterProbes, levelBeside, markerBeside, skillLines, statColumns, statNumberLine, uniqueLevel } from './layout';
 import type { AptitudeKey, StatKey } from './layout';
 import { skillReads, markerOf } from './matcher';
 import type { NameEntry, ReadMarker } from './matcher';
@@ -159,7 +159,7 @@ export async function scanScreen(engine: OcrEngine, image: Preprocessed, names: 
 		const glyph = beside ? markerShape(image.rgba, image.width, beside.box, true) : null;
 		return glyph ? { glyph, uncertain: false } : null;
 	};
-	const skills: SkillRead[] = skillReads(lines, names, {}, levelBeside, markerOnRow).map((s) => ({ ...s, box: s.box ? at(s.box, image.scale) : undefined }));
+	const skills: SkillRead[] = skillReads(skillLines(lines), names, {}, levelBeside, markerOnRow).map((s) => ({ ...s, box: s.box ? at(s.box, image.scale) : undefined }));
 	const head = header(lines);
 	const level = uniqueLevel(lines);
 

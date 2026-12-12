@@ -133,38 +133,91 @@ export interface StatColumn {
 	region: Box;
 }
 
+interface StatLabel {
+	label: StatKey;
+	box: Box;
+}
+
+const middleY = (b: Box) => b.y + b.h / 2;
+const middleX = (b: Box) => b.x + b.w / 2;
+
+/** The labels one line holds. Two labels printed close together can arrive as one box, so each gets its share of it. */
+function labelsIn(line: OcrLine): StatLabel[] {
+	const found: { label: StatKey; from: number; to: number }[] = [];
+	for (const m of line.text.matchAll(/\S+/g)) {
+		const word = m[0].toLowerCase();
+		// The reader often glues a glyph or two onto the front of a short word.
+		const label = STAT_LABELS.find((l) => word.endsWith(l.toLowerCase()) && word.length - l.length <= 2);
+		if (label) found.push({ label, from: m.index!, to: m.index! + m[0].length });
+	}
+	if (found.length < 2) {
+		// A lone label is the end of its line: a name that only holds the word is not one.
+		return found.filter((f) => !line.text.slice(f.to).trim()).map((f) => ({ label: f.label, box: line.box }));
+	}
+	const perChar = line.box.w / line.text.length;
+	return found.map((f) => ({ label: f.label, box: { ...line.box, x: line.box.x + f.from * perChar, w: (f.to - f.from) * perChar } }));
+}
+
+/** How far a label may sit from the even spacing of the row, as a share of the pitch. */
+const PITCH_SLACK = 0.25;
+
+/** The labels the reader lost, placed by the even pitch of the ones it kept. An uneven row adds none. */
+function missingLabels(row: readonly StatLabel[]): StatLabel[] {
+	const points = row.map((l) => ({ at: STAT_LABELS.indexOf(l.label), x: middleX(l.box) }));
+	const meanAt = points.reduce((sum, p) => sum + p.at, 0) / points.length;
+	const meanX = points.reduce((sum, p) => sum + p.x, 0) / points.length;
+	const pitch = points.reduce((sum, p) => sum + (p.at - meanAt) * (p.x - meanX), 0) / points.reduce((sum, p) => sum + (p.at - meanAt) ** 2, 0);
+	const placed = (at: number) => meanX + (at - meanAt) * pitch;
+	if (pitch <= 0 || points.some((p) => Math.abs(p.x - placed(p.at)) > pitch * PITCH_SLACK)) return [];
+	const like = row[0].box;
+	return STAT_LABELS.filter((label) => !row.some((l) => l.label === label))
+		.map((label) => ({ label, box: { ...like, x: placed(STAT_LABELS.indexOf(label)) - like.w / 2 } }));
+}
+
+/**
+ * The stat labels, left to right. A skill name can end with a stat's word ("Divine Speed"), so the row
+ * that holds the most different labels is the one, and the topmost of equals.
+ */
+export function statLabelRow(lines: readonly OcrLine[]): StatLabel[] {
+	const labels = lines.flatMap(labelsIn).sort((a, b) => a.box.x - b.box.x);
+	let best: StatLabel[] = [];
+	for (const anchor of [...labels].sort((a, b) => a.box.y - b.box.y)) {
+		const row = labels.filter((l) => Math.abs(middleY(l.box) - middleY(anchor.box)) < anchor.box.h * 0.75);
+		const distinct = row.filter((l, i) => row.findIndex((o) => o.label === l.label) === i);
+		if (distinct.length > best.length) best = distinct;
+	}
+	if (best.length < 3) return [];
+	return [...best, ...missingLabels(best)].sort((a, b) => a.box.x - b.box.x);
+}
+
 /**
  * The five number regions, placed by the labels above them rather than by the numbers themselves,
  * because the rank badge beside a number gets glued to it by the detector. The region reaches left of
  * the label so the badge is inside it, which is what lets the reader cut the badge out by colour.
  */
 export function statColumns(lines: readonly OcrLine[]): StatColumn[] {
-	const found = STAT_LABELS.map((label) => {
-		const wanted = label.toLowerCase();
-		// The reader often glues a glyph or two onto the front of a short word, so the label may end
-		// with the word rather than be it.
-		const word = lines
-			.filter((l) => {
-				const last = l.text.trim().toLowerCase().split(/\s+/).pop() ?? '';
-				return last.endsWith(wanted) && last.length - wanted.length <= 2;
-			})
-			.sort((a, b) => a.box.x - b.box.x)[0];
-		return word ? { label, word } : null;
-	}).filter((l): l is { label: typeof STAT_LABELS[number]; word: OcrLine } => !!l);
-	if (found.length < 3) return [];
-
-	const rowCentre = found.reduce((sum, f) => sum + f.word.box.y + f.word.box.h / 2, 0) / found.length;
-	const row = found.filter((f) => Math.abs(f.word.box.y + f.word.box.h / 2 - rowCentre) < 30).sort((a, b) => a.word.box.x - b.word.box.x);
-	return row.map((f, i) => {
-		const h = f.word.box.h;
-		const x0 = f.word.box.x - h * 1.4;
-		const x1 = i + 1 < row.length ? row[i + 1].word.box.x - h * 0.2 : f.word.box.x + f.word.box.w + h * 2;
+	const row = statLabelRow(lines);
+	return row.map(({ label, box }, i) => {
+		const x0 = box.x - box.h * 1.4;
+		const x1 = i + 1 < row.length ? row[i + 1].box.x - box.h * 0.2 : boxRight(box) + box.h * 2;
 		return {
-			label: f.label,
-			centre: f.word.box.x + f.word.box.w / 2,
-			region: { x: x0, y: f.word.box.y + f.word.box.h - h * 0.3, w: x1 - x0, h: h * 3 },
+			label,
+			centre: middleX(box),
+			region: { x: x0, y: box.y + box.h - box.h * 0.3, w: x1 - x0, h: box.h * 3 },
 		};
 	});
+}
+
+/**
+ * The lines a skill can be on. The dialog prints the horse's title above the stats, and a title can be a
+ * skill's name, so what sits over the stat row is left out. Lines beside the row's span are kept.
+ */
+export function skillLines(lines: readonly OcrLine[]): OcrLine[] {
+	const row = statLabelRow(lines);
+	if (!row.length) return [...lines];
+	const left = row[0].box.x - row[0].box.h * 1.4, right = boxRight(row[row.length - 1].box) + row[0].box.h * 2;
+	const top = Math.min(...row.map((l) => l.box.y));
+	return lines.filter((l) => middleY(l.box) >= top || middleX(l.box) < left || middleX(l.box) > right);
 }
 
 /**
