@@ -36,11 +36,11 @@ This is the **UI-facing state** - an Immutable Record used in React/Preact compo
 ```typescript
 export class HorseState extends Record({
   outfitId: '',                           // Selected character outfit ID
-  speed:   CC_GLOBAL ? 1200 : 1850,       // Base stats differ by region!
-  stamina: CC_GLOBAL ? 1200 : 1700,
-  power:   CC_GLOBAL ? 800 : 1700,
-  guts:    CC_GLOBAL ? 400 : 1200,
-  wisdom:  CC_GLOBAL ? 400 : 1300,
+  speed:   CC_GLOBAL ? 1500 : 1850,       // Base stats differ by region!
+  stamina: CC_GLOBAL ? 1000 : 1700,
+  power:   CC_GLOBAL ? 1200 : 1700,
+  guts:    CC_GLOBAL ? 600 : 1200,
+  wisdom:  CC_GLOBAL ? 1200 : 1300,
   strategy: 'Senkou',                     // String: 'Nige'|'Senkou'|'Sasi'|'Oikomi'|'Oonige'
   distanceAptitude: 'S',                  // String: 'S'|'A'|'B'|'C'|'D'|'E'|'F'|'G'
   surfaceAptitude: 'A',
@@ -205,7 +205,7 @@ export function buildAdjustedStats(baseStats: HorseParameters, course: CourseDat
 
 **Global (CC_GLOBAL=true)**:
 ```typescript
-speed: 1200, stamina: 1200, power: 800, guts: 400, wisdom: 400
+speed: 1500, stamina: 1000, power: 1200, guts: 600, wisdom: 1200
 ```
 
 **JP (CC_GLOBAL=false)**:
@@ -269,7 +269,7 @@ function uniqueSkillForUma(oid) {
 Edit `components/HorseDefTypes.ts`:
 ```typescript
 export class HorseState extends Record({
-  speed:   CC_GLOBAL ? 1200 : 1850,  // Change these values
+  speed:   CC_GLOBAL ? 1500 : 1850,  // Change these values
   ...
 }) {}
 ```

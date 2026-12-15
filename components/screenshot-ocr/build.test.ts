@@ -61,7 +61,7 @@ test('the style aptitude follows the strategy the user picked', (t) => {
 
 test('a screen that showed nothing falls back to the panel defaults', (t) => {
 	const draft = umaFromRead(mergeReads([read({ stats: {}, aptitudes: {}, uniqueLevel: undefined })]));
-	t.deepEqual([draft.speed, draft.stamina, draft.power, draft.guts, draft.wisdom], [1200, 1200, 800, 400, 400]);
+	t.deepEqual([draft.speed, draft.stamina, draft.power, draft.guts, draft.wisdom], [1500, 1000, 1200, 600, 1200]);
 	t.equal(draft.distanceAptitude, 'A');
 	t.equal(draft.surfaceAptitude, 'A');
 	t.equal(draft.uniqueLv, 1);

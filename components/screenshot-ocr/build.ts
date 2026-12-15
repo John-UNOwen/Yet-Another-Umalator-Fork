@@ -37,7 +37,7 @@ export interface UmaDraft {
 	forcedSkillPositions: Record<string, string>;
 }
 
-const STAT_DEFAULTS: Record<StatKey, number> = { Speed: 1200, Stamina: 1200, Power: 800, Guts: 400, Wit: 400 };
+const STAT_DEFAULTS: Record<StatKey, number> = { Speed: 1500, Stamina: 1000, Power: 1200, Guts: 600, Wit: 1200 };
 const STRATEGY_APTITUDE: Record<Strategy, AptitudeKey> = { Nige: 'nige', Senkou: 'senkou', Sasi: 'sashi', Oikomi: 'oikomi' };
 const DISTANCES: readonly AptitudeKey[] = ['short', 'mile', 'medium', 'long'];
 const SURFACES: readonly AptitudeKey[] = ['turf', 'dirt'];
