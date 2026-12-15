@@ -40,7 +40,7 @@ import { ci95 } from './engines/globalsim/metrics';
 import type { WorkerFactory } from './engines/globalsim/pool';
 import { resolveThreadCount } from './engines/globalsim/pool';
 import { loadGlobalsimCourseIds } from './engines/globalsim/courses';
-import { applyExclusions, calculateSkillCost, hintDiscountPercent, hintLinkedIds, MAX_HINT_LEVEL, type PoolExclusion } from './skill-chart-utils';
+import { applyExclusions, calculateSkillCost, FAST_LEARNER_PERCENT, hintDiscountPercent, hintLinkedIds, MAX_HINT_LEVEL, type PoolExclusion } from './skill-chart-utils';
 import { PoolExclusionList } from './pool-exclusions';
 import { STRATEGY_LABELS } from './uma-panel';
 import { pickCareerDump, type CareerImport } from './career-import';
@@ -189,15 +189,17 @@ function SkillChip(props: { id: string; tone?: 'added' | 'missing' | 'must' }) {
 /** A pool row's cost with the Skill tab's hint buttons around it. A hint lowers
  *  the SP cost (10, 20, 30, 35, 40% at levels 1 to 5), and a ○ / ◎ pair moves
  *  together (withHintLevel). Without a setter it is the plain cost. */
-function HintCost(props: { id: string; cost: number; hint: number; disabled: boolean; onChange?: (level: number) => void }) {
-	const { id, cost, hint, disabled, onChange } = props;
+function HintCost(props: { id: string; cost: number; hint: number; disabled: boolean; fastLearner?: boolean; onChange?: (level: number) => void }) {
+	const { id, cost, hint, disabled, fastLearner, onChange } = props;
 	if (!onChange) return <span class="v2-opt-skill-cost">{cost} SP</span>;
 	const name = skillName(id);
 	const step = (d: 1 | -1) => onChange(Math.max(0, Math.min(MAX_HINT_LEVEL, hint + d)));
 	const downOff = disabled || hint <= 0;
 	const upOff = disabled || hint >= MAX_HINT_LEVEL;
 	const partner = hintLinkedIds(id).find((x) => x !== id);
-	const title = (hint > 0 ? `Hint level ${hint}: ${hintDiscountPercent(hint)}% off` : 'No hint: full price')
+	const title = (hint > 0 ? `Hint level ${hint}: ${hintDiscountPercent(hint)}% off` : 'No hint')
+		+ (fastLearner ? `, Fast Learner ${FAST_LEARNER_PERCENT}% off` : '')
+		+ (hint === 0 && !fastLearner ? ': full price' : '')
 		+ (partner ? `. Shared with ${skillName(partner)}` : '');
 	return (
 		<span class="v2-opt-hint" title={title}>
@@ -406,6 +408,8 @@ interface RunSnapshot {
 	/** Hint levels the run priced skills with, so later hint changes cannot
 	 *  re-price the finished results. */
 	hints: Map<string, number>;
+	/** Fast Learner was on for the run's prices, frozen for the same reason. */
+	fastLearner: boolean;
 	/** Learned skills the run priced with, frozen for the same reason. */
 	owned: Map<string, string>;
 	/** The setup the run raced, compared with the live one to mark the results stale. */
@@ -436,6 +440,8 @@ const POOL_OPTIONS = (disabled: boolean) => [
 
 export function OptimizerPane(props: OptimizerPaneProps) {
 	const { workerFactory, uma, skillData, course, courseId, conditions, mobPreset, fixedGate, ownedByGroup, hints, excluded } = props;
+	/** Fast Learner changes every price on this pane and the search's budget. */
+	const fastLearner = uma?.fastLearner === true;
 
 	// ── UI state ──────────────────────────────────────────────────────────────
 	/** Allowed skills. A must-have skill lives in `mustHave` instead. */
@@ -621,21 +627,21 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 		for (const id of filtered) {
 			const k = kindOf(id);
 			if (!by.has(k)) by.set(k, []);
-			by.get(k)!.push({ id, cost: calculateSkillCost(id, hints, ownedByGroup) });
+			by.get(k)!.push({ id, cost: calculateSkillCost(id, hints, ownedByGroup, fastLearner) });
 		}
 		for (const list of by.values()) list.sort((a, b) => skillName(a.id).localeCompare(skillName(b.id)));
 		return KIND_ORDER.filter((k) => by.has(k)).map((k) => ({ kind: k, skills: by.get(k)! }));
-	}, [filtered, hints, ownedByGroup]);
+	}, [filtered, hints, ownedByGroup, fastLearner]);
 
 	const costOfIds = (ids: Iterable<string>) => {
 		let c = 0;
-		for (const id of ids) c += calculateSkillCost(id, hints, ownedByGroup);
+		for (const id of ids) c += calculateSkillCost(id, hints, ownedByGroup, fastLearner);
 		return c;
 	};
-	const allowedCost = useMemo(() => costOfIds(chosen), [chosen, hints, ownedByGroup]);
+	const allowedCost = useMemo(() => costOfIds(chosen), [chosen, hints, ownedByGroup, fastLearner]);
 	/** Pool skills with a hint level set. */
 	const hintedInPool = useMemo(() => candidates.filter((id) => (hints.get(id) ?? 0) > 0).length, [candidates, hints]);
-	const mustCost = useMemo(() => costOfIds(mustHave), [mustHave, hints, ownedByGroup]);
+	const mustCost = useMemo(() => costOfIds(mustHave), [mustHave, hints, ownedByGroup, fastLearner]);
 	const spendable = Math.max(0, (Number(budget) || 0) - (Number(reserve) || 0));
 	/** This outfit's evolutions: buying the base races the evolved skill. */
 	const evolve = useMemo(() => evolutionsFor(String((uma as any)?.outfitId ?? '')), [uma]);
@@ -643,11 +649,11 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 	 *  space the run will search, so Off choices change it. */
 	const optionCount = useMemo(() => {
 		const space = buildSpace({
-			purchasable: [...chosen, ...mustHave], include: [...mustHave], ownedByGroup, fixedIds: [], hints, evolve,
+			purchasable: [...chosen, ...mustHave], include: [...mustHave], ownedByGroup, fixedIds: [], hints, fastLearner, evolve,
 			budget: Math.max(0, Math.min(MAX_SP_BUDGET, Math.floor(Number(budget) || 0)) - Math.max(0, Math.floor(Number(reserve) || 0))),
 		});
 		return space.error ? 0 : space.options.length;
-	}, [chosen, mustHave, ownedByGroup, hints, budget, reserve, evolve]);
+	}, [chosen, mustHave, ownedByGroup, hints, fastLearner, budget, reserve, evolve]);
 
 	const stop = () => ctrlRef.current?.stop();
 
@@ -673,11 +679,11 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 		if (!bk || !savedBuilds) return 0;
 		const must = [...mustHave];
 		const space = buildSpace({
-			purchasable: [...chosen, ...must], include: must, ownedByGroup, fixedIds: [], hints, evolve,
+			purchasable: [...chosen, ...must], include: must, ownedByGroup, fixedIds: [], hints, fastLearner, evolve,
 			budget: Math.max(0, Math.min(MAX_SP_BUDGET, Math.floor(Number(budget) || 0)) - Math.floor(Number(reserve) || 0)),
 		});
 		return space.error ? 0 : selectStarts(space, bk).length;
-	}, [bk, bookTick, savedBuilds, chosen, mustHave, ownedByGroup, hints, budget, reserve, evolve]);
+	}, [bk, bookTick, savedBuilds, chosen, mustHave, ownedByGroup, hints, fastLearner, budget, reserve, evolve]);
 
 	// ── career import ─────────────────────────────────────────────────────────
 	const [career, setCareer] = useState<CareerImport | null>(null);
@@ -749,13 +755,14 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 		const runMust = [...mustHave];
 		const runHints = new Map(hints);
 		const runOwned = new Map(ownedByGroup);
+		const runFastLearner = fastLearner;
 		const seedUse = Math.floor(Number(seedOverride ?? seed) || 0);
 		const setupKeyRun = setupKey;
 		const umaRun = uma;
 		// Must-have skills are locks: always in, their cost reserved once
 		// (space.ts include), so they never appear in a build's `selection`.
 		const space: BuildSpace = buildSpace({
-			purchasable: [...chosen, ...runMust], include: runMust, ownedByGroup, fixedIds: [], hints, budget: budgetUse, evolve,
+			purchasable: [...chosen, ...runMust], include: runMust, ownedByGroup, fixedIds: [], hints, fastLearner: runFastLearner, budget: budgetUse, evolve,
 		});
 		setWarnings(space.warnings);
 		const fail = (msg: string) => {
@@ -941,7 +948,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 			if (!mountedRef.current) return;
 			console.log('[optimizer]', res);
 			setRunResult({
-				result: res, objective, leftOut: runLeftOut, reserve: reserveUse, mustHave: runMust, hints: runHints, owned: runOwned,
+				result: res, objective, leftOut: runLeftOut, reserve: reserveUse, mustHave: runMust, hints: runHints, fastLearner: runFastLearner, owned: runOwned,
 				setupKey: setupKeyRun, uma: umaRun,
 				// What produced this result, read back from the run itself.
 				mode: res.run?.mode ?? (fixedWork ? 'count' : 'timed'), preset: effort.preset, seed: seedUse,
@@ -1172,7 +1179,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 				<header class="v2-opt-card-header">
 					<h3>Skill pool</h3>
 					<span class="v2-opt-subtitle">
-						{chosen.size} allowed · {mustHave.size} must have{hintedInPool ? ` · ${hintedInPool} hinted` : ''} · {allowedCost.toLocaleString()} SP to buy every allowed skill
+						{chosen.size} allowed · {mustHave.size} must have{hintedInPool ? ` · ${hintedInPool} hinted` : ''}{fastLearner ? ' · Fast Learner 10% off' : ''} · {allowedCost.toLocaleString()} SP to buy every allowed skill
 						{mustHave.size ? ` · must-haves cost ${mustCost.toLocaleString()} SP` : ''} · {spendable.toLocaleString()} SP to spend
 					</span>
 				</header>
@@ -1238,7 +1245,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 										<div class={`v2-opt-skill ${st}`} key={id}>
 											<SkillImg id={id} />
 											<span class="v2-opt-skill-name" title={id}>{boughtName(evolve, id)}</span>
-											<HintCost id={id} cost={cost} hint={hints.get(id) ?? 0} disabled={running}
+											<HintCost id={id} cost={cost} hint={hints.get(id) ?? 0} disabled={running} fastLearner={fastLearner}
 												onChange={props.onHintChange && ((lv) => props.onHintChange!(id, lv))} />
 											<SegmentedControl<PoolState> value={st} size="sm" ariaLabel={`${skillName(id)}: off, allow or must have`}
 												options={POOL_OPTIONS(running)} onChange={(s) => setState(id, s)} />
@@ -1369,7 +1376,7 @@ function OptimizerResults(props: {
 }) {
 	const { snapshot, hints, ownedByGroup, stale } = props;
 	const onOpenInCompare = props.onOpenInCompare && ((ids: string[]) => props.onOpenInCompare!(ids, snapshot.uma));
-	const { result, objective, leftOut, reserve, mustHave } = snapshot;
+	const { result, objective, leftOut, reserve, mustHave, fastLearner } = snapshot;
 	const goal = goalOf(objective);
 	const refId = result.reference?.build.id;
 	const builds = result.shortlist.filter((r) => r.build.id !== refId);
@@ -1476,7 +1483,7 @@ function OptimizerResults(props: {
 
 			{selected && (
 				<BuildBreakdown row={selected} rank={builds.indexOf(selected) + 1} mustHave={mustHave}
-					hints={hints} ownedByGroup={ownedByGroup} onOpenInCompare={onOpenInCompare} />
+					hints={hints} ownedByGroup={ownedByGroup} fastLearner={fastLearner} onOpenInCompare={onOpenInCompare} />
 			)}
 
 			<div class="v2-opt-footnote">
@@ -1519,13 +1526,13 @@ function MissingSkills({ ids }: { ids: string[] }) {
  *  without that skill, on shared races, sorted from most to least. */
 function BuildBreakdown(props: {
 	row: ScoredBuild; rank: number; mustHave: string[];
-	hints: Map<string, number>; ownedByGroup: Map<string, string>; onOpenInCompare?: (ids: string[]) => void;
+	hints: Map<string, number>; ownedByGroup: Map<string, string>; fastLearner: boolean; onOpenInCompare?: (ids: string[]) => void;
 }) {
-	const { row, rank, mustHave, hints, ownedByGroup, onOpenInCompare } = props;
+	const { row, rank, mustHave, hints, ownedByGroup, fastLearner, onOpenInCompare } = props;
 	const evolve = useContext(EvolveContext);
 	const contribs = new Map((row.contributions ?? []).map((c) => [c.id, c]));
 	const items = row.build.selection.map((id) => {
-		const cost = calculateSkillCost(id, hints, ownedByGroup);
+		const cost = calculateSkillCost(id, hints, ownedByGroup, fastLearner);
 		const d = contribs.get(id)?.lead ?? null;
 		return { id, cost, d, win: contribs.get(id)?.win ?? null };
 	}).sort((a, b) => (b.d?.mean ?? -Infinity) - (a.d?.mean ?? -Infinity));

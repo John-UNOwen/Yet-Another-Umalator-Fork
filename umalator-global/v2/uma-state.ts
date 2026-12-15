@@ -17,6 +17,8 @@ export interface UmaState {
 	/** Game rating (rank_score) of the trained uma this was loaded from, if it came from the
 	 *  Umas roster tab. Display-only: the sim ignores it. */
 	rosterRating?: number;
+	/** The career's Fast Learner condition: every skill costs 10% less. */
+	fastLearner?: boolean;
 	speed: number;
 	stamina: number;
 	power: number;

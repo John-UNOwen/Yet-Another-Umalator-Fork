@@ -358,6 +358,26 @@ test('validateAndParseUmaJson keeps the roster rating', (t) => {
 	t.end();
 });
 
+test('validateAndParseUmaJson keeps Fast Learner and rejects a non-boolean', (t) => {
+	const on = validateAndParseUmaJson({ ...runners()[0], fastLearner: true })!;
+	t.equal(on.fastLearner, true, 'a real true rides along');
+	t.notOk('fastLearner' in (validateAndParseUmaJson(runners()[0]) as object), 'absent stays absent');
+	t.notOk('fastLearner' in (validateAndParseUmaJson({ ...on, fastLearner: false }) as object), 'false clears it');
+	t.notOk('fastLearner' in (validateAndParseUmaJson({ ...runners()[0], fastLearner: 'yes' }) as object), 'only true is kept');
+	t.end();
+});
+
+test('a share link carries Fast Learner', async (t) => {
+	const hash = await serializeStateToHash({
+		courseId: TURF_COURSE, ground: 1, weather: 1, season: 1, time: 2, samples: 100,
+		uma1: { ...runners()[0], fastLearner: true }, uma2: runners()[1],
+	});
+	const back = await deserializeStateFromHash(hash);
+	t.equal(back?.uma1.fastLearner, true, 'Fast Learner survives the link');
+	t.notOk('fastLearner' in (back?.uma2 as object), 'and is not added where it was absent');
+	t.end();
+});
+
 test('a field only matches another with the same team picks', (t) => {
 	const tagged: TeamTag[] = [0, 1, 0, 1, 1, 2, 2, 2];
 	const mine = { runners: runners(), teams: [0, 0, 1, 1, 1, 2, 2, 2] as TeamTag[] };

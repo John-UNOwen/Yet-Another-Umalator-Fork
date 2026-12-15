@@ -37,7 +37,7 @@ function dump(over: Record<string, unknown> = {}) {
 		kind: CAREER_DUMP_KIND,
 		version: 1,
 		skillPoint: 2948,
-		character: { charaId: 1010, cardId: Number(OUTFIT), motivation: 5, limitBreakCount: 4 },
+		character: { charaId: 1010, cardId: Number(OUTFIT), motivation: 5, limitBreakCount: 4, charaEffectSkillPointDiscount: 0 },
 		stats: { speed: 1600, stamina: 626, power: 1319, guts: 627, wiz: 990, hp: 60, maxHp: 104 },
 		aptitudes: {
 			distanceShort: 7, distanceMile: 8, distanceMiddle: 3, distanceLong: 1,
@@ -90,7 +90,7 @@ test('maps the uma: outfit, stars, stats, aptitudes, style, mood', (t) => {
 
 // Checkup 50: motivation 0 (None) and 1 both became the lowest mood.
 test('mood: 1 to 5 map to -2 to 2, 0 and off-scale values leave it with a warning', (t) => {
-	const moodOf = (motivation: number) => convertCareerDump(dump({ character: { charaId: 1010, cardId: Number(OUTFIT), motivation, limitBreakCount: 4 } }))!;
+	const moodOf = (motivation: number) => convertCareerDump(dump({ character: { charaId: 1010, cardId: Number(OUTFIT), motivation, limitBreakCount: 4, charaEffectSkillPointDiscount: 0 } }))!;
 	t.equal(moodOf(1).uma.mood, -2, 'motivation 1 = mood -2');
 	t.equal(moodOf(3).uma.mood, 0, 'motivation 3 = mood 0');
 	for (const m of [0, 7]) {
@@ -137,7 +137,7 @@ test('the unique level is read for every outfit, not only 11xxxx ids', (t) => {
 	// Outfit 01's unique is 100xxx (HorseDefTypes uniqueSkillForUma), so an
 	// 11xxxx-only rule lost its level.
 	const first = convertCareerDump(dump({
-		character: { charaId: 1010, cardId: 101001, motivation: 5, limitBreakCount: 4 },
+		character: { charaId: 1010, cardId: 101001, motivation: 5, limitBreakCount: 4, charaEffectSkillPointDiscount: 0 },
 		skillRowsObserved: { count: 1, rows: [row('100101', { IsGet: 1, Level: 4 })] },
 	}))!;
 	t.equal(first.uma.uniqueLv, 4, 'outfit 101001: row 100101 sets uniqueLv');
@@ -213,7 +213,7 @@ test('warns about what the dump cannot give', (t) => {
 	t.equal(offLadder.hints.get(GOLD), 2, 'and the row hint level is used instead');
 
 	const badOutfit = convertCareerDump(dump({
-		character: { charaId: 999999, cardId: 99999900, motivation: 5, limitBreakCount: 0 },
+		character: { charaId: 999999, cardId: 99999900, motivation: 5, limitBreakCount: 0, charaEffectSkillPointDiscount: 0 },
 	}))!;
 	t.ok(badOutfit.warnings.some((w) => /not in the local uma data/.test(w)), 'unknown outfit reported');
 	t.equal(badOutfit.uma.outfitId, '99999900', 'and imported anyway');
@@ -239,6 +239,38 @@ test('falls back to the learning-screen window when the union is missing', (t) =
 	}))!;
 	t.same(imp.owned, [GOLD], 'the window still says what is owned');
 	t.same(imp.offered, [SILVER], 'and what is offered');
+	t.end();
+});
+
+test('Fast Learner: a Hachimi dump carries it as the chara effect discount', (t) => {
+	const withDiscount = (discount: unknown) => convertCareerDump(dump({
+		character: {
+			charaId: 1010, cardId: Number(OUTFIT), motivation: 5, limitBreakCount: 4,
+			...(discount === undefined ? {} : { charaEffectSkillPointDiscount: discount }),
+		},
+	}))!;
+	const off = withDiscount(0);
+	t.equal(off.fastLearner, false, '0% discount is no Fast Learner');
+	t.equal(off.uma.fastLearner, false, 'the uma carries false to clear an earlier import');
+	t.notOk(off.summary.includes('Fast Learner'), `no note: ${off.summary}`);
+
+	const on = withDiscount(10);
+	t.equal(on.fastLearner, true, '10% discount is Fast Learner');
+	t.equal(on.uma.fastLearner, true, 'and the uma carries it');
+	t.ok(on.summary.includes('Fast Learner: skills cost 10% less'), `the summary says so: ${on.summary}`);
+
+	const few = withDiscount(4);
+	t.equal(few.fastLearner, false, 'a 4% discount is not Fast Learner');
+	t.ok(few.warnings.some((w) => /not Fast Learner/.test(w)), 'and it is reported, not applied');
+
+	const more = withDiscount(14);
+	t.equal(more.fastLearner, true, 'a larger discount still carries Fast Learner');
+	t.ok(more.warnings.some((w) => /not modeled/.test(w)), 'and the extra discount is reported');
+
+	const missing = withDiscount(undefined);
+	t.equal(missing.fastLearner, null, 'a missing field leaves it unknown');
+	t.notOk('fastLearner' in missing.uma, 'and does not set it on the uma');
+	t.ok(missing.warnings.some((w) => /charaEffectSkillPointDiscount/.test(w)), 'and says why');
 	t.end();
 });
 
@@ -329,6 +361,7 @@ function snapshot(charaOver: Record<string, unknown> = {}) {
 					{ group_id: 20013, rarity: 1, level: 5 },
 				],
 				disable_skill_id_array: [],
+				chara_effect_id_array: [10, 7],
 				support_card_array: [{ position: 1, support_card_id: 30028, limit_break_count: 4 }],
 				race_history: [{ race_program_id: 2218, race_result: 1 }],
 				...charaOver,
@@ -374,6 +407,30 @@ test('maps a snapshot: outfit, stars, stats, aptitudes, style, mood, unique leve
 	t.ok(imp.summary.includes('turn 78') && imp.summary.includes('2941 SP'), 'the summary names the turn and the SP');
 	t.notOk(imp.warnings.filter((w) => !/pool comes from the hint tiers/.test(w)).length,
 		`the one note is the pool one: ${imp.warnings.join(' | ')}`);
+	t.end();
+});
+
+test('Fast Learner: the snapshot names it by effect id 7, not id 10', (t) => {
+	const on = convertCareerDump(snapshot())!;
+	t.equal(on.fastLearner, true, '[10, 7] carries Fast Learner (id 7)');
+	t.equal(on.uma.fastLearner, true, 'and the uma carries it');
+	t.ok(on.summary.includes('Fast Learner: skills cost 10% less'), `the summary says so: ${on.summary}`);
+
+	const seven = convertCareerDump(snapshot({ chara_effect_id_array: [7] }))!;
+	t.equal(seven.fastLearner, true, 'id 7 without id 10 is still Fast Learner');
+
+	const onlyTen = convertCareerDump(snapshot({ chara_effect_id_array: [10] }))!;
+	t.equal(onlyTen.fastLearner, false, 'effect 10 alone is Practice Perfect ○, not Fast Learner');
+	t.equal(onlyTen.uma.fastLearner, false, 'and clears any earlier flag');
+	t.notOk(onlyTen.summary.includes('Fast Learner'), 'and adds no note');
+
+	const none = convertCareerDump(snapshot({ chara_effect_id_array: [] }))!;
+	t.equal(none.fastLearner, false, 'an empty array is no Fast Learner');
+
+	const missing = convertCareerDump(snapshot({ chara_effect_id_array: undefined }))!;
+	t.equal(missing.fastLearner, null, 'a missing array leaves it unknown');
+	t.notOk('fastLearner' in missing.uma, 'and does not set it on the uma');
+	t.ok(missing.warnings.some((w) => /chara_effect_id_array/.test(w)), 'and says why');
 	t.end();
 });
 

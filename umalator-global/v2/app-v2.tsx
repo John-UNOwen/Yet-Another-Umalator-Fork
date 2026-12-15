@@ -2579,6 +2579,7 @@ function App() {
                         }
                         hints={skillHints}
                         hasSkills={hasSkills}
+                        fastLearner={uma1.fastLearner === true}
                         updateHint={(id, hint) => {
                           setSkillHints((prev) => withHintLevel(prev, id, hint));
                         }}

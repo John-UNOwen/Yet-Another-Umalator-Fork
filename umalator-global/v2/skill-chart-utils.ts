@@ -54,9 +54,9 @@ export const skillGroups = Object.keys(skilldata).sort((a, b) =>
 }, new Map<string, string[]>());
 
 /**
- * Scale base SP cost by hint level
- * Hint levels 1-3: 10% reduction per level
- * Hint levels 4-5: 30% + 5% per level above 3
+ * Scale base SP cost by hint level. Fast Learner takes a flat 10 points off
+ * the multiplier before the floor, so hint 5 with Fast Learner is 50% off.
+ * Hint levels 1-3: 10% reduction per level. Hint levels 4-5: 30% + 5% per level above 3.
  *
  * Integer percentages: the float form (1 - 0.1 * 3 = 0.6999…) floored one SP
  * low at hint 3 for base costs 90/170/180/360.
@@ -64,6 +64,8 @@ export const skillGroups = Object.keys(skilldata).sort((a, b) =>
 const HINT_PERCENT = [100, 90, 80, 70, 65, 60];
 /** Highest hint level the game gives. */
 export const MAX_HINT_LEVEL = 5;
+/** Fast Learner's flat discount in percent, added to the hint's before the floor. */
+export const FAST_LEARNER_PERCENT = 10;
 /** SP discount of a hint level in percent: 0, 10, 20, 30, 35, 40. */
 export function hintDiscountPercent(hint: number): number {
 	const h = Math.max(0, Math.min(MAX_HINT_LEVEL, Math.round(hint) || 0));
@@ -102,19 +104,22 @@ export function withHintLevel(hints: Map<string, number>, id: string, level: num
 	for (const x of hintLinkedIds(id)) next.set(x, level);
 	return next;
 }
-function scaleBaseCost(baseCost: number, hint: number): number {
+function scaleBaseCost(baseCost: number, hint: number, fastLearner = false): number {
+	if (baseCost <= 0) return baseCost;
 	const h = Math.max(0, Math.min(5, Math.round(hint) || 0));
-	return Math.floor(baseCost * HINT_PERCENT[h] / 100);
+	const percent = Math.max(0, HINT_PERCENT[h] - (fastLearner ? FAST_LEARNER_PERCENT : 0));
+	return Math.floor(baseCost * percent / 100);
 }
 
 /**
  * Calculate total SP cost for acquiring a skill
- * Considers skill groups, hint levels, and owned skills
+ * Considers skill groups, hint levels, Fast Learner, and owned skills
  */
 export function calculateSkillCost(
 	id: string,
 	hints: Map<string, number>,
-	ownedSkills: Map<string, string>
+	ownedSkills: Map<string, string>,
+	fastLearner = false
 ): number {
 	const groupId = skillmeta[id]?.groupId;
 	if (!groupId) return 0;
@@ -139,7 +144,7 @@ export function calculateSkillCost(
 		// Don't count cost of already-owned skill in same group
 		if (group[i] !== existing) {
 			const hint = hints.get(group[i]) || 0;
-			cost += scaleBaseCost(skillmeta[group[i]].baseCost, hint);
+			cost += scaleBaseCost(skillmeta[group[i]].baseCost, hint, fastLearner);
 		}
 		// Stop when we reach the target skill
 		if (group[i] === id) {

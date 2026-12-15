@@ -8,8 +8,8 @@
  * order (white → gold, ○ before ◎, purple last).
  *
  * Rules encoded here (§5):
- *  - cost = Σ calculateSkillCost(id, hints, ownedByGroup) — the tier walk
- *    (gold without white pays white+gold) comes from the helper unchanged;
+ *  - cost = Σ calculateSkillCost(id, hints, ownedByGroup, fastLearner). The tier
+ *    walk (gold without white pays white+gold) comes from the helper unchanged.
  *  - purple (negative) skills are never offered;
  *  - already-learned skills and anything below an owned tier are not options;
  *  - a gold option only exists if the chain under it is owned, purchasable
@@ -17,8 +17,8 @@
  *    the simulated list keeps only the SELECTED skill of the group, so no
  *    prerequisite needs to enter the skill list itself;
  *  - locks are hard (include ⇒ always in, exclude ⇒ removed);
- *  - simulation identity = sorted simulated skill ids; hints change cost
- *    only, never the identity (cache-key purity, §5);
+ *  - simulation identity = sorted simulated skill ids. Hints and Fast Learner
+ *    change cost only, never the identity (cache-key purity, §5).
  *  - invariant: no selection over budget (affordable()/assertFeasible()).
  */
 
@@ -92,6 +92,8 @@ export interface SpaceInput {
 	/** Unique-skill ids and any other always-simulated skills (not bought). */
 	fixedIds: readonly string[];
 	hints: Map<string, number>;
+	/** The career's Fast Learner condition: every option costs 10% less. */
+	fastLearner?: boolean;
 	budget: number;
 	include?: readonly string[];
 	exclude?: readonly string[];
@@ -143,7 +145,7 @@ export function buildSpace(input: SpaceInput): BuildSpace {
 			// Only upgrades above the learned tier can be bought (§5).
 			if (oi >= tierIndex) continue;
 		}
-		const cost = calculateSkillCost(id, input.hints, ownedByGroup);
+		const cost = calculateSkillCost(id, input.hints, ownedByGroup, input.fastLearner === true);
 		if (cost <= 0) { warnings.push(`skill ${id}: computed SP cost ${cost} (skipped)`); continue; }
 		seen.add(id);
 		options.push({ id, groupId: gid, cost, tierIndex, forced: include.has(id), activationCount: activationCountSkill(id) });

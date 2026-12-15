@@ -7,7 +7,7 @@
 
 import test from 'tape';
 import path from 'path';
-import { getBaseSkillsToTest, isPurpleSkill, skillGroups } from '../../../skill-chart-utils';
+import { calculateSkillCost, getBaseSkillsToTest, isPurpleSkill, skillGroups } from '../../../skill-chart-utils';
 import { evolutionsFor, evolvedSkillOutfit, isEvolvedSkill, skillFitsOutfit } from '../../../evolved-skills';
 import {
 	affordable, affordableAdds, assertFeasible, buildSpace, costOf, racedId, simIdentity, simIds,
@@ -74,6 +74,19 @@ test('buildSpace: hints change cost only, never the simulation identity', t => {
 	t.equal(simIds(noHints, [high]).join(','), simIds(hinted, [high]).join(','), 'identity ignores hints');
 	void gid;
 	return t.end();
+});
+
+test('buildSpace: Fast Learner changes cost only, never the simulation identity', t => {
+	const { high } = pickChain();
+	const base = { purchasable: [high], ownedByGroup: new Map<string, string>(), fixedIds: [], budget: 10000 };
+	const no = buildSpace({ ...base, hints: new Map() });
+	const yes = buildSpace({ ...base, hints: new Map(), fastLearner: true });
+	const c0 = no.byId.get(high)!.cost;
+	const c1 = yes.byId.get(high)!.cost;
+	t.ok(c1 < c0, `Fast Learner lowers the option cost (${c0} to ${c1})`);
+	t.equal(c1, calculateSkillCost(high, new Map(), new Map(), true), 'space uses the Fast Learner price');
+	t.equal(simIds(no, [high]).join(','), simIds(yes, [high]).join(','), 'identity ignores Fast Learner');
+	t.end();
 });
 
 test('buildSpace: purple skills never offered; unknown/coverage-filtered ids dropped', t => {

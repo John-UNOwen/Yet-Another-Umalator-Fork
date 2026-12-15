@@ -10,8 +10,8 @@
  *
  * Both turn into app state: the trained uma (outfit, stats, aptitudes, running style,
  * mood, learned skills) plus what the Optimizer needs to answer "what should I buy
- * with the SP I have" (hint levels, SP budget, and the skill pool: the Hachimi dump's
- * offer list, or for a snapshot the skill families its hint tiers name).
+ * with the SP I have" (hint levels, Fast Learner, SP budget, and the skill pool: the
+ * Hachimi dump's offer list, or for a snapshot the skill families its hint tiers name).
  *
  * Field semantics were read off the writer itself, not guessed:
  *   - `CareerDataDump.rs` (dump body, aptitude/style/stat getters, the 48-item list
@@ -36,6 +36,9 @@
  *     spreading one group entry over all its ids would invent levels for the other
  *     rarity tier (which the game tracks separately) and for skills the career
  *     cannot buy at all.
+ *   - Fast Learner is `character.charaEffectSkillPointDiscount`, the game's
+ *     `GetCharaEffectSkillPointDiscount` (0 without it, 10 with it). The dump has no
+ *     effect-id array, so that percentage is the condition's only handle there.
  *
  * The snapshot is the game's own state object rather than a probe of it, so it
  * answers the same questions through different keys (see `convertUmadumpCareer`):
@@ -50,6 +53,9 @@
  *     entry is all the game reports, so it is spread over every skill id of that
  *     tier, which is what the tier means (the Hachimi path refuses to spread only
  *     because it has the per-skill discount to go on instead).
+ *   - `chara_effect_id_array` names the career conditions. `single_mode_chara_effect`
+ *     in docs/master.mdb names id 7 Fast Learner (id 10 is Practice Perfect ○, not a
+ *     discount).
  *   - `skill_point` is the SP left, `disable_skill_id_array` what that career
  *     cannot learn. A snapshot carries no offer list, so the pool is rebuilt from what
  *     the game offers this career: every skill family its hint tiers name (a hinted tier
@@ -72,6 +78,7 @@ import careerUnbuyable from '../career-unbuyable.json';
 import careerCardSkillsRaw from '../career-card-skills.json';
 import type { UmaState } from './uma-panel';
 import { uniqueSkillForUma } from '../../components/HorseDefTypes';
+import { FAST_LEARNER_PERCENT } from './skill-chart-utils';
 
 /** The Hachimi dump's tag. `version` is a literal 1 with no versioning logic behind it. */
 export const CAREER_DUMP_KIND = 'hachimi-career-dump';
@@ -95,6 +102,9 @@ const STYLE_ORDER: [number, string][] = [
 ];
 /** Hint count → SP discount %, same ladder as `scaleBaseCost()`. */
 const HINT_DISCOUNT = [0, 10, 20, 30, 35, 40];
+/** Fast Learner's `single_mode_chara_effect.id` in docs/master.mdb (7). The snapshot's other
+ *  id 10 is Practice Perfect ○, which does not change skill prices. */
+export const FAST_LEARNER_EFFECT_IDS: ReadonlySet<number> = new Set([7]);
 
 const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
 const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
@@ -119,6 +129,8 @@ export interface CareerImport {
 	uma: Partial<UmaState>;
 	/** skillId → hint level (0-5), the same map the Skill chart hint buttons edit. */
 	hints: Map<string, number>;
+	/** Fast Learner: skills cost 10% less. `null` when the file has no condition field. */
+	fastLearner: boolean | null;
 	/** Skill points left in the career, when the file could read them. */
 	budget: number | null;
 	/** Skill ids the trainee already has (`IsGet=1`, or the snapshot's `skill_array`). */
@@ -334,6 +346,36 @@ function hintNote(hints: Map<string, number>): string {
 	return n ? `${n} hint level${n === 1 ? '' : 's'}` : '';
 }
 
+/** Fast Learner from a snapshot's `chara_effect_id_array`. `null` when the array is absent.
+ *  A missing array is not guessed either way, so the previous uma state stays. */
+function snapshotFastLearner(c: Record<string, any>, warnings: string[]): boolean | null {
+	if (!Array.isArray(c.chara_effect_id_array)) {
+		warnings.push('The snapshot has no chara_effect_id_array, so Fast Learner was not detected.');
+		return null;
+	}
+	const ids = c.chara_effect_id_array.map((v: unknown) => Number(v)).filter((v: number) => Number.isFinite(v));
+	return ids.some((id: number) => FAST_LEARNER_EFFECT_IDS.has(id));
+}
+
+/** Fast Learner from a Hachimi dump. The dump has no effect ids, only the game's
+ *  `GetCharaEffectSkillPointDiscount` percentage (0 without it, 10 with it), which
+ *  `character.charaEffectSkillPointDiscount` stores. `null` when the field is absent. */
+function dumpFastLearner(c: Record<string, any>, warnings: string[]): boolean | null {
+	if (!isNum(c.charaEffectSkillPointDiscount)) {
+		warnings.push('The dump has no character.charaEffectSkillPointDiscount, so Fast Learner was not detected.');
+		return null;
+	}
+	const discount = Math.round(c.charaEffectSkillPointDiscount);
+	if (discount <= 0) return false;
+	if (discount === FAST_LEARNER_PERCENT) return true;
+	if (discount > FAST_LEARNER_PERCENT) {
+		warnings.push(`The career reports a ${discount}% skill point discount. Fast Learner (${FAST_LEARNER_PERCENT}%) was applied and the rest is not modeled.`);
+		return true;
+	}
+	warnings.push(`The career reports a ${discount}% skill point discount, which is not Fast Learner (${FAST_LEARNER_PERCENT}%), so no Fast Learner price was applied.`);
+	return false;
+}
+
 /**
  * Convert a parsed career file of either format into app state. Returns null only
  * when the object is neither format. A file with holes in it converts with warnings.
@@ -375,6 +417,8 @@ function convertHachimiDump(dump: any, file: string): CareerImport {
 	const statsIn = applyStats(uma, stats, warnings);
 	applyAptitudes(uma, apt, warnings);
 	applyMood(uma, c.motivation, warnings);
+	const fastLearner = dumpFastLearner(c, warnings);
+	if (fastLearner !== null) uma.fastLearner = fastLearner;
 
 	// ── Skills: owned / offered / unique level ───────────────────────────────
 	const { rows, sources, short } = collectRows(dump);
@@ -436,9 +480,10 @@ function convertHachimiDump(dump: any, file: string): CareerImport {
 	if (budget != null) parts.push(`${budget} SP`);
 	const hinted = hintNote(hints);
 	if (hinted) parts.push(hinted);
+	if (fastLearner) parts.push(`Fast Learner: skills cost ${FAST_LEARNER_PERCENT}% less`);
 
 	return {
-		file, format: 'dump', uma, hints, budget, owned, offered, blocked: [],
+		file, format: 'dump', uma, hints, fastLearner, budget, owned, offered, blocked: [],
 		summary: parts.join(' · '),
 		warnings,
 	};
@@ -473,6 +518,8 @@ function convertUmadumpCareer(snap: any, file: string): CareerImport {
 	const statsIn = applyStats(uma, c, warnings);
 	applyAptitudes(uma, snapshotAptitudes(c), warnings);
 	applyMood(uma, c.motivation, warnings);
+	const fastLearner = snapshotFastLearner(c, warnings);
+	if (fastLearner !== null) uma.fastLearner = fastLearner;
 
 	// ── Skills: owned, unique level, blocked ids, and its hint pool ────────────
 	const known = (id: string) => !!(skilldata as Record<string, any>)[id];
@@ -514,9 +561,10 @@ function convertUmadumpCareer(snap: any, file: string): CareerImport {
 	if (budget != null) parts.push(`${budget} SP`);
 	const hinted = hintNote(hints);
 	if (hinted) parts.push(hinted);
+	if (fastLearner) parts.push(`Fast Learner: skills cost ${FAST_LEARNER_PERCENT}% less`);
 
 	return {
-		file, format: 'snapshot', uma, hints, budget, owned,
+		file, format: 'snapshot', uma, hints, fastLearner, budget, owned,
 		offered, blocked,
 		summary: parts.join(' · '),
 		warnings,

@@ -101,6 +101,9 @@ export function validateAndParseUmaJson(json: any): UmaState | null {
 		// The roster's rating badge: kept when present, so a saved or reloaded
 		// roster uma still shows it.
 		...(Number.isFinite(json.rosterRating) ? { rosterRating: json.rosterRating } : {}),
+		// Fast Learner prices a career's skills 10% lower. Only a real true keeps it,
+		// so a crafted link cannot switch the discount on.
+		...(json.fastLearner === true ? { fastLearner: true } : {}),
 	};
 }
 
