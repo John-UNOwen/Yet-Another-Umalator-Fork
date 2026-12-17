@@ -196,6 +196,9 @@ jobs:
       - name: head-to-head acceptance
         run: npm run test:globalsim-h2h
 
+      - name: team league acceptance
+        run: npm run test:league-acceptance
+
       - name: chart acceptance
         run: npm run test:globalsim-chart
 
@@ -297,6 +300,9 @@ jobs:
 
       - name: team presets and race import
         run: npm run test:team
+
+      - name: team league
+        run: npm run test:league
 
       - name: lane plan (Settings GPU line, branch thread sizing)
         run: npm run test:lane-plan

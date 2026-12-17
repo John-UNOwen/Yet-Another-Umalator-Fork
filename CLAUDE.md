@@ -457,6 +457,20 @@ runners, and all 8 distance ◎ corner and straightaway skills on everyone).
   chart and the optimizer always race the mob field. Duplicate copies a field's picks, and a share
   link reuses a saved field only when its runners and its picks both match (`sameField`).
 
+**Team league** (`v2/league-modal.tsx`, the Team league button next to Edit field) ranks many teams of 3.
+Its teams are their own saved list (`v2/league-teams.ts`, localStorage `umalator_v2_league_teams`), not
+fields; "Add from field" copies a field's Rival A and Rival B rows in as two teams. Every combination of
+3 ticked teams (3 to 12 teams, so up to 220 lineups) races the given number of 3v3v3 races on the current
+course and conditions, with seed-derived gates. `engines/globalsim/league-run.ts` builds each race with
+Compare's own team-layout job builder (`buildCompareJobs`, variant 0 only, so no Uma 2 is raced) and runs
+all lineups in one pool batch. The tested-uma slot rotates evenly between a lineup's three teams, and every
+place is read from the field record, so holding that slot gives no edge. `engines/globalsim/league.ts` is
+the pure maths: lineups, the slot rotation, per-race tallies, win rate with a Wilson 95% interval, average
+place of each team's best runner and of all three, and a head-to-head table (how often X's best runner
+finished ahead of Y's in the races both ran). Each team meets every other team equally often, so the win
+rate ranks them fairly. Tests: `npm run test:league` (maths, storage, job builder) and
+`npm run test:league-acceptance` (real wasm races).
+
 **Field records and runner details.** A compare request with `fieldRecord: true` (stripped by the
 worker before preparing) makes each seed's compact record carry `field: [{finishOrder,
 skillActivations}]` per horse, built in Rust by `run_compact_field` (wasm and the native addon) or by

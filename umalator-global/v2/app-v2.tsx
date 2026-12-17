@@ -121,6 +121,9 @@ import { HorseState } from "../../components/HorseDefTypes";
 import { fromJS, Map as ImmMap } from "immutable";
 import mobPresets from "./engines/globalsim/mob-presets.json";
 import { TeamModal } from "./team-modal";
+import { LeagueModal } from "./league-modal";
+import { runGlobalsimLeague } from "./engines/globalsim/league-run";
+import type { LeagueRunRequest } from "./engines/globalsim/league-run";
 import { RaceImportModal, RaceTeamChoice } from "./race-import-modal";
 import {
   TeamPreset, loadTeamPresets, saveTeamPresets, isTeamId, teamFieldId, teamToMobPreset,
@@ -440,6 +443,9 @@ function App() {
     return isBuiltinField(mobPresets, id) ? id : "default";
   });
   const [teamModalOpen, setTeamModalOpen] = useState(false);
+  const [leagueOpen, setLeagueOpen] = useState(false);
+  // A league run holds the same workers, so RUN waits for it.
+  const [leagueRunning, setLeagueRunning] = useState(false);
   const [raceImport, setRaceImport] = useState<null | { returnToTeam: boolean }>(null);
   // Remounts the Saved tab after a race import wrote to it.
   const [savedTabKey, setSavedTabKey] = useState(0);
@@ -515,6 +521,11 @@ function App() {
       setMobileSettingsOpen(false);
       setMobileView((v) => (v === "settings" ? "track" : v));
       setTeamModalOpen(true);
+    },
+    onTeamLeague: () => {
+      setMobileSettingsOpen(false);
+      setMobileView((v) => (v === "settings" ? "track" : v));
+      setLeagueOpen(true);
     },
     layout: globalsimLayout,
     setLayout: setGlobalsimLayout,
@@ -1439,6 +1450,49 @@ function App() {
     chartSetupKey,
   ]);
 
+  // The league races the current course and conditions on the Compare workers,
+  // with the run's seed drawn like Compare's.
+  const handleRunLeague = useCallback(async (req: LeagueRunRequest) => {
+    if (globalsimTableFailed) throw new Error(GLOBALSIM_TABLE_FAIL_MSG);
+    const skillTable = globalsimSkillTable ?? (await loadGlobalsimSkillTable());
+    if (!skillTable) {
+      setGlobalsimTableFailed(true);
+      throw new Error(GLOBALSIM_TABLE_FAIL_MSG);
+    }
+    const courseIds = await loadGlobalsimCourseIds();
+    if (!courseIds) throw new Error(`GlobalSim course table unavailable (${BASE_PATH}/globalsim/courses.json).`);
+    const runSeed = autoSeed ? Math.floor(Math.random() * 0xFFFFFFFF) : seed;
+    if (autoSeed) setSeed(runSeed);
+    return runGlobalsimLeague({
+      ...req,
+      seedBase: runSeed,
+      courseId,
+      distance: (courseData as any)[courseId]?.distance ?? 2000,
+      ground,
+      weather,
+      season,
+      time,
+      grade: Grade.G1,
+      knownSkillIds: globalsimSkillIds ?? new Set(Object.keys(skillTable)),
+      skillData: skillTable,
+      courseIds,
+      paired: globalsimPaired,
+      threads: serverAwareThreadCount(globalsimThreads, simServerOnline),
+      workerFactory: globalsimWorkerFactory,
+      cpuFactory: globalsimWorkerFactory,
+      gpuFactory: globalsimGpuFactory,
+      onStats: (st) => setLastSimJob({ label: "Team league", ...st }),
+    });
+  }, [
+    globalsimTableFailed, globalsimSkillTable, globalsimSkillIds, autoSeed, seed, courseId, ground, weather, season, time,
+    globalsimPaired, globalsimThreads, simServerOnline, globalsimWorkerFactory, globalsimGpuFactory,
+  ]);
+  const leagueRaceLabel = useMemo(() => {
+    const course = (courseData as any)[courseId];
+    const trackName = course ? tracknames[course.raceTrackId]?.[1] : undefined;
+    return course ? `${trackName ?? "course " + courseId} ${course.distance}m` : `course ${courseId}`;
+  }, [courseId]);
+
   // Run simulation via worker
   const handleRunSimulation = useCallback(() => {
     // RUN starts the optimizer, and the same button stops it mid-run. The
@@ -1454,6 +1508,10 @@ function App() {
     if (compareRunning || chartRunning) {
       compareAbortRef.current?.abort();
       chartAbortRef.current?.abort();
+      return;
+    }
+    if (leagueRunning) {
+      setGlobalsimError("A team league is running. Stop it in Team league, or wait for it to finish.");
       return;
     }
     // A team with a runner the engine refuses would race the Default field
@@ -1595,6 +1653,7 @@ function App() {
     optimizerRunning,
     compareRunning,
     chartRunning,
+    leagueRunning,
     courseId,
     samples,
     ground,
@@ -2417,6 +2476,25 @@ function App() {
                   umasState={umasState}
                   setUmasState={setUmasState}
                 />, document.body)}
+                {createPortal(<LeagueModal
+                  isOpen={leagueOpen}
+                  onClose={() => setLeagueOpen(false)}
+                  fields={teams}
+                  builtins={mobPresets as any}
+                  fixedGate={globalsimGate !== "auto"}
+                  uma1={uma1}
+                  uma2={uma2}
+                  course={courseData[courseId]}
+                  courseDistance={(courseData as Record<string, { distance: number }>)[courseId]?.distance}
+                  raceLabel={leagueRaceLabel}
+                  hideNotInGame={hideNotInGame}
+                  globalsimSkillIds={globalsimSkillIds}
+                  umasState={umasState}
+                  setUmasState={setUmasState}
+                  busy={compareRunning || chartRunning || optimizerRunning}
+                  onRun={handleRunLeague}
+                  onRunningChange={setLeagueRunning}
+                />, document.body)}
                 {createPortal(<RaceImportModal
                   isOpen={raceImport !== null}
                   onClose={() => {
@@ -2430,7 +2508,7 @@ function App() {
                 />, document.body)}
                 <UpdateBanner
                   visible={update.visible}
-                  busy={compareRunning || chartRunning || optimizerRunning}
+                  busy={compareRunning || chartRunning || optimizerRunning || leagueRunning}
                   onDismiss={update.dismiss}
                 />
                 {shareNotice && createPortal(

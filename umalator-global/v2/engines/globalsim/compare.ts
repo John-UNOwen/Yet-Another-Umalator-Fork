@@ -185,7 +185,7 @@ function abortError(): Error {
 }
 
 /** Runs one pool's work under the input's abort signal, then disposes the pool. */
-async function underSignal<T>(signal: AbortSignal | undefined, pool: { abort(): void; dispose(): void }, run: () => Promise<T>): Promise<T> {
+export async function underSignal<T>(signal: AbortSignal | undefined, pool: { abort(): void; dispose(): void }, run: () => Promise<T>): Promise<T> {
 	if (signal?.aborted) { pool.dispose(); throw abortError(); }
 	const onAbort = () => pool.abort();
 	signal?.addEventListener('abort', onAbort);
@@ -319,6 +319,16 @@ export function mergeH2hField(
 }
 
 /**
+ * The compare input fields the job builder reads. Narrower than
+ * GlobalsimCompareInput so the team league can build its jobs on the same
+ * team-layout path without a worker factory or the representative-run keys.
+ */
+export type CompareJobInput = Pick<GlobalsimCompareInput,
+	'uma1' | 'uma2' | 'courseId' | 'distance' | 'ground' | 'weather' | 'season' | 'time' | 'grade' |
+	'knownSkillIds' | 'skillData' | 'paired' | 'courseIds' | 'mobPreset' | 'fixedGate' | 'fieldLayout' | 'teams' | 'chunkSize'
+>;
+
+/**
  * Gate groups → per-variant chunk jobs (mode 'compact' for sampling, 'full'
  * for the representative runs). Exported for the pool scheduler tests. A
  * setupKey covers everything a preparation depends on (roster/skills/course/
@@ -327,7 +337,7 @@ export function mergeH2hField(
  * sufficient and cheap.
  */
 export function buildCompareJobs(
-	input: GlobalsimCompareInput,
+	input: CompareJobInput,
 	seeds: number[],
 	mode: 'compact' | 'full',
 ): BuiltJobs {

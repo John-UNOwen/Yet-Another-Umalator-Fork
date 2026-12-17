@@ -7,10 +7,10 @@
 	"power": 1228,
 	"guts": 672,
 	"wisdom": 1201,
-	"strategy": "Senkou",
+	"strategy": "Oikomi",
 	"distanceAptitude": "S",
 	"surfaceAptitude": "A",
-	"strategyAptitude": "F",
+	"strategyAptitude": "A",
 	"mood": 2,
 	"skills": [
 		"900211",

@@ -1,5 +1,7 @@
 import test from 'tape';
-import { umaFromRead, skillKey } from './build';
+import { defaultStrategy, umaFromRead, skillKey } from './build';
+import type { Strategy } from './build';
+import type { Grade } from './aptitudes';
 import { mergeReads } from './merge';
 import type { Read, SkillRead } from './merge';
 
@@ -51,11 +53,40 @@ test('a surface the user set stands over the reading', (t) => {
 	t.end();
 });
 
+test('the default running style follows the read aptitudes', (t) => {
+	const cases: [string, NonNullable<Read['aptitudes']>, Strategy, Grade][] = [
+		['G G A A', { nige: 'G', senkou: 'G', sashi: 'A', oikomi: 'A' }, 'Sasi', 'A'],
+		['A A', { nige: 'A', senkou: 'A', sashi: 'G', oikomi: 'G' }, 'Nige', 'A'],
+		['no A, best B', { nige: 'G', senkou: 'C', sashi: 'B', oikomi: 'D' }, 'Sasi', 'B'],
+		['no A, B tie', { nige: 'C', senkou: 'B', sashi: 'B', oikomi: 'G' }, 'Senkou', 'B'],
+		['only Sasi read', { sashi: 'C' }, 'Sasi', 'C'],
+		['nothing read', {}, 'Senkou', 'A'],
+	];
+	for (const [label, aptitudes, strategy, aptitude] of cases) {
+		const merged = mergeReads([read({ aptitudes })]);
+		t.equal(defaultStrategy(merged), strategy, `${label}: default strategy`);
+		const draft = umaFromRead(merged);
+		t.equal(draft.strategy, strategy, `${label}: built strategy`);
+		t.equal(draft.strategyAptitude, aptitude, `${label}: style aptitude`);
+	}
+	t.end();
+});
+
+test('a style the user picked wins over the aptitude default', (t) => {
+	const merged = mergeReads([read({ aptitudes: { nige: 'G', senkou: 'G', sashi: 'A', oikomi: 'C' } })]);
+	t.equal(umaFromRead(merged).strategy, 'Sasi');
+	const picked = umaFromRead(merged, { strategy: 'Oikomi' });
+	t.equal(picked.strategy, 'Oikomi');
+	t.equal(picked.strategyAptitude, 'C');
+	t.end();
+});
+
 test('the style aptitude follows the strategy the user picked', (t) => {
 	const merged = mergeReads([read()]);
-	t.equal(umaFromRead(merged).strategyAptitude, 'S');
+	t.equal(umaFromRead(merged).strategy, 'Nige');
+	t.equal(umaFromRead(merged).strategyAptitude, 'A');
 	t.equal(umaFromRead(merged, { strategy: 'Oikomi' }).strategyAptitude, 'C');
-	t.equal(umaFromRead(merged, { strategy: 'Oonige' as never }).strategy, 'Senkou');
+	t.equal(umaFromRead(merged, { strategy: 'Oonige' as never }).strategy, 'Nige');
 	t.end();
 });
 
@@ -70,10 +101,11 @@ test('a screen that showed nothing falls back to the panel defaults', (t) => {
 });
 
 test('an edit wins over the reading', (t) => {
-	const draft = umaFromRead(mergeReads([read()]), { stats: { Speed: 1500 }, aptitudes: { senkou: 'A' }, outfitId: '110101', starCount: 5 });
+	const draft = umaFromRead(mergeReads([read()]), { stats: { Speed: 1500 }, aptitudes: { nige: 'B' }, outfitId: '110101', starCount: 5 });
 	t.equal(draft.speed, 1500);
 	t.equal(draft.stamina, 473);
-	t.equal(draft.strategyAptitude, 'A');
+	t.equal(draft.strategy, 'Nige', 'the default style comes from the read, so a style-aptitude edit leaves it in place');
+	t.equal(draft.strategyAptitude, 'B');
 	t.equal(draft.outfitId, '110101');
 	t.equal(draft.starCount, 5);
 	t.end();

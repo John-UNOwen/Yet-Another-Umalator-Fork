@@ -8,7 +8,7 @@
 
 import { h, Fragment } from 'preact';
 import { CustomSelect, Tooltip, Button } from './components';
-import { Users } from 'lucide-react';
+import { Users, Trophy } from 'lucide-react';
 import { BASE_PATH } from '../../components/base-path';
 import { GroundCondition } from '../../uma-skill-tools/RaceParameters';
 
@@ -43,6 +43,8 @@ interface CompactConditionsProps {
 		presets: { value: string; label: string }[];
 		/** Opens the team editor (make, edit and delete fields). */
 		onConfigureTeam?: () => void;
+		/** Opens the team league (every 3-team combination raced 3v3v3). */
+		onTeamLeague?: () => void;
 		/** Compare field layout (team 3v3v3, mob field or head-to-head); shown only in Compare mode. */
 		layout?: FieldLayout;
 		setLayout?: (v: FieldLayout) => void;
@@ -173,6 +175,19 @@ export function GlobalsimFieldControls({
 						icon={<Users size={15} />}
 					>
 						Edit field
+					</Button>
+				</Tooltip>
+			)}
+			{globalsimField.onTeamLeague && (
+				<Tooltip content="Race many teams of 3 against each other and rank them" position="bottom">
+					<Button
+						variant="secondary"
+						size="sm"
+						className="v2-field-team-btn"
+						onClick={globalsimField.onTeamLeague}
+						icon={<Trophy size={15} />}
+					>
+						Team league
 					</Button>
 				</Tooltip>
 			)}

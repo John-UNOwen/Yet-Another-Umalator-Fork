@@ -88,10 +88,10 @@ interface UiEdits extends Edits {
 	outfitId: string;
 }
 
+// Strategy stays absent so the read's aptitudes pick one until the user picks a style.
 const EMPTY_EDITS: UiEdits = {
 	stats: {},
 	aptitudes: {},
-	strategy: 'Senkou',
 	epithet: '',
 	outfitId: '',
 	starCount: 3,

@@ -10123,3 +10123,155 @@ tr:hover .v2-skill-hide-btn {
     display: none;
   }
 }
+
+/* Team league: the saved teams, the run row and the result tables. */
+.v2-league-field-select {
+  flex: 0 1 16rem;
+}
+.v2-league-teams {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  margin-bottom: var(--space-md);
+}
+.v2-league-team {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-xs) var(--space-sm);
+  background: var(--color-surface-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+.v2-league-team.on {
+  border-color: var(--color-primary);
+}
+.v2-league-team.editing {
+  box-shadow: inset 3px 0 0 var(--color-primary);
+}
+.v2-league-team-pick {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+.v2-league-team-pick input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--color-primary);
+}
+.v2-league-team-main {
+  flex: 1 1 12rem;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  background: none;
+  border: none;
+  padding: 0;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.v2-league-team-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.v2-league-team-runners {
+  display: flex;
+  gap: 4px;
+}
+.v2-league-team-runners img {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--color-surface);
+}
+.v2-league-editor {
+  margin-bottom: var(--space-md);
+}
+.v2-league-run {
+  border-top: 1px solid var(--color-border);
+  padding-top: var(--space-md);
+  margin-top: var(--space-md);
+}
+.v2-league-run-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-md);
+  margin-bottom: var(--space-sm);
+}
+.v2-league-samples {
+  width: 12rem;
+}
+.v2-league-progress {
+  position: relative;
+  height: 22px;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-elevated);
+  border: 1px solid var(--color-border);
+  overflow: hidden;
+  margin-bottom: var(--space-md);
+}
+.v2-league-progress-bar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--color-primary);
+  opacity: 0.35;
+  transition: width 0.2s ease;
+}
+.v2-league-progress-text {
+  position: relative;
+  display: block;
+  line-height: 20px;
+  padding: 0 var(--space-sm);
+  font-size: var(--font-sm);
+}
+.v2-league-table-wrap {
+  overflow-x: auto;
+  margin-bottom: var(--space-sm);
+}
+.v2-league-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-sm);
+  font-variant-numeric: tabular-nums;
+}
+.v2-league-table th,
+.v2-league-table td {
+  padding: 4px var(--space-sm);
+  text-align: right;
+  border-bottom: 1px solid var(--color-border);
+  white-space: nowrap;
+}
+.v2-league-table th {
+  color: var(--color-text-secondary);
+  font-weight: 600;
+}
+.v2-league-table .name {
+  text-align: left;
+  max-width: 16rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.v2-league-table .muted {
+  color: var(--color-text-muted);
+}
+.v2-league-table tr.above td:first-child {
+  box-shadow: inset 3px 0 0 var(--color-success);
+}
+.v2-league-h2h td.win {
+  color: var(--color-success);
+}
+.v2-league-h2h td.loss {
+  color: var(--color-error);
+}
+.v2-league-h2h td.self {
+  background: var(--color-surface-elevated);
+}

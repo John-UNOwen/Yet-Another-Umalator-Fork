@@ -50,6 +50,23 @@ const rank = (grade: Grade) => BEST.indexOf(grade as (typeof BEST)[number]);
 /** The aptitude a running style's own grade is stored under. */
 export const styleAptitudeOf = (strategy: Strategy): AptitudeKey => STRATEGY_APTITUDE[strategy];
 
+/**
+ * The running style a build starts on. A review pick wins, else the first style graded A in Nige,
+ * Senkou, Sasi, Oikomi order, else the best grade read (earlier style on ties), else Senkou when no
+ * style grade was read.
+ */
+export function defaultStrategy(merged: MergedRead, picked?: Strategy): Strategy {
+	if (STRATEGIES.includes(picked as Strategy)) return picked as Strategy;
+	const shown = STRATEGIES.map((style) => ({ style, grade: merged.aptitudes[STRATEGY_APTITUDE[style]].value }));
+	const firstA = shown.find((s) => s.grade === 'A');
+	if (firstA) return firstA.style;
+	let best: { style: Strategy; grade: Grade } | null = null;
+	for (const { style, grade } of shown) {
+		if (grade && (!best || rank(grade) < rank(best.grade))) best = { style, grade };
+	}
+	return best ? best.style : 'Senkou';
+}
+
 /** The four cells the panel collapses into one distance grade. */
 export const DISTANCE_KEYS: readonly AptitudeKey[] = DISTANCES;
 /** The two cells the panel collapses into one surface grade. */
@@ -64,7 +81,7 @@ export function umaFromRead(merged: MergedRead, edits: Edits = {}): UmaDraft {
 		const shown = keys.map((key) => edits.aptitudes?.[key] ?? merged.aptitudes[key].value).filter((g): g is Grade => !!g);
 		return shown.length ? shown.sort((a, b) => rank(a) - rank(b))[0] : 'A';
 	};
-	const strategy = STRATEGIES.includes(edits.strategy as Strategy) ? (edits.strategy as Strategy) : 'Senkou';
+	const strategy = defaultStrategy(merged, edits.strategy);
 	const stat = (label: StatKey) => edits.stats?.[label] ?? merged.stats[label].value ?? STAT_DEFAULTS[label];
 
 	const skills: string[] = [];
