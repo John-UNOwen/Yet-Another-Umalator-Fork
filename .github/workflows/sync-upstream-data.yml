@@ -32,6 +32,7 @@ jobs:
           ref: master
           # need real history so the script's git operations work
           fetch-depth: 0
+          submodules: recursive   # build.mjs builds the skill table from vendor/GlobalSim data
 
       - uses: actions/setup-node@v4
         with:
@@ -85,15 +86,23 @@ jobs:
           if git diff --cached --quiet; then
             echo "nothing staged after all"; exit 0
           fi
-          BRANCH="sync/upstream-data-${GITHUB_RUN_ID}"
+          # Named after the change itself, so a daily run doesn't open a second PR
+          # for data that is already proposed, or that was closed unmerged.
+          BRANCH="sync/upstream-data-$(git diff --cached | git hash-object --stdin | cut -c1-12)"
+          PR=$(gh pr list --state all --head "$BRANCH" --json url --jq '.[0].url // empty')
+          if [ -n "$PR" ]; then
+            echo "already proposed: $PR"; exit 0
+          fi
           git checkout -b "$BRANCH"
           git commit -m "data: sync Global data from upstream" \
                      -m "${{ steps.sync.outputs.summary }}" \
                      -m "Automated by .github/workflows/sync-upstream-data.yml."
-          git push origin "HEAD:$BRANCH"
+          # The branch is already there when an earlier run pushed it but couldn't open the PR.
+          if [ -z "$(git ls-remote --heads origin "$BRANCH")" ]; then
+            git push origin "HEAD:$BRANCH"
+          fi
           gh pr create --base master --head "$BRANCH" \
             --title "data: sync Global data from upstream" \
             --body "Automated daily upstream data sync. Summary: ${{ steps.sync.outputs.summary }}
 
-          Merge to deploy to the Pages site. If the *GlobalSim coverage gate* step failed, a brand-new skill has no engine definition yet — supplement \`globalsim/skills-supplement.json\` first (docs/globalsim-upgrade.md)." \
-            || echo "PR already exists or gh failed — branch pushed: $BRANCH"
+          Merge to deploy to the Pages site. If the *GlobalSim coverage gate* step failed, a brand-new skill has no engine definition yet — supplement \`globalsim/skills-supplement.json\` first (docs/globalsim-upgrade.md)."
