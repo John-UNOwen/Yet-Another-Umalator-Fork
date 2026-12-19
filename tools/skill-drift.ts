@@ -1,14 +1,15 @@
 /**
  * Which Global-live skills in umalator-global/skill_data.json no longer match
- * docs/master.mdb, and which skills a career can learn on Global
- * (disable_singlemode = 0) are missing from it altogether.
+ * docs/master.mdb, and which skills an uma can have on Global (learnable
+ * ones, uniques and their inherited copies, awakening and evolved skills) are
+ * missing from it altogether.
  *
  * skill_data.json is a JP superset: the skills live on Global plus the ones
  * fast-forwarded from JP. Only the live ones (ids present in the mdb) are
  * compared. A drift report is the cue to merge: --fix rewrites each drifted
  * skill's rarity and alternatives from the mdb (the 1.2 patch applied), keeps its
  * other fields (tags, wisdomCheck) and leaves every JP-only entry alone. It also
- * adds each missing learnable skill, built from its mdb row (tags from tag_id,
+ * adds each missing skill, built from its mdb row (tags from tag_id,
  * wisdomCheck from activate_lot, which agree on every live skill).
  *
  * Reads the mdb with node:sqlite (Node 22.5 or later), so the sqlite3 CLI is
@@ -116,7 +117,7 @@ export interface DriftReport {
 	/** Live skills compared: ids in both skill_data.json and the mdb. */
 	checked: number;
 	drifted: { id: string; fields: string[]; rarity: number; alternatives: Alternative[] }[];
-	/** Skills a career can learn on Global (disable_singlemode = 0) that the file lacks. */
+	/** Skills an uma can have on Global that the file lacks. */
 	missing: { id: string; entry: Record<string, unknown> }[];
 }
 
@@ -131,16 +132,32 @@ function entryFromRow(row: any): Record<string, unknown> {
 	};
 }
 
+/**
+ * Whether an uma can have this skill on Global. disable_singlemode = 0 alone
+ * misses a new outfit's own skills: the mdb sets it to 1 on uniques (rarity 3 to
+ * 5), evolved skills (6), gold awakening skills and inherited uniques (9xxxxx).
+ */
+function obtainable(row: any, awakening: Set<number>): boolean {
+	const id = Number(row.id);
+	return Number(row.disable_singlemode) === 0
+		|| Number(row.rarity) >= 3
+		|| (id >= 900000 && id < 1000000)
+		|| awakening.has(id);
+}
+
 /** Compare the live skills of `skillData` against the mdb's skill_data table. */
 export function liveSkillDrift(db: any, skillData: Record<string, any>): DriftReport {
 	const rows = db.prepare('SELECT * FROM skill_data').all() as any[];
+	const awakening = new Set<number>((db.prepare(
+		'SELECT a.skill_id AS id FROM available_skill_set a JOIN card_data c ON c.available_skill_set_id = a.available_skill_set_id',
+	).all() as { id: number }[]).map(r => Number(r.id)));
 	const drifted: DriftReport['drifted'] = [];
 	const missing: DriftReport['missing'] = [];
 	let checked = 0;
 	for (const row of rows) {
 		const id = String(row.id);
 		if (!skillData[id]) {
-			if (Number(row.disable_singlemode) === 0) missing.push({ id, entry: entryFromRow(row) });
+			if (obtainable(row, awakening)) missing.push({ id, entry: entryFromRow(row) });
 			continue;
 		}
 		checked++;
@@ -197,7 +214,7 @@ export function formatDrift(report: DriftReport): string[] {
 		: [`  ${report.checked} Global-live skill(s) match master.mdb`];
 	if (missing.length) {
 		out.push(
-			`⚠️ [MISSING] ${missing.length} skill(s) a career can learn on Global are not in skill_data.json`,
+			`⚠️ [MISSING] ${missing.length} skill(s) an uma can have on Global are not in skill_data.json`,
 			`  (run with --fix to add them from master.mdb): ${missing.map(m => m.id).join(', ')}`,
 		);
 	}

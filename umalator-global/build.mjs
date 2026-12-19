@@ -260,7 +260,8 @@ generateEvolvedSkills();
 // Sync character/outfit names in umas.json from Global master.mdb.
 // Outfits/charas not yet in the Global DB keep their existing (JP) strings;
 // once they release on Global, the localized epithet replaces the JP one on
-// the next build. Pass --dry-run-umas to preview without writing.
+// the next build. An outfit in the Global DB that umas.json lacks is added from
+// its mdb rows. Pass --dry-run-umas to preview without writing.
 function syncUmaLocalizations() {
 	const masterDb = path.join(root, 'docs', 'master.mdb');
 	if (!fs.existsSync(masterDb)) {
@@ -303,6 +304,36 @@ function syncUmaLocalizations() {
 				}
 			}
 		}
+	}
+
+	// Playable outfits only: the DB also has seven-digit cards that aren't playable umas.
+	const cards = queryDb(masterDb,
+		`SELECT c.id, c.chara_id, c.default_rarity, c.running_style, c.available_skill_set_id AS skill_set,
+			r.proper_distance_short, r.proper_distance_mile, r.proper_distance_middle, r.proper_distance_long,
+			r.proper_running_style_nige, r.proper_running_style_senko, r.proper_running_style_sashi, r.proper_running_style_oikomi,
+			r.proper_ground_turf, r.proper_ground_dirt
+		 FROM card_data c JOIN card_rarity_data r ON r.card_id = c.id AND r.rarity = 5
+		 WHERE c.id BETWEEN 100000 AND 199999 ORDER BY c.id`);
+	const awakenings = queryDb(masterDb,
+		'SELECT available_skill_set_id AS skill_set, skill_id FROM available_skill_set ORDER BY need_rank, id');
+	for (const c of cards) {
+		const outfitId = String(c.id), charaId = String(c.chara_id);
+		if (umas[charaId]?.outfits?.[outfitId]) continue;
+		const epithet = epithets.get(outfitId), name = names.get(charaId);
+		if (!epithet || !name) continue;
+		umas[charaId] ??= { name: ['', name], outfits: {} };
+		umas[charaId].outfits[outfitId] = {
+			aptitudes: [
+				c.proper_distance_short, c.proper_distance_mile, c.proper_distance_middle, c.proper_distance_long,
+				c.proper_running_style_nige, c.proper_running_style_senko, c.proper_running_style_sashi, c.proper_running_style_oikomi,
+				c.proper_ground_turf, c.proper_ground_dirt,
+			].map(Number),
+			awakenings: awakenings.filter(a => a.skill_set === c.skill_set).map(a => String(a.skill_id)),
+			epithet,
+			rarity: Number(c.default_rarity),
+			strategy: Number(c.running_style),
+		};
+		changes.push(`${outfitId}: added ${name} ${epithet}`);
 	}
 
 	if (changes.length === 0) {
@@ -365,8 +396,10 @@ function syncSkillNames() {
 		const changes = [];
 		for (const id of inGame) {
 			if (upstreamNamed.has(id)) continue;
-			const off = official.get(id);
-			if (!off) continue;
+			const text = official.get(id);
+			if (!text) continue;
+			// The game names an inherited unique like the unique itself, so the two need telling apart.
+			const off = /^9\d{5}$/.test(id) ? `${text} (inherited)` : text;
 			const cur = skillnames[id];
 			if (cur === undefined && appSkills.has(id)) {
 				changes.push(`${id}: added "${off}"`);

@@ -2153,11 +2153,20 @@
 	"202532": [
 		"Graceful Gait"
 	],
+	"202541": [
+		"Vying for the Throne"
+	],
+	"202542": [
+		"Creeping Pressure"
+	],
 	"202551": [
 		"Divine Speed"
 	],
 	"202552": [
 		"High Speed"
+	],
+	"202561": [
+		"Sure Shot"
 	],
 	"202562": [
 		"Locked On"
@@ -2660,7 +2669,7 @@
 		"I'm Possible!"
 	],
 	"900431": [
-		"Ding Dong, Boo!"
+		"Ding Dong, Boo! (inherited)"
 	],
 	"900441": [
 		"Victory belongs to me—Strelitzia! ☆"
@@ -2696,7 +2705,7 @@
 		"I See Victory in My Future!"
 	],
 	"900571": [
-		"Lyrical Journey"
+		"Lyrical Journey (inherited)"
 	],
 	"900581": [
 		"I Never Goof Up!"
@@ -2723,7 +2732,7 @@
 		"Hands in the Air Like Ya Don't Care!"
 	],
 	"900661": [
-		"Turbo BLAST!"
+		"Turbo BLAST! (inherited)"
 	],
 	"900671": [
 		"Eternal Encompassing Shine"
@@ -2745,6 +2754,12 @@
 	],
 	"900781": [
 		"Sunny Breeze"
+	],
+	"900831": [
+		"Mission: Triumph (inherited)"
+	],
+	"900851": [
+		"Ever Supreme (inherited)"
 	],
 	"900871": [
 		"Silent Letter"
@@ -4259,7 +4274,7 @@
 		"Emergence of the Mile☆God"
 	],
 	"106601111": [
-		"1000% Output!"
+		"10000000% OUTPUT!"
 	],
 	"106601211": [
 		"Turbo's Leadin' the Charge!"

@@ -621,8 +621,9 @@ Global, plus ~850 fast-forwarded from JP. Two rules follow from that:
 compares every skill present in `docs/master.mdb` (rarity, precondition, condition, duration,
 duration scaling and effects with their scaling, the 1.2 patch applied) and prints
 `⚠️ [STALE DATA] N Global-live skill(s) no longer match master.mdb` plus each id and field.
-JP-only entries are never compared. It also reports `[MISSING]` for every skill a career can
-learn on Global (`disable_singlemode = 0` in the mdb) that the file lacks: Sun's Blessing
+JP-only entries are never compared. It also reports `[MISSING]` for every skill an uma can
+have on Global that the file lacks (`disable_singlemode = 0` in the mdb, plus uniques, inherited
+uniques, awakening and evolved skills, which the mdb marks 1): Sun's Blessing
 (210262) and Sea's Blessing (210272) went unnoticed that way until 2026-12-01, because every
 other check only looks at ids already in the file. `npm run check:skill-drift -- --fix` rewrites
 the drifted skills from the mdb, keeping their `tags` and `wisdomCheck`, the file's format and
@@ -647,7 +648,7 @@ npm run data:update -- --commit     # same, but commit to a data/game-<date>-<ha
 
 `tools/update-game-data.mjs` copies the game's mdb to `docs/master.mdb`, runs
 `check:skill-drift --fix`, rebuilds the engine supplement (`tools/globalsim-supplement.mjs`), runs
-`umalator-global/build.mjs` (not-in-game, the umas.json and skillnames.json names, the career files,
+`umalator-global/build.mjs` (not-in-game, new outfits in umas.json, the umas.json and skillnames.json names, the career files,
 evolved-skills.json) and the skill-drift and career-import tests. It does
 nothing when the mdb has not changed. It refuses a game mdb that lacks skill or card ids the
 current `docs/master.mdb` has, since that is an older client and would rewrite the data
