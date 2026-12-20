@@ -161,7 +161,9 @@ export async function scanScreen(engine: OcrEngine, image: Preprocessed, names: 
 	};
 	const skills: SkillRead[] = skillReads(skillLines(lines), names, {}, levelBeside, markerOnRow).map((s) => ({ ...s, box: s.box ? at(s.box, image.scale) : undefined }));
 	const head = header(lines);
-	const level = uniqueLevel(lines);
+	const shown = unscale(lines, image.scale);
+	// Both are in the screenshot's pixels, so the fallback compares a card chip and a skill row in one space.
+	const level = uniqueLevel(shown, skills);
 
 	return {
 		read: {
@@ -172,7 +174,7 @@ export async function scanScreen(engine: OcrEngine, image: Preprocessed, names: 
 			epithet: head.epithet ?? undefined,
 			uniqueLevel: level ?? undefined,
 		},
-		lines: unscale(lines, image.scale),
+		lines: shown,
 		scale: image.scale,
 		statNotes,
 	};

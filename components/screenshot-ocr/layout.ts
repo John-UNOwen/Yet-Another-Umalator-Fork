@@ -6,6 +6,7 @@ import { boxRight } from './contract';
 import type { Box, OcrLine } from './contract';
 import type { LetterProbe } from './aptitudes';
 import { levelOf } from './matcher';
+import type { SkillRead } from './matcher';
 
 export type AptitudeKey = 'turf' | 'dirt' | 'short' | 'mile' | 'medium' | 'long' | 'nige' | 'senkou' | 'sashi' | 'oikomi';
 
@@ -262,13 +263,20 @@ export function header(lines: readonly OcrLine[]): { epithet: string | null; nam
 }
 
 /**
- * The unique skill's level. The dialog prints it once, beside the unique skill's own name, and an
- * inherited skill has none, so a screen showing no level chip says nothing rather than zero.
+ * The unique skill's level. The game prints a level chip only on the unique skill's own row, so a read
+ * row that carries one and resolved to the character's own copy is the unique. With none, a chip at or
+ * below the first skill row's top stands in, which leaves support-card chips above the list out.
  */
-export function uniqueLevel(lines: readonly OcrLine[]): number | null {
+export function uniqueLevel(lines: readonly OcrLine[], skills: readonly SkillRead[]): number | null {
+	const own = skills.find((skill) => skill.level !== null && skill.match.ids.some((id) => id.startsWith('1')));
+	if (own) return own.level;
+	// The fallback needs rows and lines in one coordinate space to tell a list chip from a card chip above it.
+	const tops = skills.map((skill) => skill.box?.y).filter((y): y is number => y !== undefined);
+	if (!tops.length) return null;
+	const top = Math.min(...tops);
 	for (const line of lines) {
 		const level = levelOf(line.text);
-		if (level !== null) return level;
+		if (level !== null && line.box.y >= top) return level;
 	}
 	return null;
 }

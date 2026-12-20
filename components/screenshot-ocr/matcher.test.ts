@@ -122,6 +122,16 @@ test('the level badge is read even when the reader cannot spell it', (t) => {
 	t.end();
 });
 
+test('a support card level is not a skill level', (t) => {
+	t.equal(levelOf('Lvl 50'), null, 'a skill level stops at 6');
+	t.equal(levelOf('Lvl 40'), null, 'and every other card level is outside the range');
+	t.equal(levelOf('Lvl 7'), null, 'the top of the range is refused');
+	t.equal(levelOf('Lvl 0'), null, 'so is the bottom');
+	t.equal(levelOf('Lvl 5'), 5, 'a card chip misread as Lvl 5 still reads as a level, so position has to settle it');
+	t.notOk(hasLevel('Lvl 50'), 'a card chip is not a level that resolves the owned copy');
+	t.end();
+});
+
 test('the skills on a screen are the lines that answer to offered names', (t) => {
 	const lines = [
 		{ text: 'Triumphant Pulse', score: 0.96, box: { x: 179, y: 744, w: 200, h: 30 } },

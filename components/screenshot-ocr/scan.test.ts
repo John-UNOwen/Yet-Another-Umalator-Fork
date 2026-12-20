@@ -79,7 +79,7 @@ test('a digit reader that cannot read does not veto the number', async (t) => {
 });
 
 test('skills, epithet, name and unique level come through', async (t) => {
-	const names = [{ id: '200111', name: 'Head On ○' }, { id: '900111', name: 'Head On ○' }, { id: '100061', name: 'Triumphant Pulse' }];
+	const names = [{ id: '100111', name: 'Head On ○' }, { id: '900111', name: 'Head On ○' }, { id: '100061', name: 'Triumphant Pulse' }];
 	const lines = [
 		line('[Starlight Beat]', 100, 40, 200, 30),
 		line('Oguri Cap', 120, 76, 150, 28),
@@ -93,7 +93,7 @@ test('skills, epithet, name and unique level come through', async (t) => {
 	t.equal(scan.read.skills![1].level, 5);
 	t.equal(scan.read.epithet, '[Starlight Beat]');
 	t.equal(scan.read.name, 'Oguri Cap');
-	t.equal(scan.read.uniqueLevel, 4);
+	t.equal(scan.read.uniqueLevel, 4, 'the first row that resolved to the character’s own copy gives the unique level');
 	t.end();
 });
 
@@ -137,5 +137,50 @@ test('a title that names a skill is not read as one', async (t) => {
 	const scan = await scanScreen(fakeEngine([line('Early Lead', 500, 100, 150), ...STAT_ROWS, line('Divine Speed', 288, 700, 170)]), image(), names);
 	t.deepEqual(scan.read.skills!.map((s) => s.match.id), ['202551'], 'only the row under the stats');
 	t.equal(scan.read.stats.Speed, 1321, 'and that row is not the Speed label');
+	t.end();
+});
+
+/** The names on Kitasan Black's digitan.fans card: the unique's two copies and one more skill. */
+const KITASAN_NAMES = [
+	{ id: '110681', name: 'Bring on the Banquet!' },
+	{ id: '910681', name: 'Bring on the Banquet!' },
+	{ id: '900201', name: 'Angling and Scheming' },
+];
+
+test('a support card Lvl 50 above the skills is not the unique level', async (t) => {
+	const lines = [
+		line('Lvl 50', 545, 975, 134, 27),
+		line('Lvl 40', 262, 977, 85, 25),
+		line('Bring on the Banquet!', 119, 1126, 277, 34),
+		line('Lvl 4', 433, 1126, 84, 34),
+		line('Angling and Scheming', 624, 1126, 280, 34),
+	];
+	const scan = await scanScreen(fakeEngine(lines), image(), KITASAN_NAMES);
+	t.equal(scan.read.skills!.find((s) => s.text === 'Bring on the Banquet!')!.match.id, '110681', 'the chip on the unique row resolves it to the character’s own copy');
+	t.equal(scan.read.uniqueLevel, 4, 'the Lvl 50 card chips above the list never become the unique level');
+	t.end();
+});
+
+test('a card chip misread as Lvl 5 above the skills is not the unique level', async (t) => {
+	const lines = [
+		line('Lvl 5', 545, 975, 134, 27),
+		line('Bring on the Banquet!', 119, 1126, 277, 34),
+		line('Angling and Scheming', 624, 1126, 280, 34),
+	];
+	const scan = await scanScreen(fakeEngine(lines), image(), KITASAN_NAMES);
+	t.equal(scan.read.skills!.find((s) => s.text === 'Bring on the Banquet!')!.level, null, 'the unique row shows no level of its own');
+	t.equal(scan.read.uniqueLevel, undefined, 'the Lvl 5 card chip sits above the first skill row, so it is left out');
+	t.end();
+});
+
+test('a card chip above the list stays out when the engine worked on a scaled image', async (t) => {
+	const lines = [
+		line('Lvl 5', 200, 200, 100, 20),
+		line('Bring on the Banquet!', 100, 300, 200, 20),
+		line('Lv| 4', 100, 360, 80, 20),
+	];
+	const scan = await scanScreen(fakeEngine(lines), image(2), KITASAN_NAMES.slice(0, 2));
+	t.equal(scan.read.skills![0].level, null, 'the chip below the row is not attached to it');
+	t.equal(scan.read.uniqueLevel, 4, 'the fallback compares the chip and the first skill row in the screenshot’s pixels');
 	t.end();
 });

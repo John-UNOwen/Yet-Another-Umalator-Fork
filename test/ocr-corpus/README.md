@@ -22,8 +22,12 @@ its image.
 | `oguri-cap-starlight-beat.png` | 21 of 21 | Details dialog, skills tab, top of the list |
 | `taiki-shuttle-bubblegum.png` | 17 of 17 | Details dialog, skills tab, inside the dialog |
 
-`silence-suzuka-innocent-silence-digitan` is a sixth fixture with no image in the repo: a 1056 px wide card
-drawn by digitan.fans, 18 of 18 rows. The counts and timings below are for the five captures.
+`silence-suzuka-innocent-silence-digitan` and `kitasan-black-cranes-ambition-digitan` are two fixtures
+with no image in the repo: 1056 px wide cards drawn by digitan.fans, 18 of 18 and 20 of 20 rows. The
+kitasan card prints `Lvl 50` and `Lvl 40` chips on six support cards above its skills, and the unique
+skill `Bring on the Banquet!` carries `Lvl 4`. The reader read `[Crane's Ambition]` as
+`[Crane's Ambitionl`, losing the closing bracket. The counts and timings below are for the five
+captures with images in the repo.
 
 Naming is `<character>-<outfit epithet>[-<device or rank>]`. Two files of the same horse differ by rank or
 scroll position, never by crop.

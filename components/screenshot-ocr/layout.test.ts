@@ -7,6 +7,7 @@
 import test from 'tape';
 import { APTITUDE_WORDS, aptitudeCells, cellBox, header, letterProbes, levelBeside, markerBeside, skillLines, statColumns, statNumberLine, uniqueLevel } from './layout';
 import type { OcrLine } from './contract';
+import type { SkillRead } from './matcher';
 
 const line = (text: string, x: number, y: number, w: number, h = 24, score = 0.99): OcrLine => ({ text, score, box: { x, y, w, h } });
 
@@ -155,9 +156,44 @@ test('the header names the outfit by its epithet and the name under it', (t) => 
 	t.end();
 });
 
+/** A read skill row with a settled match: the own copy (1xxxxx) unless a test asks for the inherited one. */
+const skillRow = (level: number | null, box: OcrLine['box'], own = true): SkillRead => {
+	const id = own ? '110681' : '910681';
+	return { text: 'Bring on the Banquet!', name: 'Bring on the Banquet!', match: { id, ids: [id], name: 'Bring on the Banquet!', score: 1, margin: 0.5, trims: 0 }, level, box };
+};
+
 test('the unique level is read once and its absence is silence', (t) => {
-	t.equal(uniqueLevel([line('Right-Handed O', 580, 832, 220, 30), line('Lv| 3', 406, 889, 60, 26)]), 3);
-	t.equal(uniqueLevel([line('Right-Handed O', 580, 832, 220, 30)]), null, 'a screen scrolled past the unique skill says nothing');
+	const row = line('Right-Handed O', 580, 832, 220, 30);
+	const chip = line('Lv| 3', 406, 889, 60, 26);
+	t.equal(uniqueLevel([row, chip], [skillRow(null, row.box)]), 3, 'a chip the reader left off its row still counts once it sits in the skill list');
+	t.equal(uniqueLevel([row], [skillRow(null, row.box)]), null, 'a screen scrolled past the unique skill says nothing');
+	t.equal(uniqueLevel([row, chip], []), null, 'with no skill rows read, a chip is not placed in the list and says nothing');
+	t.end();
+});
+
+test('a support card Lvl 50 above the skill list is not the unique level', (t) => {
+	const name = line('Bring on the Banquet!', 119, 1126, 277, 34);
+	const card = line('Lvl 50', 545, 975, 134, 27);
+	const chip = line('Lvl 4', 433, 1126, 84, 34);
+	t.equal(uniqueLevel([card, name, chip], [skillRow(4, name.box)]), 4, 'the unique row carries its own level, so the card chip above it never answers');
+	t.equal(uniqueLevel([card, name], [skillRow(null, name.box)]), null, 'with no level on the row, a Lvl 50 above the list is not a skill level');
+	t.end();
+});
+
+test('a card chip misread as Lvl 5 above the skill list is not the unique level', (t) => {
+	const name = line('Bring on the Banquet!', 119, 1126, 277, 34);
+	const card = line('Lvl 5', 545, 975, 134, 27);
+	const chip = line('Lv| 4', 433, 1126, 84, 34);
+	t.equal(uniqueLevel([card, name], [skillRow(null, name.box)]), null, 'the misread card chip sits above the first skill row, so the fallback leaves it out');
+	t.equal(uniqueLevel([card, name, chip], [skillRow(null, name.box)]), 4, 'a real chip at the first skill row still stands in');
+	t.end();
+});
+
+test('only a row that resolved to the character’s own copy gives the unique level', (t) => {
+	const inherited = skillRow(5, { x: 100, y: 800, w: 200, h: 26 }, false);
+	const own = skillRow(4, { x: 100, y: 900, w: 200, h: 26 });
+	t.equal(uniqueLevel([], [inherited]), null, 'a level on the inherited row is not the unique level');
+	t.equal(uniqueLevel([], [inherited, own]), 4, 'the row that resolved to the own copy is the one used');
 	t.end();
 });
 

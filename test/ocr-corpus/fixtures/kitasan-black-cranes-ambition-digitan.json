@@ -1,0 +1,502 @@
+{
+	"name": "kitasan-black-cranes-ambition-digitan",
+	"scale": 1,
+	"read": {
+		"stats": {
+			"Speed": 1381,
+			"Stamina": 818,
+			"Power": 1209,
+			"Guts": 788,
+			"Wit": 1228
+		},
+		"aptitudes": {
+			"turf": "A",
+			"dirt": "G",
+			"short": "E",
+			"mile": "C",
+			"medium": "S",
+			"long": "A",
+			"nige": "A",
+			"senkou": "B",
+			"sashi": "C",
+			"oikomi": "G"
+		},
+		"skills": [
+			{
+				"text": "Angling and Scheming",
+				"name": "Angling and Scheming",
+				"match": {
+					"id": "900201",
+					"ids": [
+						"900201"
+					],
+					"name": "Angling and Scheming",
+					"score": 1,
+					"margin": 0.5217391304347826,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 624,
+					"y": 1125.9244791666667,
+					"w": 284,
+					"h": 39.1015625
+				}
+			},
+			{
+				"text": "Bring on the Banquet!",
+				"name": "Bring on the Banquet!",
+				"match": {
+					"id": "110681",
+					"ids": [
+						"110681"
+					],
+					"name": "Bring on the Banquet!",
+					"score": 1,
+					"margin": 0.3157142857142857,
+					"trims": 0
+				},
+				"level": 4,
+				"box": {
+					"x": 119,
+					"y": 1126.9270833333335,
+					"w": 277,
+					"h": 34.08854166666667
+				}
+			},
+			{
+				"text": "Right-Handed O",
+				"name": "Right-Handed ◎",
+				"match": {
+					"id": "200012",
+					"ids": [
+						"200012"
+					],
+					"name": "Right-Handed ◎",
+					"score": 1,
+					"margin": 0.25,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 118,
+					"y": 1237.2135416666667,
+					"w": 215,
+					"h": 37.09635416666667
+				}
+			},
+			{
+				"text": "Firm Course Menace",
+				"name": "Firm Course Menace",
+				"match": {
+					"id": "200154",
+					"ids": [
+						"200154"
+					],
+					"name": "Firm Course Menace",
+					"score": 1,
+					"margin": 0.3633333333333333,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 625,
+					"y": 1238.2161458333335,
+					"w": 259,
+					"h": 35.091145833333336
+				}
+			},
+			{
+				"text": "Straightaway Adept",
+				"name": "Straightaway Adept",
+				"match": {
+					"id": "200362",
+					"ids": [
+						"200362"
+					],
+					"name": "Straightaway Adept",
+					"score": 1,
+					"margin": 0.23529411764705888,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 623,
+					"y": 1349.5052083333335,
+					"w": 255,
+					"h": 37.09635416666667
+				}
+			},
+			{
+				"text": "Spring Runner O",
+				"name": "Spring Runner ◎",
+				"match": {
+					"id": "200172",
+					"ids": [
+						"200172"
+					],
+					"name": "Spring Runner ◎",
+					"score": 1,
+					"margin": 0.3633333333333333,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 117,
+					"y": 1349.5052083333335,
+					"w": 212,
+					"h": 37.09635416666667
+				}
+			},
+			{
+				"text": "Introducing the Victor!",
+				"name": "Introducing the Victor!",
+				"match": {
+					"id": "106802211",
+					"ids": [
+						"106802211"
+					],
+					"name": "Introducing the Victor!",
+					"score": 1,
+					"margin": 0.31034482758620685,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 623,
+					"y": 1461.796875,
+					"w": 286,
+					"h": 36.09375
+				}
+			},
+			{
+				"text": "Ramp Up",
+				"name": "Ramp Up",
+				"match": {
+					"id": "200462",
+					"ids": [
+						"200462"
+					],
+					"name": "Ramp Up",
+					"score": 1,
+					"margin": 0.5,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 117,
+					"y": 1462.7994791666667,
+					"w": 120,
+					"h": 37.09635416666667
+				}
+			},
+			{
+				"text": "Leap Ahead to the Future",
+				"name": "Leap Ahead to the Future",
+				"match": {
+					"id": "106802111",
+					"ids": [
+						"106802111"
+					],
+					"name": "Leap Ahead to the Future",
+					"score": 1,
+					"margin": 0.31034482758620685,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 118,
+					"y": 1559.0494791666667,
+					"w": 239,
+					"h": 64.16666666666674
+				}
+			},
+			{
+				"text": "Killer Tunes",
+				"name": "Killer Tunes",
+				"match": {
+					"id": "200721",
+					"ids": [
+						"200721"
+					],
+					"name": "Killer Tunes",
+					"score": 1,
+					"margin": 0.5,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 625,
+					"y": 1574.0885416666667,
+					"w": 154,
+					"h": 35.091145833333336
+				}
+			},
+			{
+				"text": "Medium Straightaways ©",
+				"name": "Medium Straightaways ◎",
+				"match": {
+					"id": "201101",
+					"ids": [
+						"201101"
+					],
+					"name": "Medium Straightaways ◎",
+					"score": 1,
+					"margin": 0.21052631578947367,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 118,
+					"y": 1671.3411458333335,
+					"w": 203,
+					"h": 66.171875
+				}
+			},
+			{
+				"text": "Front Runner Straightaways",
+				"name": "Front Runner Straightaways ◎",
+				"match": {
+					"id": "201241",
+					"ids": [
+						"201241"
+					],
+					"name": "Front Runner Straightaways ◎",
+					"score": 1,
+					"margin": 0.29315789473684206,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 624,
+					"y": 1672.3437500000002,
+					"w": 183,
+					"h": 65.16927083333326
+				}
+			},
+			{
+				"text": "Front Runner Savvy",
+				"name": "Front Runner Savvy ◎",
+				"match": {
+					"id": "201522",
+					"ids": [
+						"201522"
+					],
+					"name": "Front Runner Savvy ◎",
+					"score": 1,
+					"margin": 0.3633333333333333,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 624,
+					"y": 1798.6718750000002,
+					"w": 246,
+					"h": 35.091145833333336
+				}
+			},
+			{
+				"text": "Top Runner",
+				"name": "Top Runner",
+				"match": {
+					"id": "201271",
+					"ids": [
+						"201271"
+					],
+					"name": "Top Runner",
+					"score": 1,
+					"margin": 0.4,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 118,
+					"y": 1799.6744791666667,
+					"w": 152,
+					"h": 34.08854166666667
+				}
+			},
+			{
+				"text": "Groundwork",
+				"name": "Groundwork",
+				"match": {
+					"id": "201601",
+					"ids": [
+						"201601"
+					],
+					"name": "Groundwork",
+					"score": 1,
+					"margin": 0.6,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 120,
+					"y": 1909.9609375000002,
+					"w": 157,
+					"h": 34.08854166666667
+				}
+			},
+			{
+				"text": "Tail Held High",
+				"name": "Tail Held High",
+				"match": {
+					"id": "201611",
+					"ids": [
+						"201611"
+					],
+					"name": "Tail Held High",
+					"score": 1,
+					"margin": 0.4915384615384616,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 626,
+					"y": 1909.9609375000002,
+					"w": 187,
+					"h": 36.09375
+				}
+			},
+			{
+				"text": "Superb Gait",
+				"name": "Superb Gait",
+				"match": {
+					"id": "202531",
+					"ids": [
+						"202531"
+					],
+					"name": "Superb Gait",
+					"score": 1,
+					"margin": 0.4,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 622,
+					"y": 2021.2500000000002,
+					"w": 160,
+					"h": 37.09635416666667
+				}
+			},
+			{
+				"text": "Playtime's Over!",
+				"name": "Playtime's Over!",
+				"match": {
+					"id": "201661",
+					"ids": [
+						"201661"
+					],
+					"name": "Playtime's Over!",
+					"score": 1,
+					"margin": 0.5333333333333333,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 119,
+					"y": 2023.2552083333335,
+					"w": 206,
+					"h": 34.08854166666667
+				}
+			},
+			{
+				"text": "Divine Speed",
+				"name": "Divine Speed",
+				"match": {
+					"id": "202551",
+					"ids": [
+						"202551"
+					],
+					"name": "Divine Speed",
+					"score": 1,
+					"margin": 0.4545454545454546,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 119,
+					"y": 2133.541666666667,
+					"w": 171,
+					"h": 35.091145833333336
+				}
+			},
+			{
+				"text": "Racing Spirit: Stamina",
+				"name": "Racing Spirit: Stamina",
+				"match": {
+					"id": "210101",
+					"ids": [
+						"210101"
+					],
+					"name": "Racing Spirit: Stamina",
+					"score": 1,
+					"margin": 0.22999999999999998,
+					"trims": 0
+				},
+				"level": null,
+				"box": {
+					"x": 624,
+					"y": 2135.546875,
+					"w": 277,
+					"h": 33.0859375
+				}
+			}
+		],
+		"name": "Kitasan Black",
+		"epithet": "[Crane's Ambitionl",
+		"uniqueLevel": 4
+	},
+	"statNotes": [
+		{
+			"stat": "Speed",
+			"text": "1381",
+			"masked": [
+				"1381",
+				"1381",
+				"1381"
+			],
+			"agreed": true
+		},
+		{
+			"stat": "Stamina",
+			"text": "818",
+			"masked": [
+				"1818",
+				"1818",
+				"1818"
+			],
+			"agreed": true
+		},
+		{
+			"stat": "Power",
+			"text": "1209",
+			"masked": [
+				"1209",
+				"1209",
+				"1209"
+			],
+			"agreed": true
+		},
+		{
+			"stat": "Guts",
+			"text": "788",
+			"masked": [
+				"178",
+				"178",
+				"1781"
+			],
+			"agreed": false
+		},
+		{
+			"stat": "Wit",
+			"text": "UE 1228",
+			"masked": [
+				"03128",
+				"128128",
+				"128128"
+			],
+			"agreed": false
+		}
+	]
+}

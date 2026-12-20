@@ -86,7 +86,10 @@ export function splitMarker(name: string): { base: string; marker: '○' | '◎'
 export function levelOf(line: string): number | null {
 	const text = line.toLowerCase().replace(/[|!¡]/g, 'l');
 	const m = text.match(/(?:^|\s)(?:lvl|level|lgl|lva)\s*\.?\s*(\d{1,2})(?!\d)/);
-	return m ? +m[1] : null;
+	if (!m) return null;
+	const level = +m[1];
+	// A skill level is 1 to 6, so a support card's "Lvl 50" is not one.
+	return level >= 1 && level <= 6 ? level : null;
 }
 
 /** The game prints a level after a skill the character owns outright, and nothing after an inherited one. */

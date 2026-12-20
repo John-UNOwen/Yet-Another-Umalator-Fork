@@ -72,6 +72,14 @@ const HAND: Record<string, Hand> = {
 		epithet: '[Innocent Silence]', name: 'Silence Suzuka', uniqueLevel: 3,
 		skills: ['The View from the Lead Is Mine!', 'Red Shift/LP1211-M', 'Angling and Scheming', 'Runaway', 'Right-Handed', 'Firm Course Menace', 'Fully Focused', 'Early Lead', 'Otherworldly Front-Runner', 'Productive Plan', 'Mile Straightaways', 'Shifting Gears', 'Front Runner Straightaways', 'Front Runner Corners', 'Groundwork', 'Superb Gait', 'Divine Speed', 'Racing Spirit: Stamina'],
 	},
+	// Another digitan.fans card. The reader lost the closing bracket of "[Crane's Ambition]" and drew it as
+	// an `l`. Six support-card chips sit above the skills, and the unique row's Lvl 4 chip is the level.
+	'kitasan-black-cranes-ambition-digitan': {
+		stats: [1381, 818, 1209, 788, 1228],
+		aptitudes: { turf: 'A', dirt: 'G', short: 'E', mile: 'C', medium: 'S', long: 'A', nige: 'A', senkou: 'B', sashi: 'C', oikomi: 'G' },
+		epithet: "[Crane's Ambitionl", name: 'Kitasan Black', uniqueLevel: 4,
+		skills: ['Bring on the Banquet!', 'Angling and Scheming', 'Right-Handed', 'Firm Course Menace', 'Spring Runner', 'Straightaway Adept', 'Ramp Up', 'Introducing the Victor!', 'Leap Ahead to the Future', 'Killer Tunes', 'Medium Straightaways', 'Front Runner Straightaways', 'Top Runner', 'Front Runner Savvy', 'Groundwork', 'Tail Held High', 'Playtime\'s Over!', 'Superb Gait', 'Divine Speed', 'Racing Spirit: Stamina'],
+	},
 };
 
 // The hand-written lists name each skill as a person reads it, without the tier marker the screen prints after
@@ -118,6 +126,7 @@ test('a level chip tells the character own unique from the inherited copy', (t) 
 	t.ok(owns('oguri-cap-starlight-beat', '100061') && !owns('oguri-cap-starlight-beat', '900061'), 'oguri takes Triumphant Pulse 100061 from its Lvl 5 chip');
 	t.ok(owns('grass-wonder-stone-piercing-blue', '900061') && !owns('grass-wonder-stone-piercing-blue', '100061'), 'grass wonder shows the inherited Triumphant Pulse in its inheritance slot, so it takes 900061');
 	t.ok(owns('taiki-shuttle-bubblegum', '110101') && !owns('taiki-shuttle-bubblegum', '910101'), 'taiki takes Joyful Voyage! 110101 from its Lvl 3 chip');
+	t.ok(owns('kitasan-black-cranes-ambition-digitan', '110681') && !owns('kitasan-black-cranes-ambition-digitan', '910681'), 'kitasan takes Bring on the Banquet! 110681 from its Lvl 4 chip');
 	t.ok(owns('grass-wonder-stone-piercing-blue', '100111'), 'grass wonder takes its own Where There\'s a Will, There\'s a Way 100111');
 	t.ok(owns('narita-taishin-nevertheless', '100501'), 'narita taishin takes Nemesis 100501');
 	t.ok(owns('copano-rickey-eightfold-fortune', '100981'), 'copano rickey takes Luck Runs My Way 100981');
