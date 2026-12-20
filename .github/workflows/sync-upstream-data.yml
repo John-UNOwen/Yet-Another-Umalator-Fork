@@ -1,14 +1,12 @@
 name: Sync upstream Global data
 
-# Hands-off pull, human merge. alpha123 pushes Global game data constantly; this
-# pulls it in, verifies it builds and passes the engine tests, then opens a PULL
-# REQUEST against master (the fork's Pages deploy branch) — no direct commits to
-# any branch. The rules that make a blind merge unsafe are enforced inside
-# tools/sync-upstream-data.mjs, which aborts without writing if any guard trips;
-# a tripped guard fails the run loudly instead of opening a PR. Merging the PR is
-# what deploys the data to the live Pages site (pages.yml), and the coverage gate
-# below shows there whether a brand-new skill needs a GlobalSim supplement entry
-# before merge (docs/globalsim-upgrade.md).
+# Pulls alpha123's Global game data every day. Data that passes the whole CI suite
+# is committed to master and deployed with no review. Data that fails it goes to a
+# pull request instead, and the live site stays as it is.
+#
+# The rules that make a blind merge unsafe are enforced inside
+# tools/sync-upstream-data.mjs, which aborts without a commit if any guard trips.
+# tools/sync-upstream-publish.sh decides what is proposed, committed or held back.
 
 on:
   schedule:
@@ -20,23 +18,30 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
   sync:
+    name: Pull and propose
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
+    outputs:
+      sha: ${{ steps.propose.outputs.sha }}
+      summary: ${{ steps.sync.outputs.summary }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: master
-          # need real history so the script's git operations work
+          # the publish script searches master's history for data that was undone
           fetch-depth: 0
           submodules: recursive   # build.mjs builds the skill table from vendor/GlobalSim data
 
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
 
       - name: Pull upstream data
         id: sync
@@ -44,65 +49,56 @@ jobs:
           node tools/sync-upstream-data.mjs
           if [ -f .sync-summary.txt ]; then
             echo "summary=$(cat .sync-summary.txt)" >> "$GITHUB_OUTPUT"
-            echo "changed=yes" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=no" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Verify the result actually builds
-        if: steps.sync.outputs.changed == 'yes'
+      # Applies master.mdb's names and regenerates not-in-game.json, which are part of the commit.
+      - name: Regenerate the data files
+        if: steps.sync.outputs.summary != ''
         run: |
           npm ci --no-audit --no-fund
-          cd umalator-global && node build.mjs
-          cd v2 && npx vite build
+          npm run build:global
 
-      - name: Run engine tests
-        if: steps.sync.outputs.changed == 'yes'
-        run: cd uma-skill-tools && npm ci --no-audit --no-fund && npm test
-
-      - name: GlobalSim coverage gate (informational for the PR)
-        if: steps.sync.outputs.changed == 'yes'
-        continue-on-error: true
-        run: |
-          # New in-game skills without engine definitions fail this gate: that is the
-          # signal to supplement globalsim/skills-supplement.json before merging.
-          node tools/globalsim-coverage.mjs --write
-
-      - name: Commit + open PR against master
-        if: steps.sync.outputs.changed == 'yes'
+      - name: Push the proposed commit
+        id: propose
+        if: steps.sync.outputs.summary != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          rm -f .sync-summary.txt globalsim/coverage-report.md   # report refresh is not part of the sync PR
-          git config user.name  'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          # data only. bundles are rebuilt by Pages; never commit build output here.
-          git add umalator-global/skill_data.json \
-                  umalator-global/skillnames.json \
-                  umalator-global/course_data.json \
-                  umalator-global/tracknames.json \
-                  umalator-global/global-live-skills.json \
-                  umalator-global/not-in-game.json
-          if git diff --cached --quiet; then
-            echo "nothing staged after all"; exit 0
-          fi
-          # Named after the change itself, so a daily run doesn't open a second PR
-          # for data that is already proposed, or that was closed unmerged.
-          BRANCH="sync/upstream-data-$(git diff --cached | git hash-object --stdin | cut -c1-12)"
-          PR=$(gh pr list --state all --head "$BRANCH" --json url --jq '.[0].url // empty')
-          if [ -n "$PR" ]; then
-            echo "already proposed: $PR"; exit 0
-          fi
-          git checkout -b "$BRANCH"
-          git commit -m "data: sync Global data from upstream" \
-                     -m "${{ steps.sync.outputs.summary }}" \
-                     -m "Automated by .github/workflows/sync-upstream-data.yml."
-          # The branch is already there when an earlier run pushed it but couldn't open the PR.
-          if [ -z "$(git ls-remote --heads origin "$BRANCH")" ]; then
-            git push origin "HEAD:$BRANCH"
-          fi
-          gh pr create --base master --head "$BRANCH" \
-            --title "data: sync Global data from upstream" \
-            --body "Automated daily upstream data sync. Summary: ${{ steps.sync.outputs.summary }}
+          SUMMARY: ${{ steps.sync.outputs.summary }}
+        run: bash tools/sync-upstream-publish.sh propose
 
-          Merge to deploy to the Pages site. If the *GlobalSim coverage gate* step failed, a brand-new skill has no engine definition yet — supplement \`globalsim/skills-supplement.json\` first (docs/globalsim-upgrade.md)."
+  ci:
+    name: CI
+    needs: sync
+    if: needs.sync.outputs.sha != ''
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.sync.outputs.sha }}
+
+  publish:
+    name: Commit to master, or open a pull request
+    needs: [sync, ci]
+    # A cancelled run is neither a pass nor a failure, so it publishes nothing.
+    if: ${{ !cancelled() && (needs.ci.result == 'success' || needs.ci.result == 'failure') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write   # starts the Pages deploy
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: ${{ needs.sync.outputs.sha }}
+      SUMMARY: ${{ needs.sync.outputs.summary }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.sync.outputs.sha }}
+          fetch-depth: 0
+
+      - name: Commit to master and deploy
+        if: needs.ci.result == 'success'
+        run: bash tools/sync-upstream-publish.sh accept "$SHA"
+
+      - name: Open or update the pull request
+        if: needs.ci.result == 'failure'
+        run: bash tools/sync-upstream-publish.sh reject "$SHA"

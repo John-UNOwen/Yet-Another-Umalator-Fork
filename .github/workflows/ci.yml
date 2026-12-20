@@ -18,7 +18,7 @@ name: CI
 #                 the lane plan, skill drift against docs/master.mdb, the
 #                 mechanics explorer and base-path.
 #                 Not run anywhere yet: test:optimizer:slow (about an hour),
-#                 test:roster, and uma-skill-tools' own npm test.
+#                 test:roster.
 #   ocr         : the screenshot parser suites, plus a check that every
 #                 published ocr/ file matches ocr/MANIFEST.json.
 #
@@ -34,6 +34,12 @@ on:
     branches: [master, dev]
   pull_request:
   workflow_dispatch: {}
+  # sync-upstream-data.yml tests its proposed commit here before it reaches master.
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -49,6 +55,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.ref }}
           submodules: recursive   # vendor/GlobalSim is a pinned submodule
 
       - name: Cache cargo
@@ -84,6 +91,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.ref }}
           submodules: recursive
 
       - uses: actions/setup-node@v4
@@ -226,6 +234,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.ref }}
           submodules: recursive   # the skill tables are built from vendor/GlobalSim data
 
       - uses: actions/setup-node@v4
@@ -282,6 +291,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.ref }}
           submodules: recursive   # skill-data fields compares against vendor/GlobalSim data
 
       - uses: actions/setup-node@v4
@@ -322,11 +332,22 @@ jobs:
       - name: base path
         run: npm run test:base-path
 
+      - name: daily data sync
+        run: bash tools/sync-upstream-publish.test.sh
+
+      - name: uma-skill-tools
+        working-directory: uma-skill-tools
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+
   ocr:
     name: screenshot OCR suites and asset check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       - uses: actions/setup-node@v4
         with:

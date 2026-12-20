@@ -972,11 +972,17 @@ The old v1 scheme (hand-edited `?v=YYYYMMDD[x]` version queries on `bundle.js`,
 
 `ci.yml` runs on push and pull request: the engine's own `cargo test`, the wasm-vs-native byte
 parity check on the PGO wasm build, the GlobalSim suites (compact-record parity and the full-spurt judge included),
-`test:optimizer`, and the career import, skill hints, team presets, lane plan, skill drift, mechanics and base-path suites.
-It does not run `test:optimizer:slow` or `test:roster`. `uma-skill-tools`' own `npm test` runs in
-`sync-upstream-data.yml`, not here.
-`sync-upstream-data.yml` runs daily, pulls the upstream
-game data, and opens a PR against `master`. Merging is what deploys it.
+`test:optimizer`, and the career import, skill hints, team presets, lane plan, skill drift, mechanics, base-path,
+data sync and `uma-skill-tools` suites. It does not run `test:optimizer:slow` or `test:roster`.
+
+`sync-upstream-data.yml` runs daily and pulls the upstream game data. It pushes the result to the
+`sync/upstream-data` branch and calls `ci.yml` on that commit. If every job passes, the commit goes
+straight to `master` and the job starts the Pages deploy, with no review. If one fails, it opens a pull
+request, or refreshes the open one, and `master` stays as it is. Each data commit carries a
+`Sync-Data: <id>` line naming its content, so the same data isn't applied again after its commit is
+reverted or its pull request closed. Data that differs in any other value counts as new. The job leaves
+the branch alone while its last commit is someone else's. The logic is in
+`tools/sync-upstream-publish.sh`, tested by `tools/sync-upstream-publish.test.sh`.
 
 `build-all.sh`, `_redirects` and `functions/` are upstream Cloudflare Pages machinery. GitHub
 Pages ignores all three, and the Pages workflow never calls `build-all.sh`.

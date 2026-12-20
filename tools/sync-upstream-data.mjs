@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Pull alpha123's Global game data into our repo. Designed to run unattended
- * (.github/workflows/sync-upstream-data.yml) and commit on its own.
+ * (.github/workflows/sync-upstream-data.yml), which commits what passes CI to master.
  *
  * The safety lives here, not in a review step. Three rules were learned the hard way
  * and are enforced as code, with guards that abort the whole run rather than commit
@@ -29,6 +29,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 const G = join(REPO, 'umalator-global');
@@ -152,9 +153,9 @@ const upSkills = up('skill_data.json');
 	const upNames = up('skillnames.json');
 	const before = Object.keys(names).length;
 	const mdb = existsSync(MDB)
-		? new Map(sh('sqlite3', ['-separator', '\t', MDB,
-				'SELECT "index", text FROM text_data WHERE category=47;']).trim().split('\n')
-				.map(l => { const i = l.indexOf('\t'); return [l.slice(0, i), l.slice(i + 1)]; }))
+		? new Map(new DatabaseSync(MDB, {readOnly: true})
+				.prepare('SELECT "index" AS id, text FROM text_data WHERE category=47').all()
+				.map(r => [String(r.id), r.text]))
 		: new Map();
 	if (!mdb.size) console.log('  skillnames: master.mdb absent, upstream only');
 

@@ -149,7 +149,7 @@ docs/globalsim-upgrade.md          engine upgrade runbook
 ## Deployment and data flow
 
 - `pages.yml` builds the wasm, the app and the runtime assets, then deploys to GitHub Pages on every push to master.
-- `sync-upstream-data.yml` runs daily, pulls alpha123's Global game data, verifies the build, and opens a pull request against master. Merging is what deploys new data. If a brand-new skill has no engine definition yet, the coverage gate step fails on the PR. `docs/globalsim-upgrade.md` describes adding a supplement entry.
+- `sync-upstream-data.yml` runs daily, pulls alpha123's Global game data, and runs the whole CI suite on the result. Data that passes is committed to master and deployed. Data that fails goes to a pull request instead, for example when a brand-new skill has no engine definition yet. `docs/globalsim-upgrade.md` describes adding a supplement entry.
 - Engine version bumps follow the same runbook: bump the submodule, re-copy the request profile, rerun parity and coverage, update the version label.
 
 ## Credits
