@@ -16,9 +16,10 @@ import skillmeta from '../../skill_meta.json';
 import careerUnbuyable from '../career-unbuyable.json';
 import careerCardSkills from '../career-card-skills.json';
 import {
-	isCareerDump, isUmadumpCareer, isUmadumpManifest, convertCareerDump,
+	isCareerDump, isUmadumpCareer, isUmadumpManifest, convertCareerDump, mergeCareerUma,
 	CAREER_DUMP_KIND, UMADUMP_ARCHIVE_TYPE,
 } from './career-import';
+import { defaultUmaState } from './uma-state';
 
 /** A real outfit so the outfit-lookup warning stays quiet in the base fixture. */
 const OUTFIT = '101002';
@@ -529,7 +530,7 @@ test('a snapshot hint tier covers every skill of that group and rarity', (t) => 
 	const cleared = convertCareerDump(snapshot({
 		skill_tips_array: [{ group_id: 20033, rarity: 2, level: 0 }],
 	}))!;
-	t.equal(cleared.hints.get(TIER_GOLD), 0, 'a tier reported unhinted clears a level left by an earlier import');
+	t.notOk(cleared.hints.has(TIER_GOLD), 'a tier reported unhinted records nothing');
 	t.end();
 });
 
@@ -605,8 +606,19 @@ test('the summary counts hint levels that carry one', (t) => {
 	t.ok(one.summary.includes('1 hint level') && !one.summary.includes('1 hint levels'), `singular: ${one.summary}`);
 
 	const none = convertCareerDump(snapshot({ skill_tips_array: [{ group_id: 20033, rarity: 2, level: 0 }] }))!;
-	t.equal(none.hints.size, 1, 'the unhinted tier is still written, to clear a stale level');
-	t.notOk(/hint level/.test(none.summary), `but it is not counted: ${none.summary}`);
+	t.equal(none.hints.size, 0, 'the unhinted tier records nothing');
+	t.notOk(/hint level/.test(none.summary), `and is not counted: ${none.summary}`);
+	t.end();
+});
+
+test('a second career does not keep the first one\'s Fast Learner', (t) => {
+	const first = mergeCareerUma(defaultUmaState, convertCareerDump(snapshot({ chara_effect_id_array: [7] }))!);
+	t.equal(first.fastLearner, true, 'the first career has it');
+	const without = convertCareerDump(snapshot({ chara_effect_id_array: [] }))!;
+	t.equal(mergeCareerUma(first, without).fastLearner, false, 'a career without it drops it');
+	const unknown = convertCareerDump(snapshot({ chara_effect_id_array: undefined }))!;
+	t.equal(unknown.fastLearner, null, 'a file without the field cannot tell');
+	t.equal(mergeCareerUma(first, unknown).fastLearner, false, 'so it drops it too');
 	t.end();
 });
 

@@ -72,7 +72,7 @@ import { VelocityOverlay } from "./velocity-overlay";
 import { SkillChartPane } from "./skill-chart-pane";
 import { OptimizerPane, OptimizerControl } from "./optimizer-pane";
 import { PoolExclusionList } from "./pool-exclusions";
-import type { CareerImport } from "./career-import";
+import { mergeCareerUma, type CareerImport } from "./career-import";
 import { SkillChartDetail } from "./skill-chart-detail";
 // import { PasswordGate } from "./PasswordGate";
 import { FeedbackDrawer } from "./feedback-drawer";
@@ -1077,14 +1077,9 @@ function App() {
 
   const handleImportCareer = useCallback((imp: CareerImport) => {
     track("career-import");
-    setUma1((prev) => validateAndParseUmaJson({ ...prev, ...imp.uma }) ?? prev);
-    if (imp.hints.size) {
-      setSkillHints((prev) => {
-        const next = new Map(prev);
-        for (const [id, level] of imp.hints) next.set(id, level);
-        return next;
-      });
-    }
+    setUma1((prev) => validateAndParseUmaJson(mergeCareerUma(prev, imp)) ?? prev);
+    // Replaced, not merged: a level left from another career would discount this one.
+    setSkillHints(new Map(imp.hints));
   }, []);
 
   // Skill info popover state

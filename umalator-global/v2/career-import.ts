@@ -127,7 +127,7 @@ export interface CareerImport {
 	format: 'dump' | 'snapshot';
 	/** Patch for the current uma; feed it over the existing state and revalidate. */
 	uma: Partial<UmaState>;
-	/** skillId → hint level (0-5), the same map the Skill chart hint buttons edit. */
+	/** skillId → hint level (1-5), the whole hint map of that career: it replaces the app's. */
 	hints: Map<string, number>;
 	/** Fast Learner: skills cost 10% less. `null` when the file has no condition field. */
 	fastLearner: boolean | null;
@@ -374,6 +374,15 @@ function dumpFastLearner(c: Record<string, any>, warnings: string[]): boolean | 
 	}
 	warnings.push(`The career reports a ${discount}% skill point discount, which is not Fast Learner (${FAST_LEARNER_PERCENT}%), so no Fast Learner price was applied.`);
 	return false;
+}
+
+/**
+ * The current uma with the career's values over it. Fast Learner belongs to the
+ * career, so a file that can't tell drops it: keeping it would discount this
+ * career by the last one's condition.
+ */
+export function mergeCareerUma(uma: UmaState, imp: CareerImport): UmaState {
+	return { ...uma, ...imp.uma, fastLearner: imp.fastLearner === true };
 }
 
 /**
@@ -667,6 +676,7 @@ function snapshotHints(tiers: HintTier[], warnings: string[]): Map<string, numbe
 		if (!ids.length) { unknownTiers++; continue; }
 		const level = clamp(t.level, 0, HINT_DISCOUNT.length - 1);
 		if (level !== t.level) clamped++;
+		if (level === 0) continue;
 		// The tier also holds skills the game never sells (a racecourse ×), and
 		// the app keeps those on their own level.
 		for (const id of ids) if (!neverSold.has(id)) hints.set(id, level);
