@@ -396,10 +396,9 @@ function syncSkillNames() {
 		const changes = [];
 		for (const id of inGame) {
 			if (upstreamNamed.has(id)) continue;
-			const text = official.get(id);
-			if (!text) continue;
-			// The game names an inherited unique like the unique itself, so the two need telling apart.
-			const off = /^9\d{5}$/.test(id) ? `${text} (inherited)` : text;
+			// An inherited unique keeps the game's plain name: the screenshot import matches printed names.
+			const off = official.get(id);
+			if (!off) continue;
 			const cur = skillnames[id];
 			if (cur === undefined && appSkills.has(id)) {
 				changes.push(`${id}: added "${off}"`);

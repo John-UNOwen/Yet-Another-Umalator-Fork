@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import type { Grade } from './aptitudes';
 import type { AptitudeKey } from './layout';
 import { DISTANCE_KEYS, SURFACE_KEYS, umaFromRead } from './build';
-import { splitMarker } from './matcher';
+import { skillReads, splitMarker } from './matcher';
 import { gaps, mergeReads } from './merge';
 import type { Read } from './merge';
 
@@ -179,6 +179,21 @@ test('every frozen build is a build the app would accept', (t) => {
 		t.equal(draft.outfitId, '', `${capture} leaves the outfit to the review screen`);
 		for (const id of draft.skills) t.ok(KNOWN_IDS.has(id), `${capture} offers ${id}, which the app knows`);
 		t.deepEqual(draft.skills.filter((id: string, at: number) => draft.skills.indexOf(id) !== at), [], `${capture} reads every skill once`);
+	}
+	t.end();
+});
+
+test('an inherited unique is named as its original, which is what a screen prints', (t) => {
+	const read = (file: string) => JSON.parse(readFileSync(join(root, 'umalator-global', file), 'utf8'));
+	const names = read('skillnames.json') as Record<string, string[]>;
+	const absent = new Set<string>(read('not-in-game.json').skills);
+	const live = Object.keys(names).filter((id) => /^9\d{5}$/.test(id) && !absent.has(id) && names['1' + id.slice(1)]);
+	t.ok(live.length > 0, `${live.length} live inherited uniques to check`);
+	t.deepEqual(live.filter((id) => splitMarker(names[id][0]).base !== splitMarker(names['1' + id.slice(1)][0]).base), [], 'none has a name of its own');
+	const pool = Object.entries(names).filter(([id]) => !absent.has(id)).map(([id, n]) => ({ id, name: n[0] }));
+	for (const id of ['900431', '900571', '900661', '900831', '900851']) {
+		const [row] = skillReads([{ text: names[id][0], score: 0.99, box: { x: 0, y: 0, w: 200, h: 30 } }], pool, {}, () => null, () => null);
+		t.equal(row?.match.id, id, `${names[id][0]} with no level is the inherited copy`);
 	}
 	t.end();
 });
