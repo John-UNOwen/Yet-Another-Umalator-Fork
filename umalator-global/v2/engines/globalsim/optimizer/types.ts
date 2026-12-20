@@ -148,11 +148,10 @@ export interface ContributionDiff {
 	seeds: number;
 }
 
-/** What one skill of the recommended build is worth: that build against the
- *  same build without the skill, measured from the races the search already
- *  ran (its last round raced this neighbourhood), so it costs no extra races.
- *  A null row means that drop was never raced: pruned before its first race,
- *  or evicted from the cache. */
+/** What one skill of a reported build is worth: that build against the same
+ *  build without the skill, on shared search races. The climb pays for most
+ *  of that neighbourhood and Stage G tops up any drop still short. A null row
+ *  means no paired race was run, as when a STOP cut the worth pass short. */
 export interface SkillContribution {
 	/** The skill option whose drop was measured. */
 	id: string;
@@ -206,13 +205,13 @@ export interface OptimizerResult {
 	/** ℓ-rank vs P(1st)-rank agreement on the shortlist (plan §6.1 debug log). */
 	orderingCorrelation?: number;
 	/** §E: activation telemetry of the recommended build, folded from the
-	 *  search races already run (no extra races). The pane shows each skill's
-	 *  rate fired/seed next to it and flags one under 5%. Absent when the
-	 *  engine reported no activation counts. */
+	 *  search races already run. The pane shows each skill's rate fired/seed
+	 *  next to it and flags one under 5%. Absent when the engine reported no
+	 *  activation counts. */
 	bestActivations?: ActivationTelemetry;
-	/** Per-skill worth of the recommendation, read from the search races already
-	 *  run (no extra races). Ordered like `best.build.selection`. Absent when
-	 *  the run had nothing to read. */
+	/** Per-skill worth of the recommendation, the same array as
+	 *  `best.contributions`. Each reported row carries its own in
+	 *  `ScoredBuild.contributions`. */
 	contributions?: SkillContribution[];
 	/** gainVsCurrent: the user's current build, verified on the same seeds as
 	 *  the rows. Reported here instead of as a row, unless it won. */

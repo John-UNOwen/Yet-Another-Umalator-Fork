@@ -608,10 +608,10 @@ export const SEED_LIST_SIZE = 20000;
  */
 export const DEAD_SKILL_MIN_SEEDS = 200;
 
-/** Seeds the per-skill worth report races for a drop the cache no longer holds
- *  (evicted on a long run) or never raced (the recommendation was not a climb
- *  end). 200 paired seeds resolve about 0.04 L at the measured σΔ, and a
- *  20-skill build costs at most 4,000 races, a few seconds. */
+/** Paired search races each "worth if dropped" number rests on. Stage G tops
+ *  up every reported build's drops to this count after the search. 200 paired
+ *  seeds resolve about 0.04 L at the measured σΔ, and a 20-skill build costs
+ *  at most 4,000 races, a few seconds. */
 export const CONTRIB_SEEDS = 200;
 /** localStorage key: opening book (Stage A). */
 export const BOOK_STORAGE_KEY = 'umalator_v2_optimizer_book';

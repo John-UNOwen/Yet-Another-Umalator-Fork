@@ -442,10 +442,10 @@ async function runSingleScenario(
 	const repricingEvents: TimeAsRacesRepricing[] = [];
 	const t0 = Date.now();
 	/** Past the preset time budget (never for Until stopped or count mode). Every
-	 *  ladder and the verify and worth tail check it, not only the loop
-	 *  boundaries, so a long wave cannot run the clock several times over. Once
-	 *  converted the count schedule has no clock. This becomes the hard wall
-	 *  that a machine slowing mid-run would need. */
+	 *  search ladder and the verify loop check it, not only the loop boundaries,
+	 *  so a long wave cannot run the clock several times over. Once converted the
+	 *  count schedule has no clock. This becomes the hard wall that a machine
+	 *  slowing mid-run would need. */
 	const overTime = (): boolean => {
 		if (converted) {
 			if (Date.now() <= hardStopAt) return false;
@@ -463,10 +463,6 @@ async function runSingleScenario(
 		return overTime()
 			|| (Number.isFinite(budgetRaces) && ev.racesRun() - races0 >= budgetRaces);
 	};
-	/** The search's work is over, so Stage G tops up only the recommended
-	 *  build's worth. Count mode has spent its fixed budget by then, which is
-	 *  the rule a timed run uses past its limit. */
-	const searchSpent = (): boolean => countMode || overTime();
 	/**
 	 * Price the limit in races, then take the count schedule or keep the clock.
 	 * Reads the rate the pipeline itself produced (Stage 0 and Stage B are
@@ -673,7 +669,7 @@ async function runSingleScenario(
 	// search part, and Stage G's races are added at the race rate so far.
 	const restartMs: number[] = []; // each finished start's duration
 	let restartAt: number | null = null; // when the start in progress began
-	let skillsGuess = 0; // skills in the latest provisional best: Stage G races a drop per skill
+	let skillsGuess = 0; // skills in the latest provisional best, for the pre-verify worth guess
 	let verifyRacesLeft: (() => number) | null = null; // Stage G's own count, once it runs
 	const endless = !Number.isFinite(cfg.timeBudgetMs) && !Number.isFinite(cfg.kicks); // Until stopped
 	const race = (input.climb ?? 'race') === 'race';
@@ -716,14 +712,13 @@ async function runSingleScenario(
 		return ms > cap ? { ms: Math.max(0, cap), capped: true } : { ms, capped: false };
 	};
 	/** Stage G's races before it starts: every shortlisted build at the seed
-	 *  floor and a drop per skill at the worth setting (drops the climb already
-	 *  raced cost less, so this leans long). A run past its time budget skips
-	 *  the worth races (`late`), and count mode tops up only the recommended
-	 *  build (`count`) and sizes the growth at the cap: it runs the fixed ladder
-	 *  to the end, so the cap is what the tail can cost. */
-	const verifyRacesGuess = (late = false, count = false): number =>
+	 *  floor and a drop per skill for every reported row at the worth setting
+	 *  (drops the climb already ran cost less, so this leans long). Count mode
+	 *  sizes the verify growth at the cap: it runs the fixed ladder to the end,
+	 *  so the cap is what the tail can cost. */
+	const verifyRacesGuess = (count = false): number =>
 		(shortK + (vs ? 1 : 0)) * (count ? cfg.gSeedsCap : cfg.gSeedsMin)
-		+ (count ? skillsGuess * contribSeeds : late ? 0 : shortK * skillsGuess * contribSeeds);
+		+ shortK * skillsGuess * contribSeeds;
 	const emit = (stage: OptimizerProgress['stage'], note?: string, best?: ScoredBuild): void => {
 		const races = ev.racesRun();
 		const planned = planOf(races);
@@ -738,7 +733,7 @@ async function runSingleScenario(
 			const search = searchMsLeft(now, msPerRace);
 			if (search) {
 				// A search the time budget caps reaches Stage G past it.
-				const stageG = verifyRacesLeft ? verifyRacesLeft() : verifyRacesGuess(search.capped);
+				const stageG = verifyRacesLeft ? verifyRacesLeft() : verifyRacesGuess();
 				etaMs = Math.round(search.ms + stageG * msPerRace);
 				if (search.capped) etaCapped = true;
 			}
@@ -746,7 +741,7 @@ async function runSingleScenario(
 		if (Number.isFinite(budgetRaces)) {
 			// Once Stage G runs, the search budget left is not work ahead: only
 			// the tail remains.
-			const stageG = verifyRacesLeft ? verifyRacesLeft() : verifyRacesGuess(false, countMode);
+			const stageG = verifyRacesLeft ? verifyRacesLeft() : verifyRacesGuess(countMode);
 			const searchLeft = verifyRacesLeft ? 0 : Math.max(0, budgetRaces - (races - races0));
 			racesLeft = Math.round(searchLeft + stageG);
 		}
@@ -863,14 +858,12 @@ async function runSingleScenario(
 		};
 		let n = nMin;
 		// §K time left: the races this stage still has to run. Growth past the
-		// current seed count only happens on a tie, so it is not counted ahead,
-		// a stopped run skips the worth races, and an over-time run races only the
-		// worth of the build it recommends.
+		// current seed count only happens on a tie, so it is not counted ahead.
+		// Every reported row's worth is charged unless the user stopped the run.
 		const reportRows = Math.min(pool.length, cfg.shortlistSize ?? pool.length);
 		let worthLeft = (): number => reportRows * skillsGuess * contribSeeds;
-		let worthOfBest = (): number => skillsGuess * contribSeeds;
 		verifyRacesLeft = () => pool.reduce((a, b) => a + Math.max(0, n - filled(ev, NS_VERIFY, si, b)), 0)
-			+ (ctrl.stopped() ? 0 : searchSpent() ? worthOfBest() : worthLeft());
+			+ (ctrl.stopped() ? 0 : worthLeft());
 		for (;;) {
 			emit('verify', `verifying ${n}/${nCap} seeds`);
 			const positions = Array.from({ length: n }, (_, i) => i);
@@ -932,8 +925,8 @@ async function runSingleScenario(
 		const reference = vs && best.build.id !== vs.id ? rows.find(r => r.build.id === vs.id) : undefined;
 		if (cfg.shortlistSize != null) rows = rows.filter(r => r !== reference).slice(0, Math.max(1, cfg.shortlistSize));
 		// Per-skill worth of every reported build, from races already run plus the
-		// drops the setting still owes. Past the search's work, and in count mode
-		// always, only the recommended build is topped up.
+		// drops the setting still owes. The worth pass runs after the search, so
+		// the ranking and the recommendation are already fixed.
 		const worthRows = rows.filter(r => r.build.selection.length > 0);
 		const sharedSeeds = (r: ScoredBuild, id: string): number =>
 			ev.paired(NS_SEARCH, si, r.build, refOf(r.build.selection.filter((x) => x !== id)), searchPick)?.n ?? 0;
@@ -942,15 +935,13 @@ async function runSingleScenario(
 		const needs = worthRows.map(r => r.build.selection.reduce((a, id) => a + Math.max(0, contribSeeds - sharedSeeds(r, id)), 0));
 		let worthAt = 0;
 		worthLeft = () => needs.slice(worthAt).reduce((a, b) => a + b, 0);
-		const bestAt = worthRows.indexOf(best);
-		worthOfBest = () => (bestAt >= worthAt ? needs[bestAt] : 0);
 		for (let i = 0; i < worthRows.length; i++) {
 			const r = worthRows[i];
 			worthAt = i;
 			const dropOf = (id: string) => refOf(r.build.selection.filter((x) => x !== id));
-			// Past the search's work the runners-up report what the cache holds,
-			// like a stopped run: most of their drops were raced by the climb.
-			if (!ctrl.stopped() && (r === best || !searchSpent())) {
+			// A STOP ends the worth pass, so rows it does not reach report only
+			// what the cache holds.
+			if (!ctrl.stopped()) {
 				const thin = r.build.selection.filter((id) => sharedSeeds(r, id) < contribSeeds);
 				if (thin.length) {
 					emit('verify', `measuring skill worth · build ${i + 1} of ${worthRows.length}`);

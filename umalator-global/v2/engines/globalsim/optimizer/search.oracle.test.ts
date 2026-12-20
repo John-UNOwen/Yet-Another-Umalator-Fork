@@ -21,7 +21,7 @@ import { applyTuning, EffortConfig, isCountEffort, KICK_GROW_AFTER, KICK_MAX_LEV
 import { BuildRefLite, objectiveOf, pairedOf, SearchEvaluator, statsOf } from './evaluator';
 import { affordable, BuildSpace, OptOption, simIdentity } from './space';
 import { aggregateValues, clipLeadL, createController, LEAD_CLIP_MIN_L, LEAD_CLIP_SIGMAS, leadClipL, leadFloorL, runOptimizer, searchPickOf, SearchCurrency } from './search';
-import { ActivationTelemetry, AggregationKind, MeanSem, ObjectiveKind, OptimizerProgress, OptimizerResult, SeedSlot, SeedValue } from './types';
+import { ActivationTelemetry, AggregationKind, MeanSem, ObjectiveKind, OptimizerProgress, OptimizerResult, ScoredBuild, SeedSlot, SeedValue } from './types';
 
 /** §E A/B switch: NO_TELEMETRY=1 hides activation telemetry from the fake
  *  evaluators (the search rules' off state). Default: telemetry on. */
@@ -620,11 +620,10 @@ test('§K time left: the time limit caps the estimate, Until stopped has none', 
 	t.end();
 });
 
-// Checkup finding 16: the time budget used to stop only new work. The checking
-// stage then grew on ties and topped up every skill worth with no check at all.
-// Checkup 2026-11-24 #2: skipping every top-up left the recommended build's
-// worth table empty, so that one build is still measured past the limit.
-test('time budget: past it the checking stage races its floor and the best build\'s worth', async t => {
+// Past the time budget the checking stage still runs: it verifies the
+// shortlist at its floor and measures every reported row's worth. Only tie
+// growth is cut short, so the rows the search already has stay comparable.
+test('time budget: past it the checking stage races its floor and every row\'s worth', async t => {
 	const inst = genInstance(4242);
 	const run = async (cfg: EffortConfig) => {
 		const ev = new OracleEval(inst);
@@ -640,13 +639,23 @@ test('time budget: past it the checking stage races its floor and the best build
 	const late = await run({ ...cfg, timeBudgetMs: 1 });
 	const free = await run({ ...cfg, timeBudgetMs: Infinity });
 	t.ok(late.res.shortlist.length > 0 && late.res.shortlist.every(r => affordable(inst.space, r.build.selection)), 'an over-time run still reports affordable builds');
-	const bestWorth = (late.res.best.skillCount + 1) * cfg.contribSeeds;
-	const floor = (late.res.shortlist.length + 1) * cfg.gSeedsMin + bestWorth;
-	t.ok(late.tail <= floor, `over time: no tie growth and no runner-up worth top-ups (${late.tail} races, floor ${floor})`);
-	const worth = late.res.best.contributions ?? [];
-	t.ok(worth.length === late.res.best.skillCount && worth.every(c => c.lead !== null),
-		`over time the recommended build still has every skill's worth (${worth.filter(c => c.lead !== null).length}/${late.res.best.skillCount})`);
-	t.ok(free.tail > late.tail, `without a limit the tail still tops up (${free.tail} > ${late.tail})`);
+	const skillRows = late.res.shortlist.filter(r => r.build.selection.length > 0);
+	// Every worth row ensures its own build with its drops, so the cap is one
+	// worth setting per skill plus one for the row build.
+	const floor = late.res.shortlist.length * cfg.gSeedsMin
+		+ skillRows.reduce((a, r) => a + (r.build.selection.length + 1) * cfg.contribSeeds, 0);
+	t.equal(late.res.verificationSeeds, cfg.gSeedsMin, 'over time: verification stays at the seed floor (no tie growth)');
+	t.ok(late.tail <= floor, `over time: the worth pass stays inside its bound (${late.tail} races, floor ${floor})`);
+	t.ok(skillRows.length > 0, `over time: the shortlist has builds with skills (${skillRows.length} of ${late.res.shortlist.length})`);
+	for (const [i, r] of skillRows.entries()) {
+		const worth = r.contributions ?? [];
+		t.equal(worth.length, r.build.selection.length, `over time row ${i + 1}: one worth row per skill`);
+		t.ok(worth.every(c => c.lead !== null && c.lead.seeds >= cfg.contribSeeds),
+			`over time row ${i + 1}: every skill's worth rests on >= ${cfg.contribSeeds} paired races (min ${Math.min(...worth.map(c => c.lead?.seeds ?? 0))})`);
+	}
+	t.ok(free.res.shortlist.every(r => r.build.selection.length === 0
+		|| (r.contributions ?? []).every(c => c.lead !== null && c.lead.seeds >= cfg.contribSeeds)),
+		'without a limit every reported row still has its full worth');
 	t.end();
 });
 
@@ -734,9 +743,9 @@ function tieSpace(): BuildSpace {
 }
 
 // Count mode fixes Stage G: it starts at the preset floor, grows an unresolved
-// top pair to the cap, and tops up only the recommendation's worth because its
-// search budget is spent. A run with no budget and no clock tops every row up.
-test('count mode: Stage G grows from the floor to its cap and tops up only the recommendation', async t => {
+// top pair to the cap, and measures every reported row's worth after the search.
+// A run with no budget and no clock measures every row too.
+test('count mode: Stage G grows from the floor to its cap and measures every row\'s worth', async t => {
 	const space = tieSpace();
 	const cfg: EffortConfig = {
 		...TEST_CFG, restarts: 2, dMaxIters: 1, raceBudget: 5000, timeBudgetMs: Infinity,
@@ -757,6 +766,15 @@ test('count mode: Stage G grows from the floor to its cap and tops up only the r
 		ev.dispose();
 		return { res, notes, lefts, searchAfter };
 	};
+	const worthRows = (res: OptimizerResult) => res.shortlist.filter(r => r.build.selection.length > 0);
+	// Every worth row ensures its own build with its drops, so the bound is one
+	// worth setting per skill plus one for the row build.
+	const worthBound = (res: OptimizerResult): number =>
+		worthRows(res).reduce((a, r) => a + (r.build.selection.length + 1) * cfg.contribSeeds, 0);
+	const rowWorthComplete = (r: ScoredBuild): boolean => {
+		const c = r.contributions ?? [];
+		return c.length === r.build.selection.length && c.every(x => x.lead !== null && x.lead.seeds >= cfg.contribSeeds);
+	};
 	const count = await run(cfg);
 	const free = await run({ ...cfg, raceBudget: undefined });
 	t.ok(count.res.shortlist.length >= 2, `a pool with a top pair to resolve (${count.res.shortlist.length} rows)`);
@@ -766,14 +784,19 @@ test('count mode: Stage G grows from the floor to its cap and tops up only the r
 	t.equal(count.res.run?.mode, 'count', 'the result names the mode');
 	t.equal(count.res.run?.preset, cfg.preset, 'and the preset');
 	t.notOk(count.res.stoppedEarly, 'nothing was stopped');
-	// The best build's own top-up is ensured with its drops, so it counts too.
-	const bound = (count.res.best.skillCount + 1) * cfg.contribSeeds;
-	t.ok(count.searchAfter > 0 && count.searchAfter <= bound,
-		`only the recommendation's worth was topped up (${count.searchAfter} search races after Stage G began, bound ${bound})`);
-	t.ok(free.searchAfter > bound, `a run with no budget and no clock tops every row up (${free.searchAfter} > ${bound})`);
-	const worth = count.res.best.contributions ?? [];
-	t.ok(worth.length === count.res.best.skillCount && worth.every(c => c.lead !== null),
-		`the recommendation keeps its full worth table (${worth.filter(c => c.lead !== null).length}/${count.res.best.skillCount})`);
+	const countBound = worthBound(count.res);
+	t.ok(count.searchAfter > 0 && count.searchAfter <= countBound,
+		`every reported row's worth was topped up (${count.searchAfter} search races after Stage G began, bound ${countBound})`);
+	t.ok(worthRows(count.res).length >= 2, `several rows carry skills to measure (${worthRows(count.res).length})`);
+	for (const [i, r] of worthRows(count.res).entries()) {
+		t.ok(rowWorthComplete(r), `count row ${i + 1}: every skill's worth rests on >= ${cfg.contribSeeds} paired races`);
+	}
+	const freeBound = worthBound(free.res);
+	t.ok(free.searchAfter > 0 && free.searchAfter <= freeBound,
+		`a run with no budget and no clock tops every row up too (${free.searchAfter} <= ${freeBound})`);
+	for (const [i, r] of worthRows(free.res).entries()) {
+		t.ok(rowWorthComplete(r), `free row ${i + 1}: every skill's worth rests on >= ${cfg.contribSeeds} paired races`);
+	}
 	// The pane's fixed-work wait reads this: a budgeted run reports the races
 	// still ahead on every event, and ends at zero.
 	t.ok(count.lefts.length > 0 && count.lefts.every(n => typeof n === 'number'), 'every count progress event carries racesLeft');
@@ -787,14 +810,16 @@ test('count mode: Stage G grows from the floor to its cap and tops up only the r
 		stoppedCtrl, (p) => { if (p.stage === 'local' || p.stage === 'incontext') stoppedCtrl.stop(); });
 	stoppedEv.dispose();
 	t.equal(stopped.stoppedEarly, true, 'a stopped count run says it was stopped early');
+	const stoppedRows = worthRows(stopped);
+	t.ok(stoppedRows.length > 0, `the stopped run still reports builds with skills (${stoppedRows.length})`);
+	t.ok(stoppedRows.some(r => !rowWorthComplete(r)), 'a stopped count run does not race the worth of every row');
 	t.end();
 });
 
 // The fixed-work wait reads racesLeft from the progress event. Before Stage G
-// the tail is a guess, and count mode can only reach the verify cap, so that is
-// what the guess must charge (a floor-sized guess understated a Thorough tail
-// by 10,000 races).
-test('count mode: the wait estimate sizes the verify tail at the cap', async t => {
+// the tail is a guess that charges the verify cap and every reported row's
+// worth (a floor-sized guess understated a Thorough tail by 10,000 races).
+test('count mode: the wait estimate charges the verify cap and every row\'s worth', async t => {
 	const space = tieSpace();
 	const BUDGET = 6000;
 	const cfg: EffortConfig = {
@@ -812,8 +837,8 @@ test('count mode: the wait estimate sizes the verify tail at the cap', async t =
 		if (p.stage === 'verify' || p.stage === 'done') break; // Stage G reports the exact tail
 		if (p.best) skills = p.best.build.selection.length;
 		if (p.racesLeft == null) continue;
-		const expected = Math.max(0, BUDGET - p.racesRun) + 5 * cfg.gSeedsCap + skills * cfg.contribSeeds;
-		t.equal(p.racesLeft, expected, `the tail guess at ${p.stage} charges the cap (${expected})`);
+		const expected = Math.max(0, BUDGET - p.racesRun) + 5 * cfg.gSeedsCap + 5 * skills * cfg.contribSeeds;
+		t.equal(p.racesLeft, expected, `the tail guess at ${p.stage} charges the cap and every row's worth (${expected})`);
 		checked++;
 	}
 	t.ok(checked > 0, `a search event carried the guess (${checked})`);

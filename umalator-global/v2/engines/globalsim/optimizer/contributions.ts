@@ -1,8 +1,8 @@
 /**
  * The worth of each skill in a finished build: that build against the same
- * build minus one skill, read out of the search's transposition cache. Every
- * local-search round races that neighbourhood (search.ts), so the numbers come
- * from races already paid for.
+ * build minus one skill, read out of the search's transposition cache. The
+ * climb races most of that neighbourhood, and Stage G tops up any drop still
+ * short of the worth setting.
  */
 
 import type { PairedDiff } from './evaluator';
