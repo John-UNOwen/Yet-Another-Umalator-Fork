@@ -75,7 +75,7 @@ npm run test:globalsim-chart      # end-to-end chart through the real wasm
 npm run globalsim:coverage        # skill coverage gate over the engine skill table
 npm run typecheck:roster          # scoped tsc over umalator-global/v2/roster/
 npm run test:optimizer            # search space, knapsack costs, cache, evaluator, surrogate, book, bandit, oracle and realistic suites
-npm run test:career-import        # career import reader (Hachimi dump, umadump snapshot)
+npm run test:career-import        # career import reader
 npm run test:skill-hints          # hint discounts and skill cost walks
 npm run test:skill-drift          # the drift checker's own tests
 npm run test:skill-data-fields    # skill_data.json field shape

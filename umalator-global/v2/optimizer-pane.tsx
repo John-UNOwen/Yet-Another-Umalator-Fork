@@ -46,7 +46,7 @@ import { STRATEGY_LABELS } from './uma-panel';
 import { pickCareerDump, type CareerImport } from './career-import';
 import { convertUmaStateForWorker } from './simulation-utils';
 import {
-	Badge, Button, CustomSelect, Dice5, Input, NumberInput, RotateCcw, Search, SegmentedControl, Switch, Trash2, Upload,
+	Badge, Button, CustomSelect, Dice5, HelpTip, Input, NumberInput, RotateCcw, Search, SegmentedControl, Switch, Trash2, Upload,
 } from './components';
 import { HorseState } from '../../components/HorseDefTypes';
 import { skillIconUrl } from './icon-urls';
@@ -1189,10 +1189,26 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 				<div class="v2-opt-toolbar">
 					<Input value={filter} placeholder="Filter skills…" iconLeft={<Search size={14} />} disabled={running}
 						className="v2-opt-filter" onInput={setFilter} />
-					<Button size="sm" variant="secondary" icon={<Upload size={14} />} disabled={running} onClick={importCareer}
-						title="Load a Hachimi or umadump career: uma, SP, hints and skill pool">
-						Import career
-					</Button>
+					<div class="v2-opt-import">
+						<Button size="sm" variant="secondary" icon={<Upload size={14} />} disabled={running} onClick={importCareer}
+							title="Load a umadump career: uma, SP, hints and skill pool">
+							Import career
+						</Button>
+						<HelpTip ariaLabel="How to get a career file">
+							<h4>Get your career file</h4>
+							<ol>
+								<li>
+									Download <a href="https://github.com/Werseter/umadump/releases/latest" target="_blank" rel="noopener noreferrer">umadump</a>, run <code>umadump-gui.exe</code> and click Start.
+								</li>
+								<li>Open your career in the game while umadump is running.</li>
+								<li>In umadump, click Open output folder to see where the files are.</li>
+								<li>
+									Click Import career here and pick the newest file in <code>career_data</code>, then your career's folder, then <code>turns</code>.
+								</li>
+							</ol>
+							<p class="v2-help-tip-note">This fills in your uma, SP, skill hints and skill pool.</p>
+						</HelpTip>
+					</div>
 					<Button size="sm" variant="ghost" disabled={running}
 						onClick={() => setChosen((prev) => new Set([...prev, ...filtered.filter((id) => !mustHave.has(id))]))}>Allow all</Button>
 					<Button size="sm" variant="ghost" disabled={running}

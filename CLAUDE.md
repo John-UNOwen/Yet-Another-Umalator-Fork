@@ -368,6 +368,8 @@ the new model has a free tier if you rely on the proxy).
 
 The Optimizer pane's **Import career** button reads either file a running career produces.
 Reader: `umalator-global/v2/career-import.ts`, tests: `npm run test:career-import`.
+The "?" beside the button (`components/HelpTip.tsx`) points users to umadump only. The
+Hachimi format is still read, but the UI does not mention it.
 
 | Format | Where it comes from | Recognised by |
 |---|---|---|

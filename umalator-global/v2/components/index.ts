@@ -21,6 +21,8 @@ export { Button } from './Button';
 
 export { Tooltip } from './Tooltip';
 
+export { HelpTip } from './HelpTip';
+
 export { Input } from './Input';
 
 export { Checkbox } from './Checkbox';

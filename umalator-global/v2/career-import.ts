@@ -738,7 +738,7 @@ export function pickCareerDump(): Promise<CareerImport | null> {
 				if (!imp && isUmadumpManifest(parsed)) {
 					why = `${file.name} is the manifest of a umadump career archive. Pick one of its turns/turn_*.json files instead.`;
 				} else if (!imp) {
-					why = `${file.name} is neither a Hachimi career dump (it needs "kind": "${CAREER_DUMP_KIND}") nor a umadump career snapshot (it needs "single_mode_load_common").`;
+					why = `${file.name} is not a career file. Pick one of the turns/turn_*.json files that umadump saves.`;
 				}
 			} catch (e) {
 				why = `${file.name} could not be read: ${e instanceof Error ? e.message : String(e)}`;
