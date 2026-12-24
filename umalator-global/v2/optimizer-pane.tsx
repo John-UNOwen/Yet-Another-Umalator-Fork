@@ -77,8 +77,11 @@ export interface OptimizerPaneProps {
 	/** CPU-lane factory for the gpu lane's fallback reruns (app-v2 passes the
 	 *  same worker factory). */
 	cpuFactory?: WorkerFactory;
-	/** The current UmaState (uma1), converted to HorseState here like the chart run. */
+	/** The UmaState to optimize, converted to HorseState here like the chart run. It is Uma 1,
+	 *  or the uma Uma 1 held before one of its builds was opened there. */
 	uma: any;
+	/** Uma 1 holds a build opened from here, so `uma` is not what its panel shows. */
+	buildInUma1?: boolean;
 	/** Offerable skill ids, already coverage-filtered by the caller. */
 	candidates: string[];
 	/** Skills the caller left out of `candidates`, each with its reason (skill-chart-utils partitionPool). */
@@ -109,7 +112,7 @@ export interface OptimizerPaneProps {
 	seed: number;
 	onSeedChange?: (seed: number) => void;
 	/** "Open in Compare": hand a build's added skills and the uma the run
-	 *  optimized to the app, which loads them as Uma 2 (optional). */
+	 *  optimized to the app, which loads them as Uma 1 (optional). */
 	onOpenInCompare?: (addedSkillIds: string[], baseUma: any) => void;
 	/** A Hachimi career dump was imported: the app owns the uma and hint state, so
 	 *  it applies those (stats, aptitudes, outfit, learned skills, hint levels). */
@@ -1028,6 +1031,11 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 	return (
 		<EvolveContext.Provider value={evolve}>
 		<div class="v2-optimizer">
+			{props.buildInUma1 && (
+				<div class="v2-opt-notice" role="status">
+					Uma 1 now has the build you opened. The optimizer still works from your uma as it was before that build.
+				</div>
+			)}
 			{/* ── Setup ── */}
 			<section class="v2-opt-card v2-opt-setup">
 				<header class="v2-opt-card-header">
@@ -1563,7 +1571,7 @@ function BuildBreakdown(props: {
 			<div class="v2-opt-breakdown-head">
 				<h4>Build #{rank} · {row.build.selection.length} skill{row.build.selection.length === 1 ? '' : 's'} · {row.sp.toLocaleString()} SP</h4>
 				{onOpenInCompare && (
-					<Button size="sm" variant="secondary" title="Load this build as Uma 2 to compare it with Uma 1"
+					<Button size="sm" variant="secondary" title="Load this build as Uma 1 to compare it with Uma 2"
 						onClick={() => onOpenInCompare([...mustHave, ...row.build.selection].map((id) => evolve.get(id) ?? id))}>
 						Open in Compare
 					</Button>

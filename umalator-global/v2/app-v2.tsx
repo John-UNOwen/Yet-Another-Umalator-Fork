@@ -275,6 +275,22 @@ function MaintenanceTime() {
   return <>{timeFmt.format(start)} – {timeFmt.format(end)}, {dateFmt.format(start)}</>;
 }
 
+/** Map of groupId -> skillId for the skills a build already has. */
+function ownedByGroupOf(skills: readonly string[]): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const skillId of skills) {
+    const groupId = (skillmeta as Record<string, { groupId?: string }>)[skillId]?.groupId;
+    if (groupId) map.set(groupId, skillId);
+  }
+  return map;
+}
+
+/** Dragging a skill on the track only moves where it fires, so it stays the same build. */
+function sameBuild(a: UmaState, b: UmaState): boolean {
+  const key = (u: UmaState) => JSON.stringify({ ...u, forcedSkillPositions: null });
+  return a === b || key(a) === key(b);
+}
+
 function App() {
   // Load saved state on mount. The lazy useState reads storage once: a
   // useRef(loadSession()) argument ran on every render, streamed paints too.
@@ -690,16 +706,15 @@ function App() {
   }, [globalsimSkillIds, uma1, uma2]);
 
   // Map of groupId -> skillId for owned skills (for "Hide Owned" filter in skill chart)
-  const hasSkills = useMemo(() => {
-    const map = new Map<string, string>();
-    uma1.skills.forEach((skillId) => {
-      const groupId = (skillmeta as any)[skillId]?.groupId;
-      if (groupId) {
-        map.set(groupId, skillId);
-      }
-    });
-    return map;
-  }, [uma1.skills]);
+  const hasSkills = useMemo(() => ownedByGroupOf(uma1.skills), [uma1.skills]);
+
+  // An optimizer build opened in Compare takes Uma 1's place. The optimizer keeps
+  // working from the uma it was made for, or its next run would count the build's
+  // skills as learned and spend the same SP again.
+  const [openedBuild, setOpenedBuild] = useState<{ base: UmaState; built: UmaState } | null>(null);
+  const buildInUma1 = openedBuild !== null && sameBuild(uma1, openedBuild.built);
+  const optimizerUma = buildInUma1 ? openedBuild.base : uma1;
+  const optimizerOwned = useMemo(() => ownedByGroupOf(optimizerUma.skills), [optimizerUma.skills]);
 
   // ============================================
   // AUTO-SAVE EFFECTS
@@ -1024,28 +1039,29 @@ function App() {
 
   // Optimizer "Open in Compare": copy the uma the run optimized and apply the
   // build's added skills (group-exclusive, same rule as the chart
-  // double-click) as Uma 2, so it can be compared against the current build.
+  // double-click) as Uma 1, the slot a career import fills, so Uma 2 stays free
+  // for the uma to compare against.
   const handleOpenInCompare = useCallback((addedSkillIds: string[], baseUma?: UmaState) => {
-    const base = baseUma ?? uma1;
-    // Uma 2 may hold a build of its own, which this replaces.
-    const own = JSON.stringify(uma2);
-    if (own !== JSON.stringify(defaultUmaState) && own !== JSON.stringify(uma1)
-      && !window.confirm("Replace Uma 2 with this build? Uma 2's current build is lost.")) return;
-    setUma2(() => {
-      let skills = [...base.skills];
-      for (const skillId of addedSkillIds) {
-        const groupId = (skillmeta as Record<string, { groupId?: string }>)[skillId]?.groupId;
-        if (!groupId) continue;
-        skills = skills.filter((id) => (skillmeta as Record<string, { groupId?: string }>)[id]?.groupId !== groupId);
-        if (!skills.includes(skillId)) skills.push(skillId);
-      }
-      return { ...base, skills };
-    });
-    // Uma 2 only exists in Compare mode: without the switch the drawer selected
-    // a tab that is not drawn and showed nothing.
+    const base = baseUma ?? optimizerUma;
+    // The run's own uma and a build opened earlier can both be had back from the
+    // optimizer. Anything else in Uma 1 would be lost.
+    if (!buildInUma1 && !sameBuild(uma1, base) && !sameBuild(uma1, defaultUmaState)
+      && !window.confirm("Replace Uma 1 with this build? Uma 1's current build is lost.")) return;
+    let skills = [...base.skills];
+    for (const skillId of addedSkillIds) {
+      const groupId = (skillmeta as Record<string, { groupId?: string }>)[skillId]?.groupId;
+      if (!groupId) continue;
+      skills = skills.filter((id) => (skillmeta as Record<string, { groupId?: string }>)[id]?.groupId !== groupId);
+      if (!skills.includes(skillId)) skills.push(skillId);
+    }
+    const built = { ...base, skills };
+    // The optimizer goes on from the uma it holds now, which a style change
+    // after the run can have moved past the one this build was made for.
+    setOpenedBuild({ base: buildInUma1 ? optimizerUma : base, built });
+    setUma1(built);
     setMode("compare");
-    setActiveUmaTab(2);
-  }, [uma1, uma2]);
+    setActiveUmaTab(1);
+  }, [uma1, optimizerUma, buildInUma1]);
 
   // The Uma 2 tab is drawn only in Compare mode. Leaving Compare with it
   // selected would leave the drawer empty, so fall back to Uma 1.
@@ -1077,6 +1093,8 @@ function App() {
 
   const handleImportCareer = useCallback((imp: CareerImport) => {
     track("career-import");
+    // An import after buying the build can match it exactly, and is then the real uma.
+    setOpenedBuild(null);
     setUma1((prev) => validateAndParseUmaJson(mergeCareerUma(prev, imp)) ?? prev);
     // Replaced, not merged: a level left from another career would discount this one.
     setSkillHints(new Map(imp.hints));
@@ -1226,13 +1244,13 @@ function App() {
 
   // Candidate skills for the Skill tab and the Skill Optimizer: one split for
   // both, with every dropped skill and its reason (pool-exclusions.tsx).
-  const skillPool = useMemo((): PoolSplit => {
+  const poolFor = useCallback((uma: UmaState): PoolSplit => {
     const course = courseData[courseId];
     if (!course) return { kept: [], out: [] };
-    const baseSkills = getBaseSkillsToTest(uma1, hideNotInGame);
+    const baseSkills = getBaseSkillsToTest(uma, hideNotInGame);
     return partitionPool(
       baseSkills,
-      uma1,
+      uma,
       course,
       { ground, weather, season, time },
       globalsimSkillIds,
@@ -1243,15 +1261,19 @@ function App() {
     weather,
     season,
     time,
-    uma1,
     hideNotInGame,
     globalsimSkillIds,
   ]);
+  const skillPool = useMemo(() => poolFor(uma1), [poolFor, uma1]);
+  const optimizerPool = useMemo(
+    () => (optimizerUma === uma1 ? skillPool : poolFor(optimizerUma)),
+    [optimizerUma, uma1, skillPool, poolFor],
+  );
   // The optimizer spends SP, and an evolution is never bought: the chart's
   // evolved rows stay out of its candidates.
   const optimizerCandidates = useMemo(
-    () => skillPool.kept.filter((id) => !isEvolvedSkill(id)),
-    [skillPool],
+    () => optimizerPool.kept.filter((id) => !isEvolvedSkill(id)),
+    [optimizerPool],
   );
 
   // Run skill chart via 4 workers
@@ -2737,17 +2759,22 @@ function App() {
                     workerFactory={globalsimWorkerFactory}
                     cpuFactory={globalsimWorkerFactory}
                     gpuBranchFactory={globalsimGpuFactory}
-                    uma={uma1}
+                    uma={optimizerUma}
+                    buildInUma1={buildInUma1}
                     candidates={optimizerCandidates}
-                    excluded={skillPool.out}
+                    excluded={optimizerPool.out}
                     skillData={globalsimSkillTable}
                     course={courseData[courseId]}
                     courseId={courseId}
                     conditions={{ ground, weather, season, time }}
-                    onStrategyChange={(style) => handleUma1Change({ strategy: style as UmaState["strategy"] })}
+                    onStrategyChange={(style) => {
+                      const strategy = style as UmaState["strategy"];
+                      if (buildInUma1) setOpenedBuild((prev) => prev && { ...prev, base: { ...prev.base, strategy } });
+                      else handleUma1Change({ strategy });
+                    }}
                     mobPreset={activeMobPreset}
                     fixedGate={globalsimGate === "auto" ? undefined : globalsimGate}
-                    ownedByGroup={hasSkills}
+                    ownedByGroup={optimizerOwned}
                     hints={skillHints}
                     seed={seed}
                     onSeedChange={setSeed}

@@ -403,6 +403,11 @@ Hint levels follow what each writer can see:
   group and rarity (`skill_meta.json` names the group, `skill_data.json` the rarity), except the
   ones the game never sells, such as a racecourse ×.
 
+An import fills Uma 1, and so does **Open in Compare** on a finished build, so Uma 2 is never
+touched. While Uma 1 still holds the opened build, the optimizer keeps working from the uma the
+build was made for (`openedBuild` in `app-v2.tsx`), so another run doesn't count the build's skills
+as learned.
+
 An import replaces the app's hint levels and Fast Learner instead of merging, so one career's
 discounts never carry into the next. A file that can't tell about Fast Learner clears it.
 
