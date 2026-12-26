@@ -438,7 +438,8 @@ which are the same settings as the header's.
 
 There are two built-in fields in `mob-presets.json`: `bare` (the default runners with no skills) and
 `default` (their uniques as the inherited `9xxxxx` versions, Front Runner Savvy ◎ on the Nige
-runners, and all 8 distance ◎ corner and straightaway skills on everyone).
+runners, all 8 distance ◎ corner and straightaway skills, and Divine Speed ◎ (202551) on everyone).
+Both fields run 1600 speed, 2000 stamina, 1200 power, 1200 guts and 1200 wisdom.
 
 - **Storage**: `v2/team-presets.ts`, localStorage key `umalator_v2_team_presets`. A team keeps its 8
   runners as `UmaState`s (`v2/uma-state.ts`), so a runner is edited with the uma panel or picked from
