@@ -311,6 +311,9 @@ jobs:
       - name: team presets and race import
         run: npm run test:team
 
+      - name: share link format
+        run: npm run test:share-link
+
       - name: team league
         run: npm run test:league
 

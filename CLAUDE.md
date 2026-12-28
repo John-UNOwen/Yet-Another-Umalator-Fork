@@ -526,9 +526,20 @@ through the `storage` event, so one tab's write doesn't drop a field another tab
 
 **Hash-based State Serialization:**
 - Copy Link button generates shareable URLs
-- Serializes: course, conditions, samples, uma1, uma2 configurations
-- Compressed using LZ-string for shorter URLs
-- Example: `https://john-unowen.github.io/Yet-Another-Umalator-Fork/#H4sIAAAA...`
+- Serializes: course, conditions, samples, mode, uma1, uma2, skill hints, and the field settings with
+  the runners of a custom field
+- Format: `v2/share-link-codec.ts`, a bit stream with a CRC-16, written as `u1` plus base64url. The last
+  character is always a letter or digit, because chat apps drop trailing punctuation from links
+- Example: `https://john-unowen.github.io/Yet-Another-Umalator-Fork/#u1...`
+- **Append-only**: links store positions in the codec's lists (strategies, aptitudes, layouts, modes,
+  built-in fields), so new entries go at the end. Skill ids are stored as numbers, never as positions in
+  a data file. Any other format change needs a new version digit, with the `u1` reader kept
+- `serializeStateToHash` reads its own link back and compares it with the state. If the format can't hold
+  the state, it writes the older form, so a link never loses anything
+- Two older formats must stay readable: `H4sI...` (gzip JSON as base64, percent-encoded or not) and
+  `~...` (base64 JSON, from browsers without CompressionStream)
+- Every format goes through the same validation in `deserializeStateFromHash`
+- Tests: `npm run test:share-link`, with links of all three formats pinned as literals
 
 **Preset Parameter:**
 - `?preset=X` parameter for quick race loading
@@ -980,7 +991,7 @@ The old v1 scheme (hand-edited `?v=YYYYMMDD[x]` version queries on `bundle.js`,
 
 `ci.yml` runs on push and pull request: the engine's own `cargo test`, the wasm-vs-native byte
 parity check on the PGO wasm build, the GlobalSim suites (compact-record parity and the full-spurt judge included),
-`test:optimizer`, and the career import, skill hints, team presets, lane plan, skill drift, mechanics, base-path,
+`test:optimizer`, and the career import, skill hints, team presets, share link, lane plan, skill drift, mechanics, base-path,
 data sync and `uma-skill-tools` suites. It does not run `test:optimizer:slow` or `test:roster`.
 
 `sync-upstream-data.yml` runs daily and pulls the upstream game data. It pushes the result to the

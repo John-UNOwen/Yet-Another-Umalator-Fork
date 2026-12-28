@@ -144,6 +144,7 @@ import {
   COLOR_PALETTES,
   type ColorPalette,
 } from "./storage";
+import { isShareText } from "./share-link-codec";
 import courseData from "../course_data.json";
 import skilldata from "../skill_data.json";
 import skillnames from "../skillnames.json";
@@ -846,7 +847,11 @@ function App() {
       if (window.location.hash) {
         const hash = window.location.hash.slice(1);
         const state = await deserializeStateFromHash(hash);
-        if (!state && !hash.startsWith("~") && !canReadCompressedLinks()) {
+        if (!state && isShareText(hash)) {
+          setGlobalsimError(
+            "This share link is damaged, incomplete or from a newer version of the app, so your current setup is kept.",
+          );
+        } else if (!state && !hash.startsWith("~") && !canReadCompressedLinks()) {
           setGlobalsimError(
             "This browser cannot open this share link: it needs iOS Safari 16.4, Firefox 113 or Chrome 80 or newer. The default race is loaded instead.",
           );

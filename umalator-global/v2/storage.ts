@@ -14,6 +14,7 @@ import umas from '../umas.json'; // Use global version for English names
 import skilldata from '../skill_data.json'; // Use Global version
 import courseData from '../course_data.json';
 import { tryParseImportText } from '../../components/gameExportParser';
+import { encodeShareText, decodeShareText, isShareText } from './share-link-codec';
 
 // LocalStorage keys
 const HORSE_SLOTS_KEY = 'umalator_v2_horse_slots';
@@ -710,9 +711,9 @@ export interface ShareableState {
 	field?: FieldSettings;
 }
 
-// A hash starting with this prefix is plain base64 JSON, written by browsers
-// without CompressionStream (iOS Safari below 16.4, Firefox below 113). Every
-// other hash is the gzip form. Base64 never contains '~', so the two cannot clash.
+// Links are written in the share-link-codec.ts format. Older links, and states
+// that format can't hold, are JSON: gzip as base64 ("H4sI..."), or base64 after
+// this prefix from browsers without CompressionStream. Both must stay readable.
 const PLAIN_HASH_PREFIX = '~';
 // The largest link JSON the app reads. A real link is a few KB, and gzip packs
 // text about 1000:1, so a crafted hash could otherwise expand to gigabytes.
@@ -730,18 +731,32 @@ export function canReadCompressedLinks(): boolean {
 	return typeof DecompressionStream !== 'undefined';
 }
 
+/** Equal JSON values, whatever the order of their object keys. */
+function sameJson(a: any, b: any): boolean {
+	if (a === b) return true;
+	if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+	const keys = Object.keys(a);
+	return keys.length === Object.keys(b).length
+		&& keys.every((k) => Object.prototype.hasOwnProperty.call(b, k) && sameJson(a[k], b[k]));
+}
+
 /**
- * Serialize state to a compressed URL hash
+ * Serialize state to a URL hash: the compact format when it reads back as the
+ * same state, else the older JSON form, so a link never loses anything.
  */
 export async function serializeStateToHash(state: ShareableState): Promise<string> {
-	const bytes = new TextEncoder().encode(JSON.stringify(state));
+	const json = JSON.stringify(state);
+	const plain = JSON.parse(json);
+	const text = encodeShareText(plain);
+	if (text && sameJson(decodeShareText(text), plain)) return text;
+	const bytes = new TextEncoder().encode(json);
 	if (typeof CompressionStream === 'undefined') return PLAIN_HASH_PREFIX + encodeURIComponent(toBase64(bytes));
 	const zipped = new Blob([bytes as BlobPart]).stream().pipeThrough(new CompressionStream('gzip'));
 	const buf = new Uint8Array(await new Response(zipped).arrayBuffer());
 	return encodeURIComponent(toBase64(buf));
 }
 
-/** Reads a hash into its JSON text, or throws. */
+/** Reads an older link's hash into its JSON text, or throws. */
 async function hashJson(hash: string): Promise<string> {
 	if (hash.startsWith(PLAIN_HASH_PREFIX)) {
 		const json = new TextDecoder().decode(fromBase64(decodeURIComponent(hash.slice(PLAIN_HASH_PREFIX.length))));
@@ -770,7 +785,8 @@ async function hashJson(hash: string): Promise<string> {
  */
 export async function deserializeStateFromHash(hash: string): Promise<ShareableState | null> {
 	try {
-		const parsed = JSON.parse(await hashJson(hash));
+		const parsed = isShareText(hash) ? decodeShareText(hash) : JSON.parse(await hashJson(hash));
+		if (!parsed) return null;
 
 		// Validate and return
 		const uma1 = validateAndParseUmaJson(parsed.uma1);
