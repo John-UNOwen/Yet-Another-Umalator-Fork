@@ -99,11 +99,11 @@ const OLD_LINKS: [string, unknown, string][] = [
 ];
 
 const NEW_LINKS: [string, unknown, string][] = [
-	['everything', FULL, 'u1SXNOhtLeDK1WP1MwA1VSmAGgBckbSI--4Tlhvv5YKnDVgua_b9qud4Z-3EVtZYFfjppf_____0_UGhwCrdX9_cOcbsOvIOmmrCDwn5COh8-kWQQiJmi0nBAACJHEJGSIAARAACIAARAACIBMJAWBYaDS8g'],
+	['everything', FULL, 'u1SXNOhtLeDK1WP1MwA1VSmAGgBckbSI--4Tlhvv5YKnDVgua_b9qud4Z-3EVtZYFfjppf_____0_qDQ4BVur-_uHON2HXkHTTVhB4T8hHIfPpFkEIiZotJwQAAiRxCRkiAAEQAAiAAEQAAiATCQFQLDSNPw'],
 	['minimal', BARE, 'u1SQomL9EnfqZgEgABTxywENs'],
-	['every list entry', ENUMS, 'u1SQomL9LJ36mYBIAAU8ctjAAAAAPY1qy7uu3nCSBD0JKoCeqUiwVW3STMBd5lpN0GZekQ4Da4koCOfKMUCPiCAABwnA'],
-	['a built-in field', MOB_FIELD, 'u1SQomL9JJ36mYBIAAU8cslhyD6w'],
-	['real-sized', REAL_SIZED, 'u1SjgmIViL4lornTnaWdEClAAGKqqqqqqqc0BcyYnoGeCHw_MFQQqsIQSgiYjyTKUIQP49x0D5OAqAHb4Wqkhu0bNmyAkwIGGUlXXwSktAD1CezRDBhRAzIvU6hZEoa17AKdpMM5SP4pF4SUbxKMJeaEoQlKIVKcmkQgwnwVd9KNUAdvrnNavGsmptSGmqNUtWFNSa_UECT79W6FVcPtLcyT9WiZc2Hrs6IOmXn0QZtOXZkQY9_DygUM1MMVZdVLmYpTMAQnkbuogABEAAIgABEAAJAAFJ36gBCgACAAB9GA'],
+	['every list entry', ENUMS, 'u1SQomL9LJ36mYBIAAU8ctjAAAAAPUa1Zd3XbzQkgQ9CSqAnqlIsFVt0kzAXeZaTdBmXpEOA2uJKAjnyjFAj4ggAD3Tg'],
+	['a built-in field', MOB_FIELD, 'u1SQomL9JJ36mYBIAAU8cslg6xmA'],
+	['real-sized', REAL_SIZED, 'u1SjgmIViL4lornTnaWdEClAAGKqqqqqqqc0BcyYnoGeCHw_MFQQqsIQSgiYjyTKUIQP49x0D5OAqAHb4Wqkhu0bNmyAkwIGGUlXXwSktAD1CezRDBhRAzIvU6hZEoa17AKdpMM5SP4pF4SUbxKMJeaEoQlKIVKcmkQgwnwVd9KNUAdvrnNavGsmptSGmqNUtWFNSa_UECT7-rdCquH2luZJ-rRMubD12dEHTLz6IM2nLsyIMe_h5QKGalDFWXVS5mKUzAEJ5G7qIAARAACIAARAACQABSd-oAQoAAgADc2w'],
 ];
 
 test('older links load as before, percent-encoded or not', async (t) => {
@@ -172,7 +172,7 @@ test('every part of a state survives', (t) => {
 		['60 emoji', state({ field: { team: { name: '🐎'.repeat(30), runners: [] } } })],
 	];
 	for (const mode of ['compare', 'skill', 'optimizer']) cases.push([`mode ${mode}`, state({ mode })]);
-	for (const gate of ['auto', 0, 1, 2, 3, 4, 5, 6, 7, 8]) cases.push([`gate ${gate}`, state({ field: { gate } })]);
+	for (const gate of ['auto', 0, 1, 2, 3, 4, 5, 6, 7, 8, 17]) cases.push([`gate ${gate}`, state({ field: { gate } })]);
 	for (const layout of ['team', 'mob', 'h2h']) cases.push([`layout ${layout}`, state({ field: { layout } })]);
 	for (const seed of [0, 1, 4294967295]) cases.push([`seed ${seed}`, state({ field: { seed } })]);
 	for (const paired of [true, false]) cases.push([`paired ${paired}`, state({ field: { paired } })]);
@@ -240,10 +240,10 @@ test('4000 random states survive', (t) => {
 			if (chance(0.8)) s.field.seed = int(0, 4294967295);
 			if (chance(0.8)) s.field.paired = chance(0.5);
 			if (chance(0.8)) s.field.layout = of(['team', 'mob', 'h2h']);
-			if (chance(0.8)) s.field.gate = chance(0.4) ? 'auto' : int(0, 8);
+			if (chance(0.8)) s.field.gate = chance(0.4) ? 'auto' : int(0, 17);
 			if (chance(0.8)) s.field.preset = of(['bare', 'default', text(), `team:${int(0, 2 ** 50).toString(36)}`]);
 			if (chance(0.5)) {
-				s.field.team = { name: text(), runners: list(8, () => runner(earlier)) };
+				s.field.team = { name: text(), runners: list(int(1, 17), () => runner(earlier)) };
 				if (chance(0.5)) s.field.team.teams = list(8, () => int(0, 2));
 			}
 		}
@@ -265,6 +265,7 @@ test('a state the format cannot hold goes into the older format, unchanged', asy
 		['a skill id that is not a number', state({ uma1: uma({ skills: ['200012-x'] }) })],
 		['300 skills', state({ uma1: uma({ skills: Array(300).fill('200012') }) })],
 		['half a surrogate pair', state({ field: { team: { name: '\uD83D', runners: [] } } })],
+		['32 field runners', state({ field: { team: { name: 'x', runners: Array(32).fill(MOB) } } })],
 		['a hint level above 7', state({ skillHints: { '200012': 9 } })],
 		['a missing part', { ...state(), samples: undefined }],
 	];

@@ -1,9 +1,10 @@
 /**
  * Team presets: user-made mob fields.
  *
- * A field is 9 gates: the tested uma and 8 mobs. The built-in fields live in
+ * A field is the tested uma and its mobs: 8 in the built-in fields, 1 to 17 in a
+ * user's own. The built-in fields live in
  * engines/globalsim/mob-presets.json as engine-ready runners; a team preset
- * keeps its 8 runners as UmaStates (the same model as Uma 1 and the saved
+ * keeps its runners as UmaStates (the same model as Uma 1 and the saved
  * builds), so a runner can come from a saved build, the roster or a race file
  * and be edited with the uma panel. When a race runs, teamToMobPreset turns the
  * runners into engine runners with the same mapping as the tested uma
@@ -22,8 +23,9 @@ import { validateAndParseUmaJson } from './storage';
 import { convertUmaStateForWorker } from './simulation-utils';
 import { HorseState } from '../../components/HorseDefTypes';
 import { toGlobalSimRunner } from './engines/globalsim/adapter';
-import { FIELD_SIZE, MobPreset, MobRunnerSpec } from './engines/globalsim/mobs';
+import { FIELD_SIZE, MAX_FIELD_SIZE, MIN_FIELD_SIZE, MobPreset, MobRunnerSpec } from './engines/globalsim/mobs';
 
+/** Runners besides you in a built-in field and in a 3v3v3 team race. */
 export const TEAM_SIZE = FIELD_SIZE - 1;
 export const TEAM_PREFIX = 'team:';
 export const TEAM_STORAGE_KEY = 'umalator_v2_team_presets';
@@ -35,9 +37,9 @@ export function isBuiltinField(builtins: object, id: unknown): id is string {
 	return typeof id === 'string' && Object.prototype.hasOwnProperty.call(builtins, id);
 }
 
-/** A fixed gate the 9-gate field can hold, else null. */
-export function fieldGate(gate: unknown): number | null {
-	return typeof gate === 'number' && Number.isInteger(gate) && gate >= 0 && gate < FIELD_SIZE ? gate : null;
+/** A fixed gate a field of `size` racers can hold, else null. */
+export function fieldGate(gate: unknown, size = FIELD_SIZE): number | null {
+	return typeof gate === 'number' && Number.isInteger(gate) && gate >= 0 && gate < size ? gate : null;
 }
 
 export interface TeamPreset {
@@ -82,14 +84,19 @@ export function parseTeamTags(json: unknown): TeamTag[] | null {
 
 /** Why these tags can't race 3v3v3, or null: every team needs 3 runners, you included. */
 export function teamTagsProblem(tags: TeamTag[]): string | null {
+	if (tags.length !== TEAM_SIZE) return `It races 3 teams of 3, so the field needs ${FIELD_SIZE} racers.`;
 	const counts = [1, 0, 0];
 	for (const t of tags) counts[t]++;
 	if (counts.every((c) => c === TEAM_MEMBERS)) return null;
 	return `Each team needs ${TEAM_MEMBERS} runners, but ${TEAM_LABELS.map((l, i) => `${l} has ${counts[i]}`).join(', ')}.`;
 }
 
-/** The teams a run uses: the grid rows with a random gate, the field's own tags with a fixed one. */
-export function activeTeamTags(team: { teams?: TeamTag[] } | null, fixedGate: boolean): TeamTag[] {
+/**
+ * The teams a run uses: the grid rows with a random gate, the field's own tags
+ * with a fixed one. Empty when the field's size can't be 3 teams of 3.
+ */
+export function activeTeamTags(team: { runners?: UmaState[]; teams?: TeamTag[] } | null, fixedGate: boolean): TeamTag[] {
+	if (team?.runners && team.runners.length !== TEAM_SIZE) return [];
 	return fixedGate && team?.teams ? team.teams : rowTeams();
 }
 
@@ -101,18 +108,18 @@ export function cleanName(name: unknown, fallback = 'Custom field'): string {
 	return s || fallback;
 }
 
-/** A team from untrusted JSON (storage, a link): 8 valid runners, else null. */
+/** A team from untrusted JSON (storage, a link): 1 to 17 valid runners, else null. */
 export function parseTeamData(json: unknown): TeamData | null {
 	if (!json || typeof json !== 'object') return null;
 	const j = json as Record<string, unknown>;
-	if (!Array.isArray(j.runners) || j.runners.length !== TEAM_SIZE) return null;
+	if (!Array.isArray(j.runners) || j.runners.length < MIN_FIELD_SIZE - 1 || j.runners.length > MAX_FIELD_SIZE - 1) return null;
 	const runners: UmaState[] = [];
 	for (const r of j.runners) {
 		const uma = validateAndParseUmaJson(r);
 		if (!uma) return null;
 		runners.push(uma);
 	}
-	const teams = parseTeamTags(j.teams);
+	const teams = runners.length === TEAM_SIZE ? parseTeamTags(j.teams) : null;
 	return teams ? { name: cleanName(j.name), runners, teams } : { name: cleanName(j.name), runners };
 }
 
@@ -225,19 +232,19 @@ export function teamToMobPreset(team: TeamData, knownSkillIds?: ReadonlySet<stri
 }
 
 /**
- * The cell layout of the 3×3 grid, gate by gate: 'you' for the tested uma,
+ * The cell layout of the gate grid, gate by gate: 'you' for the tested uma,
  * 'uma2' for the second build in a head-to-head race, or a runner index. Mobs
  * fill the free gates in preset order, as buildMobField and buildH2hMobField
  * place them; in head-to-head the last runner sits out.
  */
 export type GridCell = 'you' | 'uma2' | number;
 
-export function gridCells(gate: number, h2h: boolean): GridCell[] {
-	const cells: (GridCell | null)[] = Array(FIELD_SIZE).fill(null);
+export function gridCells(gate: number, h2h: boolean, size = FIELD_SIZE): GridCell[] {
+	const cells: (GridCell | null)[] = Array(size).fill(null);
 	cells[gate] = 'you';
-	if (h2h) cells[(gate + 1) % FIELD_SIZE] = 'uma2';
+	if (h2h) cells[(gate + 1) % size] = 'uma2';
 	let next = 0;
-	for (let g = 0; g < FIELD_SIZE; g++) if (cells[g] === null) cells[g] = next++;
+	for (let g = 0; g < size; g++) if (cells[g] === null) cells[g] = next++;
 	return cells as GridCell[];
 }
 
@@ -246,7 +253,7 @@ export function gridCells(gate: number, h2h: boolean): GridCell[] {
  * runner order that places every runner where the user put it.
  */
 export function swapCells<T>(runners: T[], gate: number, a: number, b: number): { gate: number; runners: T[] } {
-	const cells = gridCells(gate, false);
+	const cells = gridCells(gate, false, runners.length + 1);
 	[cells[a], cells[b]] = [cells[b], cells[a]];
 	const newGate = cells.indexOf('you');
 	const order = cells.filter((c): c is number => typeof c === 'number');
@@ -260,9 +267,10 @@ export function swapCells<T>(runners: T[], gate: number, a: number, b: number): 
  * runner that sits out stays out. Returns the runner order for the new gate.
  */
 export function moveYou<T>(runners: T[], gate: number, newGate: number, h2h: boolean): T[] {
-	const before = gridCells(gate, h2h);
-	const after = gridCells(newGate, h2h);
-	const pair = (g: number) => (h2h ? [g, (g + 1) % FIELD_SIZE] : [g]);
+	const size = runners.length + 1;
+	const before = gridCells(gate, h2h, size);
+	const after = gridCells(newGate, h2h, size);
+	const pair = (g: number) => (h2h ? [g, (g + 1) % size] : [g]);
 	// The gate each slot of the new order lands on, and who stays put there.
 	const slots = after.map((c, g) => (typeof c === 'number' ? g : -1)).filter((g) => g >= 0);
 	const placed = slots.map((g) => (typeof before[g] === 'number' ? (before[g] as number) : -1));
@@ -273,6 +281,16 @@ export function moveYou<T>(runners: T[], gate: number, newGate: number, h2h: boo
 	freed.forEach((g, i) => { placed[slots.indexOf(g)] = displaced[i]; });
 	const racing = slots.length;
 	return [...placed.map((r) => runners[r]), ...runners.slice(racing)];
+}
+
+/**
+ * A field's runners for a race of `size`, you included. The last runners go
+ * first when it shrinks, and new slots repeat `fill` in order. Team picks only
+ * fit 3 teams of 3, so any other size drops them.
+ */
+export function resizeField(field: { runners: UmaState[]; teams?: TeamTag[] }, size: number, fill: UmaState[]): { runners: UmaState[]; teams?: TeamTag[] } {
+	const runners = Array.from({ length: size - 1 }, (_, i) => field.runners[i] ?? { ...fill[i % fill.length] });
+	return field.teams && field.teams.length === runners.length ? { runners, teams: field.teams } : { runners };
 }
 
 /** Same runners in the same order (for matching a shared team to a saved one). */

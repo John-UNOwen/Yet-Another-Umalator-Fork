@@ -15,7 +15,8 @@ import { createFolder, getFolders, getHorseSlots, saveHorseSlot } from './storag
 import {
 	RaceHorse, RaceImport, parseRaceImport, hakurakuShareId, fetchHakurakuShare, raceTeams,
 } from './race-import';
-import { TEAM_SIZE, TEAM_LABELS, TeamData, TeamTag, uniqueName } from './team-presets';
+import { MAX_FIELD_SIZE } from './engines/globalsim/mobs';
+import { TEAM_LABELS, TeamData, TeamTag, uniqueName } from './team-presets';
 
 /** Larger than any real race export (those are 45 KB to 0.5 MB). */
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
@@ -140,9 +141,10 @@ export function RaceImportModal({ isOpen, onClose, fallbackCourseId, onSaved, on
 	const pickedHorses = useMemo(() => (race ? race.horses.filter((h) => picked.has(h.gate)) : []), [race, picked]);
 	const me = race?.horses.find((h) => h.gate === meGate) ?? null;
 	const others = race && me ? race.horses.filter((h) => h !== me) : [];
-	const canTeam = !!me && others.length >= TEAM_SIZE;
-	// The field has 9 gates: a horse past the 9th (a 12-horse race) can't keep its own.
-	const gatesFit = !!me && me.gate < TEAM_SIZE + 1;
+	const canTeam = !!me && others.length > 0;
+	const fieldRunners = others.slice(0, MAX_FIELD_SIZE - 1);
+	// A gate past the field's last one (a race file with gaps) can't be kept.
+	const gatesFit = !!me && me.gate <= fieldRunners.length;
 	// The race's own teams (3 trainers x 3 horses), by trainer.
 	const tags = useMemo(() => (race && me ? raceTeams(race.horses, me) : null), [race, me]);
 	const tagOf = (h: RaceHorse): TeamTag => tags![race!.horses.indexOf(h)];
@@ -181,7 +183,7 @@ export function RaceImportModal({ isOpen, onClose, fallbackCourseId, onSaved, on
 		// Gate order, so with the race's gates every runner keeps its own stall.
 		// With a random gate the grid rows are the teams, so the runners go in
 		// team order: your 2 teammates, then each rival team.
-		let field = others.slice(0, TEAM_SIZE);
+		let field = fieldRunners;
 		if (teamsOn && !keepGates) field = [...field].sort((a, b) => tagOf(a) - tagOf(b));
 		onUseAsTeam({
 			race,
@@ -283,18 +285,18 @@ export function RaceImportModal({ isOpen, onClose, fallbackCourseId, onSaved, on
 						{tags && asTeams && <span class="v2-race-import-hint">{teamText}</span>}
 						<Checkbox checked={useGates && (gatesFit || !me)} onChange={setUseGates} label="Keep the race's gates (fixed gate)" disabled={!!me && !gatesFit} />
 						{me && !gatesFit && (
-							<span class="v2-race-import-hint">Your horse started in gate {me.gate + 1}, past the field's 9 gates, so the runners keep their order but not their gates.</span>
+							<span class="v2-race-import-hint">Your horse started in gate {me.gate + 1}, past the field's {fieldRunners.length + 1} gates, so the runners keep their order but not their gates.</span>
 						)}
 						<Checkbox
 							checked={useConditions}
 							onChange={setUseConditions}
 							label={race.courseId === null ? "Use the race's conditions (the app doesn't know its course)" : "Use the race's course and conditions"}
 						/>
-						{me && others.length > TEAM_SIZE && (
-							<span class="v2-race-import-hint">The field holds 8 runners besides you, so the last {others.length - TEAM_SIZE} by gate are left out.</span>
+						{me && others.length > fieldRunners.length && (
+							<span class="v2-race-import-hint">The field holds {MAX_FIELD_SIZE} racers, so the last {others.length - fieldRunners.length} by gate are left out.</span>
 						)}
-						{me && others.length < TEAM_SIZE && (
-							<span class="v2-race-import-hint">A team needs 8 runners besides you; this race has {others.length}.</span>
+						{me && !others.length && (
+							<span class="v2-race-import-hint">This race has no other runners, so it can't make a field.</span>
 						)}
 					</div>
 					{error && <div class="v2-race-import-error" role="alert">{error}</div>}

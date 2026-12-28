@@ -446,16 +446,16 @@ function pct(x: number): string {
 	return Number.isFinite(x) ? `${(x * 100).toFixed(1)}%` : '—';
 }
 
-/** 9-bucket placing histogram (finish positions, 9-runner field, D3). */
 const ORDINAL = (k: number) => `${k + 1}${k === 0 ? 'st' : k === 1 ? 'nd' : k === 2 ? 'rd' : 'th'}`;
 
+/** How often an uma finished in each place, one bar per racer. */
 function PlacingBars({ label, counts, colorClass }: { label: string; counts: number[]; colorClass: string }) {
 	const total = counts.reduce((a, b) => a + b, 0) || 1;
 	const max = Math.max(1, ...counts);
 	return (
 		<div className={`v2-gs-placing ${colorClass}`}>
 			<span className="v2-gs-placing-label">{label}</span>
-			<div className="v2-gs-placing-bars">
+			<div className={`v2-gs-placing-bars${counts.length > 9 ? ' many' : ''}`} style={{ '--places': counts.length } as any}>
 				{counts.map((c, i) => (
 					<div key={i} className="v2-gs-placing-bar" title={`${ORDINAL(i)}: ${c.toLocaleString()} race${c === 1 ? '' : 's'} (${pct(c / total)})`}>
 						<span className="v2-gs-placing-n">{c > 0 ? pct(c / total) : ''}</span>
@@ -502,11 +502,12 @@ function GlobalSimStatsBlock({ gs, isRunning }: { gs: GlobalSimStats; isRunning:
 	};
 	const survival = (left: number[] | undefined, n: number | undefined) => left && n != null ? hpSurvivalRate(left, n, survivalM) : NaN;
 	const hasSpurt = Number.isFinite(gs.fullSpurtRate1 ?? NaN) || Number.isFinite(gs.fullSpurtRate2 ?? NaN);
+	const racers = gs.placing1.length;
 	const layoutNote = gs.fieldLayout === 'h2h'
-		? 'Head-to-head: both umas in every race + 7 mobs, mirrored gate pairs; margin = averaged finish difference.'
+		? `Head-to-head: both umas in every race + ${racers - 2} mob${racers === 3 ? '' : 's'}, mirrored gate pairs; margin = averaged finish difference.`
 		: gs.fieldLayout === 'team'
 			? 'Team (3v3v3): each uma races its own race with the same teammates and rivals; margin = full-field finish difference.'
-			: '9-runner mob field; margin = full-field finish difference.';
+			: `${racers}-racer field; margin = full-field finish difference.`;
 	return (
 		<div className="v2-gs-card">
 			<div className="v2-gs-card-header">

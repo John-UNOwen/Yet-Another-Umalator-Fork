@@ -49,7 +49,7 @@ import type { HorseState } from '../../../../components/HorseDefTypes';
 import { GroundCondition, Weather, Season, Time, Grade } from '../../../../uma-skill-tools/RaceParameters';
 import skillmeta from '../../../../skill_meta.json';
 import { buildGlobalSimRequest, AdapterConfig } from './adapter';
-import { buildMobField, deriveGate, MobPreset, MobError } from './mobs';
+import { buildMobField, deriveGate, fieldSizeOf, MobPreset, MobError } from './mobs';
 import { createGlobalsimPool, GlobalsimPool, PoolJob, WorkerFactory, resolveThreadCount } from './pool';
 import { DEFAULT_CHUNK_SIZE, globalsimSeedList, hashString64, mergeCanonicalField, streamModeTag } from './compare';
 import { SeedCompactRecord, CompareAggregate, newAggregate, addPair, summarizeAggregate } from './metrics';
@@ -196,7 +196,7 @@ function buildGateBatchJobs(
 	const merged = mergeCanonicalField(player, 0, mobs);
 	const request = { ...(res.value as any), horses: merged.horses, playerHorseIndex: merged.playerIndex };
 	const setupKey = `gs|chart|${variantKey}|c${conds.courseId}|gN|${modeTag}|${hashString64(JSON.stringify({ g: conds.ground, w: conds.weather, s: conds.season, t: conds.time, gr: conds.grade ?? null, h: request.horses }))}`;
-	const gates = seeds.map((s) => deriveGate(s));
+	const gates = seeds.map((s) => deriveGate(s, fieldSizeOf(conds.mobPreset)));
 	for (let c = 0; c < seeds.length; c += chunkSize) {
 		jobs.push({
 			id: `${variantKey}|gN|${options.idTag ?? ''}${c}`,
@@ -234,7 +234,7 @@ export function buildGlobalsimChartJobs(
 	}
 	const groups = new Map<number, number[]>();
 	for (const s of seeds) {
-		const g = conds.fixedGate ?? deriveGate(s);
+		const g = conds.fixedGate ?? deriveGate(s, fieldSizeOf(conds.mobPreset));
 		const arr = groups.get(g);
 		if (arr) arr.push(s); else groups.set(g, [s]);
 	}

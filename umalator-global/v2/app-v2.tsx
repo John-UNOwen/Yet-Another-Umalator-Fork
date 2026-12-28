@@ -503,10 +503,14 @@ function App() {
   const activeMobPreset = activeField.preset;
   // Collapsible "Advanced" strip in the header (threads / sim server / notices).
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [globalsimGate, setGlobalsimGate] = useState<number | "auto">(savedField.gate ?? "auto");
+  const [chosenGate, setGlobalsimGate] = useState<number | "auto">(savedField.gate ?? "auto");
+  // Racers in the field, the tested uma included. A fixed gate past a smaller
+  // field's last one races from its last gate.
+  const fieldSize = (activeTeam ?? activeMobPreset).runners.length + 1;
+  const globalsimGate = chosenGate === "auto" ? chosenGate : Math.min(chosenGate, fieldSize - 1);
   // Compare field layout: 'team' races the field as 3 teams of 3; 'mob'
-  // isolates each build against 8 mobs; 'h2h' races both umas together
-  // against 7 mobs (mirrored gate pairs). Compare only: the skill chart and
+  // isolates each build against the field's mobs; 'h2h' races both umas together
+  // against all but the last mob (mirrored gate pairs). Compare only: the skill chart and
   // the optimizer always use the mob layout.
   const [globalsimLayout, setGlobalsimLayout] = useState<"team" | "mob" | "h2h">(savedField.layout ?? "mob");
   // Team layout: the field's teams (the grid rows with a random gate, the
@@ -533,6 +537,7 @@ function App() {
       ...Object.entries(mobPresets).map(([value, p]: [string, any]) => ({ value, label: `Field: ${p.name}` })),
       ...teams.map((t) => ({ value: teamFieldId(t), label: `Field: ${t.name}` })),
     ],
+    fieldSize,
     onConfigureTeam: () => {
       // The phone settings sheet sits above dialogs: close it first.
       setMobileSettingsOpen(false);
@@ -879,7 +884,7 @@ function App() {
           // (a same-runners field with other picks would race other teams).
           const shared = f.preset && isTeamId(f.preset) ? parseTeamData(f.team) : null;
           if (f.preset && isTeamId(f.preset) && !shared) {
-            setGlobalsimError("The link's field could not be read (it needs 8 valid runners), so your current field is kept.");
+            setGlobalsimError("The link's field could not be read (it needs 1 to 17 valid runners), so your current field is kept.");
           }
           if (shared) {
             const saved = loadTeamPresets();
@@ -936,11 +941,10 @@ function App() {
     setGlobalsimFieldPreset(teamFieldId(team));
     if (c.loadMe) setUma1(c.me.uma);
     // A race of three teams races them (Team layout). Otherwise its lineup is
-    // the mob layout: head-to-head would put Uma 2 in a gate and sit the 8th
+    // the mob layout: head-to-head would put Uma 2 in a gate and sit the last
     // runner out.
     setGlobalsimLayout(c.asTeams && c.team.teams ? "team" : "mob");
-    // A gate past the 9th (a 12-horse race) has no place in the field.
-    const g = fieldGate(c.me.gate);
+    const g = fieldGate(c.me.gate, team.runners.length + 1);
     if (c.useGates && g !== null) setGlobalsimGate(g);
     if (c.useConditions) {
       setSelectedPresetId(null);
@@ -1585,7 +1589,7 @@ function App() {
       }
 
       // GlobalSim compare: BOTH sides of the compare run through the wasm
-      // worker pool (9-runner mob field, paired by seed).
+      // worker pool (full field, paired by seed).
       {
         const controller = new AbortController();
         compareAbortRef.current = controller;

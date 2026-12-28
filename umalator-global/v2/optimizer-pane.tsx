@@ -1023,7 +1023,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 	// An imported career reports the skills its skill screen offered, and the hint
 	// names that count. Without one, the run's option space is the pool in play.
 	const wideHint = wideCareerHint(preset, career ? career.offered.length : optionCount, !!career);
-	const fieldName = mobPreset?.name ? (/field$/i.test(mobPreset.name) ? mobPreset.name : `${mobPreset.name} field`) : '9-runner field';
+	const fieldName = mobPreset?.name ? (/field$/i.test(mobPreset.name) ? mobPreset.name : `${mobPreset.name} field`) : `${mobPreset.runners.length + 1}-racer field`;
 	const setAdv = (k: keyof AdvancedSettings) => (v: number | null) => setAdvanced((a) => ({ ...a, [k]: v }));
 	const advancedChanged = Object.values(advanced).some((v) => v != null);
 	const L = TUNING_LIMITS;

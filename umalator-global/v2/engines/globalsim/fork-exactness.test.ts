@@ -56,9 +56,9 @@ function horseWithSkills(ids: string[]): HorseState {
 }
 
 /** The app's own request builder for one build at one fixed gate. */
-function requestFor(ids: string[], gate: number): any {
+function requestFor(ids: string[], gate: number, preset = mobPreset): any {
 	const horse = horseWithSkills(ids);
-	const { mobs, errors } = buildMobField(mobPreset, 0, { fixedGate: gate });
+	const { mobs, errors } = buildMobField(preset, 0, { fixedGate: gate });
 	if (errors.length) throw new Error(errors.map(e => e.message).join(' | '));
 	const ready = buildGlobalSimRequest({
 		courseId: COURSE, groundCondition: GroundCondition.Good, weather: Weather.Sunny,
@@ -122,6 +122,23 @@ test('fork entry answers the same records as plain compact runs', async t => {
 	t.ok(forkedTotal >= 2, `some variants fork (${forkedTotal} across seeds)`);
 	t.ok(copiedTotal >= 2, `some variants copy (${copiedTotal} across seeds)`);
 	fork.free();
+	t.end();
+});
+
+test('fork entry stays exact in fields of 2, 5 and 18 racers', async t => {
+	const mod = await loadPkg();
+	const plan = { id: 'add', skills: [...BASE_SKILLS, ADDED] };
+	for (const size of [2, 5, 18]) {
+		const preset = { ...mobPreset, runners: Array.from({ length: size - 1 }, (_, i) => mobPreset.runners[i % 8]) };
+		const fork = new mod.PreparedRace(JSON.stringify(withGhosts(requestFor(BASE_SKILLS, 0, preset), [ADDED])));
+		for (const gate of [0, size - 1]) {
+			const reply = JSON.parse(fork.run_fork_compact(BASE_SEED, gate, JSON.stringify([plan]), '', -1, DISTANCE));
+			t.equal(reply.forkFallback, undefined, `${size} racers, gate ${gate}: no seed-level fallback`);
+			t.equal(reply.incumbent, compact(mod, requestFor(BASE_SKILLS, gate, preset), BASE_SEED), `${size} racers, gate ${gate}: incumbent`);
+			t.equal(reply.variants[0].record, compact(mod, requestFor(plan.skills, gate, preset), BASE_SEED), `${size} racers, gate ${gate}: added skill`);
+		}
+		fork.free();
+	}
 	t.end();
 });
 

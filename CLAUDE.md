@@ -432,7 +432,8 @@ fan-club state, the training levels and `live_data_set`.
 ### Team presets and race import
 
 The **Edit field** button in front of the Field select opens `v2/team-modal.tsx`: make, duplicate,
-rename and delete fields, and lay out the 9 gates on a 3×3 grid (one cell is the tested uma).
+rename and delete fields, set how many racers a field has, and lay out its gates in rows of 3 (one
+cell is the tested uma).
 The modal also holds the Gate (Fixed / Random) and Layout (Team / Mob field / Head-to-head) switches,
 which are the same settings as the header's.
 
@@ -451,6 +452,13 @@ Both fields run 1600 speed, 2000 stamina, 1200 power, 1200 guts and 1200 wisdom.
   engine table lacks are left out and counted. Built-in presets keep their own data (skill ids as bare
   strings, which the engine reads as level 1), so a duplicated built-in races its skills at the
   measured level.
+- **Field size**: a field races 2 to 18 racers with the tested uma (`MIN_FIELD_SIZE` and
+  `MAX_FIELD_SIZE` in `engines/globalsim/mobs.ts`, 18 is the game's own limit). The size is the
+  field's runner count plus one (`fieldSizeOf`), never a setting of its own. The Racers select
+  (`resizeField`) fills new slots from the default runners, and on a built-in field it makes a copy.
+  `FIELD_SIZE` (9) is only the built-in and 3v3v3 size: the Team layout and the Team league need
+  exactly 9. A gate past the field's last one is clamped to it. An 18-racer race takes about twice
+  as long as a 9-racer one.
 - **Grid vs engine**: mobs fill the free gates in preset order (`buildMobField`); head-to-head puts
   Uma 2 in the gate after yours, and runner 8 sits out. `gridCells` draws exactly that, and
   `swapCells` reorders the runners so a swap moves only the two cells. `npm run test:team` checks
@@ -515,8 +523,8 @@ gate and apply the race's course and conditions, which rebuilds the race's lineu
 three trainers with three horses each (a Champions Meeting), `raceTeams` tags the horses by trainer
 (yours, then the other two in gate order), the field keeps those tags and Compare switches to the
 Team layout instead; with a random gate the runners are put in team order, since the grid rows are
-the teams then. A checkbox turns this off. A horse past the
-9th gate (a 12-horse race) can't keep its gate, so the gate option is turned off for it.
+the teams then. A checkbox turns this off. Any race of up
+to 18 horses makes a field of its own size, and every horse can keep its gate.
 
 Field ids are checked with `isBuiltinField` (own keys of `mob-presets.json` only), never `id in
 mobPresets`, since a link or session could otherwise name `__proto__`. Tabs share the field list
@@ -926,7 +934,7 @@ interface VelocityOverlayProps {
 
 ## Simulation Limitations
 
-The app runs a **full field**: the tested uma plus eight mobs drawn from `umalator-global/v2/engines/globalsim/mob-presets.json`, so position, speed and HP traces and the finish margin come from a real race, not a solo run. Compare is paired-seed (both builds over the same seeds), and the skill chart measures each skill against the baseline build. Its Wins gained column is the share of races lost without the skill and won (1st place) with it, and the Mean cell's tooltip gives the ahead, behind and tied shares. A tie is a pair of bit-identical races: with paired random streams, a seed where the builds' difference never touches the race (a skill that does not fire, or two identical builds) finishes both races at exactly the same time. Compare shows its Ties tile only when a run has one. Compare takes up to `MAX_SAMPLES` (a million, in `v2/storage.ts`) samples; the skill chart stays capped at `CHART_MAX_SEEDS`.
+The app runs a **full field**: the tested uma plus the field's mobs (eight in the built-in fields in `umalator-global/v2/engines/globalsim/mob-presets.json`, 1 to 17 in a custom one), so position, speed and HP traces and the finish margin come from a real race, not a solo run. Compare is paired-seed (both builds over the same seeds), and the skill chart measures each skill against the baseline build. Its Wins gained column is the share of races lost without the skill and won (1st place) with it, and the Mean cell's tooltip gives the ahead, behind and tied shares. A tie is a pair of bit-identical races: with paired random streams, a seed where the builds' difference never touches the race (a skill that does not fire, or two identical builds) finishes both races at exactly the same time. Compare shows its Ties tile only when a run has one. Compare takes up to `MAX_SAMPLES` (a million, in `v2/storage.ts`) samples; the skill chart stays capped at `CHART_MAX_SEEDS`.
 
 The caveats below are inherited from the removed single-uma solver. They have **not** been re-validated against GlobalSim, so treat them as open questions rather than current facts:
 

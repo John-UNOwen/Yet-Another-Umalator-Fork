@@ -76,6 +76,25 @@ test('gate draw spreads across seeds and is stable over repeats', (t) => {
 	t.end();
 });
 
+test('a bigger or smaller field: every gate is drawn and filled once', (t) => {
+	const { presets } = parseMobPresets(raw);
+	for (const size of [2, 5, 18]) {
+		const preset = { name: 't', runners: Array.from({ length: size - 1 }, (_, i) => presets['default'].runners[i % 8]) };
+		const drawn = new Set<number>();
+		let bad = 0;
+		for (let seed = 1; seed <= 400; seed++) {
+			const { playerGate, mobs, errors } = buildMobField(preset, seed);
+			drawn.add(playerGate);
+			const gates = [playerGate, ...mobs.map((m) => m.gateIndex)].sort((a, b) => a - b);
+			if (errors.length || gates.join() !== Array.from({ length: size }, (_, g) => g).join()) bad++;
+		}
+		t.equal(bad, 0, `${size} racers: every gate held once`);
+		t.equal(drawn.size, size, `${size} racers: you can start in any gate`);
+		t.ok(buildMobField(preset, 0, { fixedGate: size }).errors.length, 'a gate past the field is refused');
+	}
+	t.end();
+});
+
 test('fixed-gate mode', (t) => {
 	const { presets } = parseMobPresets(raw);
 	const { playerGate, mobs, errors } = buildMobField(presets['default'], 123, { fixedGate: 4 });

@@ -15,7 +15,7 @@ import { MEASURED_SKILL_LEVEL } from './engines/globalsim/adapter';
 import { parseRaceImport, hakurakuShareId, raceTeams } from './race-import';
 import {
 	TEAM_SIZE, parseTeamData, loadTeamPresets, saveTeamPresets, teamToMobPreset, mobRunnerToUma,
-	gridCells, swapCells, uniqueName, sameRunners, sameField, moveYou, isBuiltinField, fieldGate,
+	gridCells, swapCells, uniqueName, sameRunners, sameField, resizeField, moveYou, isBuiltinField, fieldGate,
 	rowTeams, parseTeamTags, teamTagsProblem, activeTeamTags, pairTags, unpairTags, TeamTag,
 } from './team-presets';
 import { parseFieldSettings } from './storage';
@@ -153,11 +153,10 @@ test('an unknown course falls back to the selected one, with a warning', (t) => 
 
 const runners = (): UmaState[] => parseRaceImport(horseActRace(), TURF_COURSE)!.horses.slice(0, TEAM_SIZE).map((h) => h.uma);
 
-test('parseTeamData takes exactly 8 valid runners', (t) => {
+test('parseTeamData takes only valid runners', (t) => {
 	const ok = parseTeamData({ name: '  My field ', runners: runners() });
 	t.ok(ok);
 	t.equal(ok!.name, 'My field');
-	t.equal(parseTeamData({ name: 'x', runners: runners().slice(0, 7) }), null, '7 runners');
 	t.equal(parseTeamData({ name: 'x', runners: [...runners().slice(0, 7), { speed: 'fast' }] }), null, 'a bad runner');
 	t.equal(parseTeamData({ name: '', runners: runners() })!.name, 'Custom field', 'empty name');
 	t.end();
@@ -268,6 +267,56 @@ test('swapping cells moves exactly the two runners', (t) => {
 	t.end();
 });
 
+test('a field of any size: the grid matches the engine and swaps move two runners', (t) => {
+	for (const size of [2, 3, 5, 12, 18]) {
+		const preset: MobPreset = { name: 't', runners: Array.from({ length: size - 1 }, (_, i) => ({ ...tagged.runners[0], speed: 1000 + i })) };
+		const names = preset.runners.map((r) => r.speed - 1000);
+		const bad: string[] = [];
+		for (let gate = 0; gate < size; gate++) {
+			for (const h2h of [false, true]) {
+				const cells = gridCells(gate, h2h, size);
+				const { mobs, errors } = h2h ? buildH2hMobField(preset, gate, (gate + 1) % size) : buildMobField(preset, 0, { fixedGate: gate });
+				if (errors.length || mobs.length !== size - (h2h ? 2 : 1)) bad.push(`gate ${gate}: ${mobs.length} mobs`);
+				if (mobs.some((m) => cells[m.gateIndex] !== m.speed - 1000)) bad.push(`gate ${gate} h2h ${h2h}: grid and engine differ`);
+			}
+			for (let to = 0; to < size; to++) {
+				const label = (g: number, rs: number[]) => gridCells(g, false, size).map((c) => (c === 'you' ? c : rs[c as number]));
+				const want = label(gate, names);
+				[want[gate], want[to]] = [want[to], want[gate]];
+				const res = swapCells(names, gate, gate, to);
+				if (JSON.stringify(label(res.gate, res.runners)) !== JSON.stringify(want)) bad.push(`swap ${gate} and ${to}`);
+				if ([...moveYou(names, gate, to, true)].sort((a, b) => a - b).join() !== names.join()) bad.push(`move ${gate} to ${to} lost a runner`);
+			}
+		}
+		t.deepEqual(bad, [], `${size} racers`);
+	}
+	t.end();
+});
+
+test('resizeField keeps the first runners, fills new slots and drops picks that no longer fit', (t) => {
+	const mine = runners(), fill = (mobPresets as any).default.runners.map(mobRunnerToUma) as UmaState[];
+	const teams = [0, 0, 1, 1, 1, 2, 2, 2] as TeamTag[];
+	const big = resizeField({ runners: mine, teams }, 18, fill);
+	t.equal(big.runners.length, 17);
+	t.ok(sameRunners(big.runners.slice(0, 8), mine), 'yours come first');
+	t.ok(sameRunners(big.runners.slice(8), [...fill, ...fill, ...fill].slice(8, 17)), 'then the default runners, in order');
+	t.notOk(big.teams, 'team picks only fit 9 racers');
+	t.equal(resizeField(big, 2, fill).runners.length, 1);
+	t.deepEqual(resizeField({ runners: mine, teams }, 9, fill), { runners: mine, teams }, 'the same size changes nothing');
+	t.end();
+});
+
+test('fields of 2 to 18 racers load, others and stray team picks do not', (t) => {
+	const some = (n: number) => Array.from({ length: n }, (_, i) => runners()[i % 8]);
+	for (const n of [1, 5, 8, 17]) t.equal(parseTeamData({ name: 'x', runners: some(n) })?.runners.length, n, `${n + 1} racers`);
+	for (const n of [0, 18, 40]) t.equal(parseTeamData({ name: 'x', runners: some(n) }), null, `${n + 1} racers refused`);
+	t.notOk(parseTeamData({ name: 'x', runners: some(5), teams: [0, 0, 1, 1, 1, 2, 2, 2] })?.teams);
+	t.deepEqual(activeTeamTags({ runners: some(11) }, false), []);
+	t.ok(teamTagsProblem([]), 'the Team layout then says why it cannot run');
+	t.equal(teamTagsProblem(activeTeamTags({ runners: some(8) }, false)), null);
+	t.end();
+});
+
 test('uniqueName', (t) => {
 	t.equal(uniqueName('A', []), 'A');
 	t.equal(uniqueName('A', ['A']), 'A (2)');
@@ -293,8 +342,10 @@ test('isBuiltinField takes only own preset keys', (t) => {
 });
 
 test('fieldGate takes only the 9 gates', (t) => {
-	t.deepEqual([0, 8].map(fieldGate), [0, 8]);
-	t.deepEqual([9, 12, -1, 1.5, 'auto', NaN].map(fieldGate), [null, null, null, null, null, null]);
+	t.deepEqual([0, 8].map((g) => fieldGate(g)), [0, 8]);
+	t.deepEqual([9, 12, -1, 1.5, 'auto', NaN].map((g) => fieldGate(g)), [null, null, null, null, null, null]);
+	t.deepEqual([4, 5, 17].map((g) => fieldGate(g, 5)), [4, null, null], 'or the gates of another field size');
+	t.equal(fieldGate(17, 18), 17);
 	t.end();
 });
 
@@ -403,12 +454,12 @@ test('a share link carries a team that matches the saved one', async (t) => {
 	t.ok(sameRunners(stored.runners, shared.runners), 'matches the saved team, so no "(shared)" copy is added');
 	t.equal(back!.field!.gate, 3);
 	t.equal(back!.field!.layout, 'h2h');
-	const seven = await deserializeStateFromHash(await serializeStateToHash({
+	const none = await deserializeStateFromHash(await serializeStateToHash({
 		courseId: TURF_COURSE, ground: 1, weather: 1, season: 1, time: 2, samples: 100,
 		uma1: runners()[0], uma2: runners()[1],
-		field: { preset: 'team:x', team: { name: 'seven', runners: runners().slice(0, 7) } },
+		field: { preset: 'team:x', team: { name: 'none', runners: [] } },
 	}));
-	t.equal(parseTeamData(seven?.field?.team), null, 'a 7-runner team is refused (the app then says so)');
+	t.equal(parseTeamData(none?.field?.team), null, 'a team without runners is refused (the app then says so)');
 	t.end();
 });
 

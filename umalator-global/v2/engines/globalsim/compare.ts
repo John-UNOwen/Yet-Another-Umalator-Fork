@@ -47,7 +47,7 @@
 import type { HorseState } from '../../../../components/HorseDefTypes';
 import { GroundCondition, Weather, Season, Time, Grade } from '../../../../uma-skill-tools/RaceParameters';
 import { buildGlobalSimRequest, toGlobalSimRunner, AdapterConfig, GROUND_TO_GLOBALSIM } from './adapter';
-import { buildMobField, buildH2hMobField, deriveGate, deriveGatePair, FIELD_SIZE, MobPreset, MobError } from './mobs';
+import { buildMobField, buildH2hMobField, deriveGate, deriveGatePair, fieldSizeOf, MobPreset, MobError } from './mobs';
 import { createGlobalsimPool, PoolJob, WorkerFactory, resolveThreadCount } from './pool';
 import {
 	SeedCompactRecord, FullRunData, CompareAggregate, newAggregate, addPair, addPairH2H,
@@ -297,13 +297,13 @@ export function streamModeTag(paired: boolean): string {
  * with a fixed gate g, race A always starts UMA 1 at g and UMA 2 at g+1
  * (mod 9), and race B swaps them.
  */
-function h2hGates(seed: number, fixedGate: number | undefined): [number, number] {
-	if (fixedGate !== undefined) return [fixedGate, (fixedGate + 1) % FIELD_SIZE];
-	return deriveGatePair(seed);
+function h2hGates(seed: number, fixedGate: number | undefined, size: number): [number, number] {
+	if (fixedGate !== undefined) return [fixedGate, (fixedGate + 1) % size];
+	return deriveGatePair(seed, size);
 }
 
 /**
- * Player + player + 7 mobs in canonical ascending-gateIndex order. Returns
+ * Player + player + mobs in canonical ascending-gateIndex order. Returns
  * the post-sort indices of the primary and secondary player.
  */
 export function mergeH2hField(
@@ -343,9 +343,10 @@ export function buildCompareJobs(
 ): BuiltJobs {
 	const chunkSize = input.chunkSize ?? DEFAULT_CHUNK_SIZE;
 	const layout: GlobalsimFieldLayout = input.fieldLayout ?? 'mob';
+	const size = fieldSizeOf(input.mobPreset);
 	const groups = new Map<number, number[]>();
 	for (const s of seeds) {
-		const g = input.fixedGate ?? deriveGate(s);
+		const g = input.fixedGate ?? deriveGate(s, size);
 		const arr = groups.get(g);
 		if (arr) arr.push(s); else groups.set(g, [s]);
 	}
@@ -361,7 +362,7 @@ export function buildCompareJobs(
 				// variant 1 = the mirrored gate swap. Same seed ⇒ same pair,
 				// so the two races of a seed differ ONLY in who holds which
 				// adjacent stall.
-				const [gA, gB] = h2hGates(groupSeeds[0], input.fixedGate);
+				const [gA, gB] = h2hGates(groupSeeds[0], input.fixedGate, size);
 				const primaryHorse = variant === 0 ? input.uma1 : input.uma2;
 				const secondaryHorse = variant === 0 ? input.uma2 : input.uma1;
 				const { mobs, errors: mobErrors } = buildH2hMobField(input.mobPreset, gA, gB);
@@ -602,9 +603,10 @@ export async function runGlobalsimCompare(input: GlobalsimCompareInput): Promise
 	if (built.errors.length) throw new Error(built.errors.join('\n'));
 	const jobs = interleaveVariants(built.jobs);
 
-	const agg = newAggregate();
+	const size = fieldSizeOf(input.mobPreset);
+	const agg = newAggregate(size);
 	const tallies: Tallies = {
-		own: [newRunnerTally(), newRunnerTally()],
+		own: [newRunnerTally(size), newRunnerTally(size)],
 		...(layout === 'team' ? { field: [newFieldTally(), newFieldTally()] as [FieldTally, FieldTally] } : {}),
 	};
 	const teamOfSlot = [0, ...(input.teams ?? [])];

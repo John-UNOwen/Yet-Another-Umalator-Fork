@@ -41,10 +41,11 @@ const MAX_BYTES = 32768;
 const MAX_SKILLS = 255;
 const MAX_HINTS = 4095;
 const MAX_TEXT = 255;
-const TEAM_BITS = 4;
+const TEAM_BITS = 5;
 const MAX_U32 = 0xFFFFFFFF;
 
-const GATE_AUTO = 15;
+const GATE_BITS = 5;
+const GATE_AUTO = 31;
 const TEAM_PREFIX = 'team:';
 const BASE36 = '0123456789abcdefghijklmnopqrstuvwxyz';
 /** Bits that hold 0, 1, 2 or 3 base-36 digits. */
@@ -403,7 +404,7 @@ function writeField(w: BitWriter, f: Json, earlier: Json[]) {
 		w.flag(f.paired);
 	}
 	if (w.flag(f.layout !== undefined)) w.int(indexIn(LAYOUTS, f.layout), 2);
-	if (w.flag(f.gate !== undefined)) w.int(f.gate === 'auto' ? GATE_AUTO : f.gate < GATE_AUTO ? f.gate : fail('unknown value'), 4);
+	if (w.flag(f.gate !== undefined)) w.int(f.gate === 'auto' ? GATE_AUTO : f.gate < GATE_AUTO ? f.gate : fail('unknown value'), GATE_BITS);
 	if (w.flag(f.preset !== undefined)) writeFieldId(w, f.preset);
 	if (w.flag(f.team !== undefined)) {
 		writeText(w, f.team.name);
@@ -422,7 +423,7 @@ function readField(r: BitReader, earlier: Json[]): Json {
 	if (r.flag()) f.paired = r.flag();
 	if (r.flag()) f.layout = pick(LAYOUTS, r.int(2));
 	if (r.flag()) {
-		const gate = r.int(4);
+		const gate = r.int(GATE_BITS);
 		f.gate = gate === GATE_AUTO ? 'auto' : gate;
 	}
 	if (r.flag()) f.preset = readFieldId(r);

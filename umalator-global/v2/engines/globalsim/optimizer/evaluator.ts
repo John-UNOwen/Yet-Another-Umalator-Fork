@@ -28,7 +28,7 @@ import skillmeta from '../../../../../skill_meta.json';
 import { canonicalSkillOrder, toGlobalSimRunner } from '../adapter';
 import { buildGlobalsimChartJobs } from '../chart';
 import { globalsimSeedList, hashString64 } from '../compare';
-import { deriveGate } from '../mobs';
+import { deriveGate, fieldSizeOf, MobPreset } from '../mobs';
 import { ci95, leadMarginL, SeedCompactRecord } from '../metrics';
 import { createGlobalsimPool, GlobalsimPool, MAX_THREADS, PoolJob, PoolTiming, resolveThreadCount, WorkerFactory } from '../pool';
 import { ADAPTIVE_CHUNK_MIN_SEEDS, CACHE_CAP_BYTES, CACHE_PIN_TOP, CHUNK_SIZE, EffortConfig, FORK_MAX_GHOSTS, FORK_MIN_GROUP, forkRacesEnabled, SEED_LIST_SIZE, VERIFY_SALT } from './config';
@@ -564,7 +564,7 @@ export function createEvaluator(o: EvaluatorOptions): Evaluator {
 		const pathKey = (ns: string, si: number, id: string) => `${ns}\u0001${si}\u0001${id}`;
 		const gateBatch = route === 'foreground' ? !gateSplit : branchGated();
 		const condsOf = (si: number) => o.scenarios[si].conds as {
-			distance: number; fixedGate?: number; knownSkillIds?: ReadonlySet<string>;
+			distance: number; mobPreset: MobPreset; fixedGate?: number; knownSkillIds?: ReadonlySet<string>;
 			[x: string]: unknown;
 		};
 
@@ -677,7 +677,7 @@ export function createEvaluator(o: EvaluatorOptions): Evaluator {
 					}));
 					forkJobs.push({
 						id: jobId, setupKey, request, seeds: [g.seed], mode: 'compact', cpuOnly: true,
-						fork: { seed: g.seed, gate: conds.fixedGate ?? deriveGate(g.seed), variants },
+						fork: { seed: g.seed, gate: conds.fixedGate ?? deriveGate(g.seed, fieldSizeOf(conds.mobPreset)), variants },
 						distance: conds.distance,
 					});
 					const incUnit = unitByKey.get(pathKey(scope.ns, scope.si, scope.inc.id));

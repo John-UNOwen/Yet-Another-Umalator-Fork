@@ -1,6 +1,6 @@
 /**
  * Edit field: make, edit and delete the mob fields (team presets), and lay
- * out the 9 gates on a 3×3 grid. One cell is the tested uma; the other 8 are
+ * out the gates on a grid. One cell is the tested uma; the others are
  * the runners it races against. A runner is edited with the uma panel, or
  * picked from the Saved and Umas tabs.
  *
@@ -20,15 +20,17 @@ import { umaDisplayName } from './trainee-card-preview';
 import { resolveBase } from '../../components/base-path';
 import { mobIconUrl } from './icon-urls';
 import icons from '../../icons.json';
-import type { MobPreset } from './engines/globalsim/mobs';
+import { FIELD_SIZE, MAX_FIELD_SIZE, MIN_FIELD_SIZE, MobPreset } from './engines/globalsim/mobs';
 import {
-	TeamPreset, TEAM_SIZE, isTeamId, teamFieldId, mobRunnerToUma, newTeamId, uniqueName,
+	TeamPreset, isTeamId, teamFieldId, mobRunnerToUma, newTeamId, uniqueName,
 	gridCells, swapCells, moveYou, GridCell, isBuiltinField, fieldGate, MAX_NAME,
-	TeamTag, TEAM_LABELS, activeTeamTags, rowTeams, pairTags, unpairTags,
+	TeamTag, TEAM_LABELS, activeTeamTags, rowTeams, pairTags, unpairTags, resizeField, sameRunners,
 } from './team-presets';
-import { FieldLayout, LAYOUT_OPTIONS } from './conditions';
+import { validateAndParseUmaJson } from './storage';
+import { FieldLayout, LAYOUT_OPTIONS, layoutProblem } from './conditions';
 
 type Layout = FieldLayout;
+const SIZE_OPTIONS = Array.from({ length: MAX_FIELD_SIZE - MIN_FIELD_SIZE + 1 }, (_, i) => ({ value: i + MIN_FIELD_SIZE, label: String(i + MIN_FIELD_SIZE) }));
 type EditorTab = 'edit' | 'umas';
 /** A selected cell: a runner index, or the tested uma. */
 type Sel = number | 'you' | null;
@@ -88,14 +90,15 @@ export function TeamModal(props: TeamModalProps) {
 	const editable = !!team;
 	const fixed = gate !== 'auto';
 	const h2h = layout === 'h2h';
-	const teamMode = layout === 'team';
-	const shownGate = fieldGate(gate) ?? 0;
+	const size = runners.length + 1;
+	const teamMode = layout === 'team' && !layoutProblem(layout, size);
+	const shownGate = fieldGate(gate, size) ?? 0;
 	// Team layout: each runner's team. A random gate always races the grid
 	// rows; a fixed gate races the field's own tags, which only a saved field has.
 	const tags: TeamTag[] = useMemo(() => activeTeamTags(team, fixed), [team, fixed]);
 	const tagsEditable = teamMode && fixed && editable;
-	const cells = useMemo(() => gridCells(shownGate, h2h), [shownGate, h2h]);
-	const sitsOut = h2h ? TEAM_SIZE - 1 : null;
+	const cells = useMemo(() => gridCells(shownGate, h2h, size), [shownGate, h2h, size]);
+	const sitsOut = h2h ? runners.length - 1 : null;
 
 	const [sel, setSel] = useState<Sel>(null);
 	const [swapping, setSwapping] = useState(false);
@@ -141,6 +144,25 @@ export function TeamModal(props: TeamModalProps) {
 	const handleDuplicate = () => {
 		const base = team ? team.name : builtin.name;
 		addTeam(`${base.slice(0, MAX_NAME - ' copy'.length).trimEnd()} copy`, runners, team?.teams);
+	};
+	const handleResize = (next: number) => {
+		if (next === size) return;
+		const fill = builtins.default.runners.map(mobRunnerToUma);
+		const resized = resizeField({ runners, teams: team?.teams }, next, fill);
+		if (!team) {
+			addTeam(`${builtin!.name.slice(0, MAX_NAME - ' copy'.length).trimEnd()} copy`, resized.runners);
+			return;
+		}
+		// Runners the default fill would bring back unchanged are no loss.
+		const same = (a: UmaState, b: UmaState) => sameRunners([validateAndParseUmaJson(a)!], [validateAndParseUmaJson(b)!]);
+		const lost = runners.slice(next - 1).some((u, i) => !same(u, fill[(next - 1 + i) % fill.length]));
+		const warnings = [
+			lost ? (next === size - 1 ? `Runner ${runners.length} is removed.` : `Runners ${next} to ${runners.length} are removed.`) : '',
+			team.teams && !resized.teams ? 'The field\'s team picks are cleared.' : '',
+		].filter(Boolean);
+		if (warnings.length && !confirm(`Change "${team.name}" to ${next} racers? ${warnings.join(' ')}`)) return;
+		updateTeam((t) => ({ id: t.id, name: t.name, ...resized }));
+		if (typeof sel === 'number' && sel >= next - 1) setSel(null);
 	};
 	const handleDelete = () => {
 		if (!team || !confirm(`Delete "${team.name}"?`)) return;
@@ -297,10 +319,10 @@ export function TeamModal(props: TeamModalProps) {
 	const pickInto = useCallback((u: UmaState) => {
 		if (typeof sel !== 'number') return;
 		setRunner(sel, { ...u, forcedSkillPositions: {} });
-		const next = sel + 1 < TEAM_SIZE ? sel + 1 : null;
+		const next = sel + 1 < runners.length ? sel + 1 : null;
 		setNotice(next !== null ? `Runner ${sel + 1} set. Pick runner ${next + 1} next, or choose another cell.` : `Runner ${sel + 1} set.`);
 		setSel(next);
-	}, [sel, setRunner]);
+	}, [sel, setRunner, runners.length]);
 
 	const cellView = (c: GridCell, g: number | null) => {
 		const isYou = c === 'you', isUma2 = c === 'uma2';
@@ -360,11 +382,15 @@ export function TeamModal(props: TeamModalProps) {
 				</div>
 			) : (
 				<div class="v2-team-note">
-					Built-in field, read-only. Duplicate it to make your own.
+					Built-in field, read-only. Duplicate it to make your own, or change its racers to get a copy of that size.
 				</div>
 			)}
 
 			<div class="v2-team-settings">
+				<div class="v2-team-setting">
+					<span class="v2-team-setting-label">Racers</span>
+					<CustomSelect value={size} onChange={(v) => handleResize(Number(v))} options={SIZE_OPTIONS} className="v2-team-size-select" />
+				</div>
 				<div class="v2-team-setting">
 					<span class="v2-team-setting-label">Gate</span>
 					<div class="v2-mode-toggle v2-field-layout-toggle" role="group" aria-label="Gate">
@@ -376,7 +402,7 @@ export function TeamModal(props: TeamModalProps) {
 					<span class="v2-team-setting-label">Layout</span>
 					<div class="v2-mode-toggle v2-field-layout-toggle" role="group" aria-label="Layout">
 						{LAYOUT_OPTIONS.map((o) => (
-							<button type="button" key={o.value} title={o.title} class={layout === o.value ? 'active' : ''} onClick={() => setLayout(o.value)}>{o.label}</button>
+							<button type="button" key={o.value} title={layoutProblem(o.value, size) ?? o.title} disabled={layoutProblem(o.value, size) !== null} class={layout === o.value ? 'active' : ''} onClick={() => setLayout(o.value)}>{o.label}</button>
 						))}
 					</div>
 				</div>
@@ -385,14 +411,15 @@ export function TeamModal(props: TeamModalProps) {
 				{fixed
 					? 'The grid is the starting order: you start in your cell and each runner in theirs.'
 					: 'Your gate is drawn for each seed; the runners fill the other gates in this order.'}
-				{h2h && ' Head-to-head puts Uma 2 in the gate after yours, and runner 8 sits out. Each seed is raced twice, once as shown and once with you and Uma 2 trading gates, and the margin averages both. It applies to Compare; the skill chart and optimizer race the mob field.'}
+				{h2h && ' Head-to-head puts Uma 2 in the gate after yours, and runner ' + runners.length + ' sits out. Each seed is raced twice, once as shown and once with you and Uma 2 trading gates, and the margin averages both. It applies to Compare; the skill chart and optimizer race the mob field.'}
 				{teamMode && (fixed
 					? editable
 						? ' Team mode: pick each runner\'s team below; each team needs 3 runners, you included. Uma 1 and Uma 2 each race with the same teammates and rivals. It applies to Compare; the skill chart and optimizer race the mob field.'
 						: ' Team mode: a built-in field races its grid rows as teams. Duplicate it to choose the teams yourself. It applies to Compare; the skill chart and optimizer race the mob field.'
 					: ' Team mode: each row is a team, so your row is you and your 2 teammates. Swap runners to change the teams. It applies to Compare; the skill chart and optimizer race the mob field.')}
+				{size > FIELD_SIZE && ' Bigger fields take longer to run: 18 racers take about twice as long as 9.'}
 			</p>
-			{teamMode && props.teamProblem && (
+			{props.teamProblem && (
 				<div class="v2-team-error" role="alert">Team mode can't run: {props.teamProblem}</div>
 			)}
 			{props.saveError && (

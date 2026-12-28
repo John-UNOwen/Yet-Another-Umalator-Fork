@@ -11,6 +11,7 @@ import { CustomSelect, Tooltip, Button } from './components';
 import { Users, Trophy } from 'lucide-react';
 import { BASE_PATH } from '../../components/base-path';
 import { GroundCondition } from '../../uma-skill-tools/RaceParameters';
+import { FIELD_SIZE } from './engines/globalsim/mobs';
 
 // Ground condition options for CustomSelect
 const GROUND_OPTIONS = [
@@ -41,6 +42,8 @@ interface CompactConditionsProps {
 		gate: number | 'auto';
 		setGate: (v: number | 'auto') => void;
 		presets: { value: string; label: string }[];
+		/** Racers in the selected field, the tested uma included. */
+		fieldSize: number;
 		/** Opens the team editor (make, edit and delete fields). */
 		onConfigureTeam?: () => void;
 		/** Opens the team league (every 3-team combination raced 3v3v3). */
@@ -57,18 +60,23 @@ interface CompactConditionsProps {
 	};
 }
 
-/** Compare's field layouts: 3 teams of 3, each build alone against 8 mobs, or both builds in one race. */
+/** Compare's field layouts: 3 teams of 3, each build alone against the field, or both builds in one race. */
 export type FieldLayout = 'team' | 'mob' | 'h2h';
 
 export const LAYOUT_OPTIONS: { value: FieldLayout; label: string; title: string }[] = [
 	{ value: 'team', label: 'Team', title: '3 teams of 3: you and 2 teammates against 2 rival teams' },
-	{ value: 'mob', label: 'Mob field', title: 'Each build races alone against 8 mobs' },
-	{ value: 'h2h', label: 'Head-to-head', title: 'Both umas in one race with 7 mobs, so they can block and debuff each other' },
+	{ value: 'mob', label: 'Mob field', title: 'Each build races alone against the field' },
+	{ value: 'h2h', label: 'Head-to-head', title: 'Both umas in one race with the field, so they can block and debuff each other' },
 ];
 
-export const GATE_OPTIONS = [
+/** Why a layout can't race a field of this many racers, or null. */
+export function layoutProblem(layout: FieldLayout, fieldSize: number): string | null {
+	return layout === 'team' && fieldSize !== FIELD_SIZE ? `Team races 3 teams of 3, so it needs a field of ${FIELD_SIZE} racers` : null;
+}
+
+const gateOptions = (fieldSize: number) => [
 	{ value: 'auto', label: 'Gate: Auto (per seed)' },
-	...Array.from({ length: 9 }, (_, g) => ({ value: g, label: `Gate ${g + 1}` })),
+	...Array.from({ length: fieldSize }, (_, g) => ({ value: g, label: `Gate ${g + 1}` })),
 ];
 
 /** Ground + weather/season/time icon selectors only (no GlobalSim field controls). */
@@ -200,7 +208,7 @@ export function GlobalsimFieldControls({
 			<CustomSelect
 				value={globalsimField.gate}
 				onChange={(val) => globalsimField.setGate(val as number | 'auto')}
-				options={GATE_OPTIONS}
+				options={gateOptions(globalsimField.fieldSize)}
 				className="v2-field-gate-select"
 			/>
 			{globalsimField.showLayout && globalsimField.layout && globalsimField.setLayout && (
@@ -209,7 +217,8 @@ export function GlobalsimFieldControls({
 						<button
 							type="button"
 							key={o.value}
-							title={o.title}
+							title={layoutProblem(o.value, globalsimField.fieldSize) ?? o.title}
+							disabled={layoutProblem(o.value, globalsimField.fieldSize) !== null}
 							class={globalsimField.layout === o.value ? 'active' : ''}
 							onClick={() => globalsimField.setLayout!(o.value)}
 						>

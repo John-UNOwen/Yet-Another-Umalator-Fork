@@ -16,7 +16,7 @@ import type { SeedCompactRecord } from './metrics';
 export interface RunnerTally {
 	/** Races counted. */
 	races: number;
-	/** placing[k] = races finished in place k (0 = won), FIELD_SIZE entries. */
+	/** placing[k] = races finished in place k (0 = won), one entry per racer. */
 	placing: number[];
 	/** Skill id → races in which it activated at least once. */
 	activated: Record<string, number>;
@@ -30,12 +30,12 @@ export interface FieldTally {
 	runners: RunnerTally[];
 }
 
-export const newRunnerTally = (): RunnerTally => ({ races: 0, placing: Array(FIELD_SIZE).fill(0), activated: {} });
+export const newRunnerTally = (size = FIELD_SIZE): RunnerTally => ({ races: 0, placing: Array(size).fill(0), activated: {} });
 
 export const newFieldTally = (teamCount = 3): FieldTally => ({
 	races: 0,
 	teamWins: Array(teamCount).fill(0),
-	runners: Array.from({ length: FIELD_SIZE }, newRunnerTally),
+	runners: Array.from({ length: FIELD_SIZE }, () => newRunnerTally()),
 });
 
 /** Count one race of one runner: its place (0-based) and the skills it activated. */

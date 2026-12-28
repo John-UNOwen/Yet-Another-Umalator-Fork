@@ -359,7 +359,7 @@ export interface CompareAggregate {
 	ties: number;
 	win2: number;                    // margin > 0 (uma2 ahead)
 	win1: number;                    // margin < 0
-	placing1: number[];              // finishOrder histograms (0-based place → count), 9 bins
+	placing1: number[];              // finishOrder histograms (0-based place → count), one bin per racer
 	placing2: number[];
 	hpEmpty1: number; hpEmpty2: number;   // hpEmptyOnRace === true count, per uma
 	hpEmptyN1: number; hpEmptyN2: number; // non-null hpEmptyOnRace count, per uma
@@ -379,10 +379,10 @@ export interface CompareAggregate {
 	seedErrors: number;              // per-seed engine errors (both variants counted)
 }
 
-export function newAggregate(): CompareAggregate {
+export function newAggregate(fieldSize = 9): CompareAggregate {
 	return {
 		n: 0, margins: [], ties: 0, win2: 0, win1: 0,
-		placing1: new Array(9).fill(0), placing2: new Array(9).fill(0),
+		placing1: new Array(fieldSize).fill(0), placing2: new Array(fieldSize).fill(0),
 		hpEmpty1: 0, hpEmpty2: 0, hpEmptyN1: 0, hpEmptyN2: 0,
 		hpEmptyLeft1: [], hpEmptyLeft2: [], hpEmptyUnplaced1: 0, hpEmptyUnplaced2: 0,
 		fullSpurt1: 0, fullSpurt2: 0, fullSpurtN1: 0, fullSpurtN2: 0,
@@ -408,8 +408,8 @@ export function addPair(agg: CompareAggregate, recA: SeedCompactRecord, recB: Se
 	else agg.win1 += 1;
 	agg.methodCounts[m.method] += 1;
 	const oA = recA.finishOrder as number, oB = recB.finishOrder as number;
-	if (oA >= 0 && oA < 9) agg.placing1[oA] += 1;
-	if (oB >= 0 && oB < 9) agg.placing2[oB] += 1;
+	if (oA >= 0 && oA < agg.placing1.length) agg.placing1[oA] += 1;
+	if (oB >= 0 && oB < agg.placing2.length) agg.placing2[oB] += 1;
 	countHpEmpty(agg, recA, 0, distanceM);
 	countHpEmpty(agg, recB, 1, distanceM);
 	countFullSpurt(agg, recA, 0);
@@ -473,7 +473,7 @@ export function addPairH2H(
 			const r = race[side];
 			const placing = side ? agg.placing2 : agg.placing1;
 			const o = r.finishOrder as number;
-			if (o >= 0 && o < 9) placing[o] += 1;
+			if (o >= 0 && o < placing.length) placing[o] += 1;
 			countHpEmpty(agg, r, side, distanceM);
 		}
 	}
@@ -546,7 +546,7 @@ export function mergeAggregates(a: CompareAggregate, b: CompareAggregate): Compa
 	out.n = a.n + b.n;
 	out.margins = a.margins.concat(b.margins);
 	out.ties = a.ties + b.ties; out.win2 = a.win2 + b.win2; out.win1 = a.win1 + b.win1;
-	for (let i = 0; i < 9; i++) { out.placing1[i] = a.placing1[i] + b.placing1[i]; out.placing2[i] = a.placing2[i] + b.placing2[i]; }
+	out.placing1 = addHist(a.placing1, b.placing1); out.placing2 = addHist(a.placing2, b.placing2);
 	out.hpEmpty1 = a.hpEmpty1 + b.hpEmpty1; out.hpEmpty2 = a.hpEmpty2 + b.hpEmpty2;
 	out.hpEmptyN1 = a.hpEmptyN1 + b.hpEmptyN1; out.hpEmptyN2 = a.hpEmptyN2 + b.hpEmptyN2;
 	out.hpEmptyLeft1 = addHist(a.hpEmptyLeft1, b.hpEmptyLeft1); out.hpEmptyLeft2 = addHist(a.hpEmptyLeft2, b.hpEmptyLeft2);

@@ -1,8 +1,8 @@
 /**
  * Mob field + gate assignment (Phase 3, decision D3).
  *
- * Every GlobalSim race has exactly 9 runners: the tested uma + 8 mobs from a
- * mob-presets.json preset. The tested uma's gate is drawn per seed from a
+ * A race has the tested uma plus every mob of its preset: 8 in the built-in
+ * mob-presets.json fields, 1 to 17 in a user's own field. The tested uma's gate is drawn per seed from a
  * seed-derived RNG — identically for both races of a compare pair, because the
  * seed is the pairing key — and the mobs fill the remaining gates in preset
  * order. A fixed-gate mode overrides the draw.
@@ -32,7 +32,16 @@ export interface MobPreset {
 	runners: MobRunnerSpec[];
 }
 
+/** Racers in the built-in fields and in a 3v3v3 team race, the tested uma included. */
 export const FIELD_SIZE = 9;
+export const MIN_FIELD_SIZE = 2;
+/** The game's largest field, and the most the engine's GPU lane takes. */
+export const MAX_FIELD_SIZE = 18;
+
+/** Racers in a race against this preset, the tested uma included. */
+export function fieldSizeOf(preset: MobPreset): number {
+	return preset.runners.length + 1;
+}
 
 export type MobError = { field: string; message: string };
 
@@ -104,7 +113,7 @@ export function deriveGatePair(seed: number, fieldSize: number = FIELD_SIZE): [n
 /** Mobs fill every gate not taken by a player, ascending, preset order kept. */
 function placeMobs(preset: MobPreset, playerGates: number[], mobCount: number): GlobalSimRunner[] {
 	const openGates = [];
-	for (let g = 0; g < FIELD_SIZE; g++) if (!playerGates.includes(g)) openGates.push(g);
+	for (let g = 0; g < fieldSizeOf(preset); g++) if (!playerGates.includes(g)) openGates.push(g);
 	return preset.runners.slice(0, mobCount).map((r, i) => ({
 		speed: r.speed, stamina: r.stamina, power: r.power, guts: r.guts, wisdom: r.wisdom,
 		strategy: r.strategy,
@@ -127,26 +136,25 @@ export function buildMobField(
 	options: { fixedGate?: number } = {},
 ): { playerGate: number; mobs: GlobalSimRunner[]; errors: MobError[] } {
 	const errors: MobError[] = [];
+	const size = fieldSizeOf(preset);
 	let playerGate: number;
 	if (options.fixedGate !== undefined) {
-		if (!Number.isInteger(options.fixedGate) || options.fixedGate < 0 || options.fixedGate >= FIELD_SIZE) {
-			errors.push({ field: 'fixedGate', message: `fixed gate must be an integer in [0, ${FIELD_SIZE - 1}]` });
+		if (!Number.isInteger(options.fixedGate) || options.fixedGate < 0 || options.fixedGate >= size) {
+			errors.push({ field: 'fixedGate', message: `fixed gate must be an integer in [0, ${size - 1}]` });
 			return { playerGate: 0, mobs: [], errors };
 		}
 		playerGate = options.fixedGate;
 	} else {
-		playerGate = deriveGate(seed);
+		playerGate = deriveGate(seed, size);
 	}
-	const openGates = [];
-	for (let g = 0; g < FIELD_SIZE; g++) if (g !== playerGate) openGates.push(g);
-	const mobs = placeMobs(preset, [playerGate], openGates.length);
+	const mobs = placeMobs(preset, [playerGate], size - 1);
 	return { playerGate, mobs, errors };
 }
 
 /**
  * Head-to-head mob field: two player gates are taken (primary @ gateA,
- * secondary @ gateB), and the preset's first FIELD_SIZE−2 = 7 mobs fill the
- * remaining gates ascending. With the Default preset (2×Nige, 2×Senkou,
+ * secondary @ gateB), and all but the preset's last mob fill the remaining
+ * gates ascending. With the Default preset (2×Nige, 2×Senkou,
  * 2×Sasi, 2×Oikomi) this keeps 2/2/2/1 of each style — the drop is fixed at
  * the preset's LAST runner so every mirrored race of the run shares exactly
  * the same field.
@@ -157,12 +165,13 @@ export function buildH2hMobField(
 	gateB: number,
 ): { mobs: GlobalSimRunner[]; errors: MobError[] } {
 	const errors: MobError[] = [];
+	const size = fieldSizeOf(preset);
 	for (const [g, label] of [[gateA, 'gateA'], [gateB, 'gateB']] as const) {
-		if (!Number.isInteger(g) || g < 0 || g >= FIELD_SIZE) {
-			errors.push({ field: label, message: `gate must be an integer in [0, ${FIELD_SIZE - 1}]` });
+		if (!Number.isInteger(g) || g < 0 || g >= size) {
+			errors.push({ field: label, message: `gate must be an integer in [0, ${size - 1}]` });
 		}
 	}
 	if (gateA === gateB) errors.push({ field: 'gateB', message: 'the two players cannot share a gate' });
 	if (errors.length) return { mobs: [], errors };
-	return { mobs: placeMobs(preset, [gateA, gateB], FIELD_SIZE - 2), errors };
+	return { mobs: placeMobs(preset, [gateA, gateB], size - 2), errors };
 }

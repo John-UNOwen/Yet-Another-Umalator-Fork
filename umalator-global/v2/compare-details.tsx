@@ -31,7 +31,7 @@ import skillmeta from '../../skill_meta.json';
 export interface CompareRoster {
 	uma1: UmaState;
 	uma2: UmaState;
-	/** The field's 8 runners, in field order (slot i + 1). */
+	/** The field's runners, in field order (slot i + 1). */
 	runners: UmaState[];
 	layout: 'team' | 'mob' | 'h2h';
 }
@@ -117,7 +117,7 @@ function RunnerDetails({ runner, onClose }: { runner: RunnerView | null; onClose
 
 			<section class="v2-cd-section">
 				<h4 class="v2-cd-section-title">Exact placements</h4>
-				<div class="v2-cd-places">
+				<div class={`v2-cd-places${t.placing.length > 9 ? ' many' : ''}`} style={{ '--places': t.placing.length } as any}>
 					{t.placing.map((n, k) => (
 						<div key={k} class="v2-cd-place" title={`${n.toLocaleString()} race${n === 1 ? '' : 's'}`}>
 							<span class="v2-cd-place-pct">{pct(n, t.races)}</span>

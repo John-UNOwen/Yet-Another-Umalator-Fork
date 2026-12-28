@@ -235,7 +235,7 @@ function activationChecker(
  * the way the engine does. Every other term is decided during the race: the
  * retail engine reads phase, corner and final-corner flags from the runner on
  * each tick (they lag the static course regions at a boundary), and field terms
- * such as running_style_count_* or order_rate depend on the other eight
+ * such as running_style_count_* or order_rate depend on the other
  * runners, which the app check does not have.
  */
 const STATIC_TERMS = new Set([

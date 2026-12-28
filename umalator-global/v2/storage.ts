@@ -14,6 +14,7 @@ import umas from '../umas.json'; // Use global version for English names
 import skilldata from '../skill_data.json'; // Use Global version
 import courseData from '../course_data.json';
 import { tryParseImportText } from '../../components/gameExportParser';
+import { MAX_FIELD_SIZE } from './engines/globalsim/mobs';
 import { encodeShareText, decodeShareText, isShareText } from './share-link-codec';
 
 // LocalStorage keys
@@ -517,7 +518,7 @@ export interface FieldSettings {
 	gate?: number | 'auto';
 	preset?: string;
 	/** A share link to one of the sender's own fields carries the field: its
-	 *  name and 8 runners, and its team tags when it has them. Checked by
+	 *  name and runners, and its team tags when it has them. Checked by
 	 *  parseTeamData (team-presets.ts) on load. */
 	team?: { name: string; runners: unknown[]; teams?: unknown[] };
 }
@@ -531,7 +532,7 @@ export function parseFieldSettings(json: unknown): FieldSettings {
 	if (typeof j.seed === 'number' && Number.isInteger(j.seed) && j.seed >= 0 && j.seed <= 0xFFFFFFFF) out.seed = j.seed;
 	if (typeof j.paired === 'boolean') out.paired = j.paired;
 	if (j.layout === 'team' || j.layout === 'mob' || j.layout === 'h2h') out.layout = j.layout;
-	if (j.gate === 'auto' || (typeof j.gate === 'number' && Number.isInteger(j.gate) && j.gate >= 0 && j.gate <= 8)) out.gate = j.gate;
+	if (j.gate === 'auto' || (typeof j.gate === 'number' && Number.isInteger(j.gate) && j.gate >= 0 && j.gate < MAX_FIELD_SIZE)) out.gate = j.gate;
 	if (typeof j.preset === 'string' && j.preset.length <= 64) out.preset = j.preset;
 	if (j.team && typeof j.team === 'object' && Array.isArray((j.team as any).runners)) out.team = j.team as FieldSettings['team'];
 	return out;

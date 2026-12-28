@@ -758,6 +758,10 @@ body {
   box-shadow: 0 0 12px var(--color-primary-glow);
 }
 
+.v2-mode-toggle button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 .v2-mode-toggle button:hover:not(.active) {
   background: var(--color-surface-overlay);
   color: var(--color-text);
@@ -8694,7 +8698,7 @@ tr:hover .v2-skill-hide-btn {
 .v2-gs-placing.uma2 .v2-gs-placing-label { color: #ff6b6b; }
 .v2-gs-placing-bars {
 	display: grid;
-	grid-template-columns: repeat(9, minmax(0, 1fr));
+	grid-template-columns: repeat(var(--places, 9), minmax(0, 1fr));
 	gap: 4px;
 	flex: 1;
 }
@@ -8949,7 +8953,7 @@ tr:hover .v2-skill-hide-btn {
 }
 .v2-cd-places {
 	display: grid;
-	grid-template-columns: repeat(9, minmax(0, 1fr));
+	grid-template-columns: repeat(var(--places, 9), minmax(0, 1fr));
 	gap: 6px;
 }
 .v2-cd-place {
@@ -9033,7 +9037,10 @@ tr:hover .v2-skill-hide-btn {
 .v2-cd-skill.never { opacity: 0.55; }
 .v2-cd-skill.never .v2-cd-skill-pct { color: var(--color-text-muted); }
 .v2-cd-empty { color: var(--color-text-muted); font-size: var(--font-xs); }
+/* A field of more than 9 wraps its places on a phone, where 18 bars are too thin to read. */
 @media (max-width: 640px) {
+	.v2-gs-placing-bars.many,
+	.v2-cd-places.many { grid-template-columns: repeat(9, minmax(0, 1fr)); }
 	.v2-cd-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 	.v2-cd-places { gap: 3px; }
 	.v2-cd-row { grid-template-columns: 36px minmax(0, 1fr) auto; }
@@ -9843,6 +9850,7 @@ tr:hover .v2-skill-hide-btn {
   align-items: center;
   gap: var(--space-sm);
 }
+.v2-team-size-select { min-width: 72px; }
 .v2-team-setting-label {
   font-size: var(--font-sm);
   font-weight: 600;
@@ -9873,7 +9881,7 @@ tr:hover .v2-skill-hide-btn {
   margin-bottom: var(--space-sm);
 }
 
-/* The 3×3 gate grid. */
+/* The gate grid, three to a row. */
 .v2-team-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
