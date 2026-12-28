@@ -282,6 +282,10 @@ interface SkillState {
 	/** B records waiting for their baseline seed (compare.ts's pending pattern). */
 	pending: Map<number, SeedCompactRecord>;
 	actSum: number; actN: number; actPositive: number;
+	/** Margins of the seeds where the tested skill fired. */
+	firedMargins: number[];
+	/** Seeds where both records carry a finishOrder, and the 1st places among them. */
+	placedN: number; firstBase: number; firstSkill: number; gained: number; lost: number;
 	round: number;
 }
 
@@ -298,7 +302,7 @@ export function createChartCollector(distanceM: number, skills: readonly string[
 	const baseBySeed = new Map<number, SeedCompactRecord>();
 	const state = new Map<string, SkillState>();
 	for (const id of skills) {
-		state.set(id, { agg: newAggregate(), pending: new Map(), actSum: 0, actN: 0, actPositive: 0, round: 1 });
+		state.set(id, { agg: newAggregate(), pending: new Map(), actSum: 0, actN: 0, actPositive: 0, firedMargins: [], placedN: 0, firstBase: 0, firstSkill: 0, gained: 0, lost: 0, round: 1 });
 	}
 
 	const pair = (sk: SkillState, seed: number, b: SeedCompactRecord) => {
@@ -308,6 +312,18 @@ export function createChartCollector(distanceM: number, skills: readonly string[
 			sk.actN += 1;
 			sk.actSum += b.activations;
 			if (b.activations > 0) sk.actPositive += 1;
+		}
+		if (!a.error && !b.error) {
+			// addPair has just pushed this seed's margin.
+			if ((b.activations ?? 0) > 0) sk.firedMargins.push(sk.agg.margins[sk.agg.margins.length - 1]);
+			if (typeof a.finishOrder === 'number' && typeof b.finishOrder === 'number') {
+				const baseWon = a.finishOrder === 0, skillWon = b.finishOrder === 0; // 0-based place
+				sk.placedN += 1;
+				if (baseWon) sk.firstBase += 1;
+				if (skillWon) sk.firstSkill += 1;
+				if (skillWon && !baseWon) sk.gained += 1;
+				if (baseWon && !skillWon) sk.lost += 1;
+			}
 		}
 		sk.pending.delete(seed);
 	};
@@ -344,6 +360,18 @@ export function createChartCollector(distanceM: number, skills: readonly string[
 				if (sk.actN > 0) {
 					gs.activationMean = sk.actSum / sk.actN;
 					gs.activationRate = sk.actPositive / sk.actN;
+				}
+				if (sk.firedMargins.length > 0) {
+					// Summed in sorted order, so chunk arrival order can't shift the
+					// last bits (same reason as summarizeAggregate).
+					const sorted = sk.firedMargins.slice().sort((x, y) => x - y);
+					gs.firedMean = sorted.reduce((sum, m) => sum + m, 0) / sorted.length;
+				}
+				if (sk.placedN > 0) {
+					gs.winsGained = sk.gained / sk.placedN;
+					gs.winsLost = sk.lost / sk.placedN;
+					gs.firstRateBase = sk.firstBase / sk.placedN;
+					gs.firstRateSkill = sk.firstSkill / sk.placedN;
 				}
 				out.push({ id, min: s.min, max: s.max, mean: s.mean, median: s.median, results: [], sampleCount: s.n, globalsim: gs, runData: null as any });
 			}

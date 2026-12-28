@@ -69,12 +69,21 @@ function formatMeanCell(info: any) {
 	if (!gs) return formatBasinn(info);
 	const mean = info.getValue() as number;
 	const half = Number.isFinite(gs.ci95[0]) && Number.isFinite(gs.ci95[1]) ? (gs.ci95[1] - gs.ci95[0]) / 2 : NaN;
-	const title = `Mean ± 95% CI over ${gs.n} paired seeds`;
+	const pct = (rate: number) => `${(rate * 100).toFixed(1)}%`;
+	const title = `Mean ± 95% CI over ${gs.n} paired seeds`
+		+ (Number.isFinite(gs.winRate) ? `\nAhead of the base in ${pct(gs.winRate)} of races, behind in ${pct(gs.lossRate)}, tied in ${pct(gs.tieRate)}` : '');
 	return (
 		<span class="v2-gs-chart-mean" title={title}>
 			{Number.isFinite(mean) ? `${mean.toFixed(2).replace('-0.00', '0.00')} ±${Number.isFinite(half) ? half.toFixed(2) : '—'} L` : '—'}
 		</span>
 	);
+}
+
+/** Orders a numeric column with missing values (NaN) below every number, so they end up last in a descending sort. */
+function sortMissingLow(a: any, b: any, columnId: string): number {
+	const x = a.getValue(columnId); const y = b.getValue(columnId);
+	const xf = Number.isFinite(x); const yf = Number.isFinite(y);
+	return xf && yf ? +(y < x) - +(x < y) : +xf - +yf;
 }
 
 /**
@@ -185,7 +194,7 @@ function headerRenderer(
  */
 export function SkillChartPane(props: SkillChartPaneProps) {
 	const radioGroup = useId();
-	const [selectedType, setSelectedType] = useState('median');
+	const [selectedType, setSelectedType] = useState('mean');
 
 	function headerClick(type: string) {
 		setSelectedType(type);
@@ -267,11 +276,6 @@ export function SkillChartPane(props: SkillChartPaneProps) {
 		accessorKey: 'mean',
 		cell: formatMeanCell,
 		sortDescFirst: true
-	}, {
-		header: headerRenderer(radioGroup, selectedType, 'median', 'Median', headerClick),
-		accessorKey: 'median',
-		cell: formatBasinn,
-		sortDescFirst: true
 	},
 	// GlobalSim-only extra columns (Phase 5). Absent unless a row carries a
 	// globalsim block, so the classic table — columns and rows — renders as
@@ -287,36 +291,32 @@ export function SkillChartPane(props: SkillChartPaneProps) {
 			const mean = gs.activationMean;
 			return <span title={`${Number.isFinite(mean as number) ? (mean as number).toFixed(2) : '—'} activations per race`}>{`${(rate * 100).toFixed(0)}%`}</span>;
 		},
-		sortingFn: (a: any, b: any) => {
-			const x = a.getValue('gsact'); const y = b.getValue('gsact');
-			const xf = Number.isFinite(x); const yf = Number.isFinite(y);
-			return xf && yf ? +(y < x) - +(x < y) : +xf - +yf;
-		},
+		sortingFn: sortMissingLow,
 		sortDescFirst: true,
 	}, {
-		header: (c: any) => <span onClick={c.header.column.getToggleSortingHandler()} title="% of races ahead of the base, minus 50. Ties count as not ahead">vs Base</span>,
-		id: 'gsbase',
-		// Sorting on winRate is monotone in (winRate - 0.5), so the accessor can
-		// stay the raw rate and keep the existing NaN-to-bottom ordering.
-		accessorFn: (row: SkillChartResult) => row.globalsim?.winRate ?? NaN,
+		header: (c: any) => <span onClick={c.header.column.getToggleSortingHandler()} title="Average gain in the races where the skill fired">When it fires</span>,
+		id: 'gsfired',
+		accessorFn: (row: SkillChartResult) => row.globalsim?.firedMean ?? NaN,
+		cell: (info: any) => Number.isFinite(info.getValue()) ? formatBasinn(info) : <span>—</span>,
+		sortingFn: sortMissingLow,
+		sortDescFirst: true,
+	}, {
+		header: (c: any) => <span onClick={c.header.column.getToggleSortingHandler()} title="% of races that were lost without the skill and won (1st place) with it">Wins gained</span>,
+		id: 'gswins',
+		accessorFn: (row: SkillChartResult) => row.globalsim?.winsGained ?? NaN,
 		cell: (info: any) => {
+			const gained = info.getValue() as number;
+			if (!Number.isFinite(gained)) return <span>—</span>;
 			const gs = info.row.original.globalsim;
-			if (!gs) return <span>—</span>;
-			if (!Number.isFinite(gs.winRate)) return <span>—</span>;
-			const pts = gs.winRate * 100 - 50;
-			// Same -0 guard as formatBasinn: -0.4 pts shows as "0", not "-0".
-			const shown = Math.abs(pts) < 0.5 ? '0' : `${pts > 0 ? '+' : '-'}${Math.abs(pts).toFixed(0)}`;
+			const pct = (rate: number) => `${(rate * 100).toFixed(1)}%`;
+			const shown = pct(gained);
 			return (
-				<span title={`${pts >= 0 ? '+' : '-'}${Math.abs(pts).toFixed(1)} pts · ahead ${(gs.winRate * 100).toFixed(1)}% · behind ${(gs.lossRate * 100).toFixed(1)}% · tie ${(gs.tieRate * 100).toFixed(1)}%`}>
-					{shown}
+				<span title={`Lost without it, won with it: ${shown} of races · Won without it, lost with it: ${pct(gs.winsLost)} · 1st place ${pct(gs.firstRateBase)} → ${pct(gs.firstRateSkill)}`}>
+					{shown === '0.0%' ? shown : `+${shown}`}
 				</span>
 			);
 		},
-		sortingFn: (a: any, b: any) => {
-			const x = a.getValue('gsbase'); const y = b.getValue('gsbase');
-			const xf = Number.isFinite(x); const yf = Number.isFinite(y);
-			return xf && yf ? +(y < x) - +(x < y) : +xf - +yf;
-		},
+		sortingFn: sortMissingLow,
 		sortDescFirst: true,
 	}] satisfies ColumnDef<SkillChartResult, any>[] : []),
 	{
@@ -346,17 +346,11 @@ export function SkillChartPane(props: SkillChartPaneProps) {
 			const x = info.getValue();
 			return <span>{Number.isFinite(x) ? x.toFixed(6) : '--'}</span>;
 		},
-		sortingFn: (a, b) => {
-			const x = a.getValue('bsp');
-			const y = b.getValue('bsp');
-			const xf = Number.isFinite(x);
-			const yf = Number.isFinite(y);
-			return xf && yf ? +(y < x) - +(x < y) : +xf - +yf;
-		},
+		sortingFn: sortMissingLow,
 		sortDescFirst: true
 	}], [selectedType, props.showUmaIcons, props.hints, props.hasSkills, props.fastLearner, radioGroup, props.onHideSkill, gsActive]);
 
-	const [sorting, setSorting] = useState<SortingState>([{ id: 'median', desc: true }]);
+	const [sorting, setSorting] = useState<SortingState>([{ id: 'mean', desc: true }]);
 
 	const table = useReactTable({
 		columns,

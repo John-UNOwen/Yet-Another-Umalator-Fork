@@ -84,7 +84,7 @@ import { runGlobalsimSkillChart, withSkillSwappedIn } from "./engines/globalsim/
 import { isEvolvedSkill } from "./evolved-skills";
 import { useUpdateCheck, UpdateBanner } from "./update-check";
 
-// Races behind one skill row's track view: enough for stable min/max/median
+// Races behind one skill row's track view: enough for stable min/max/mean
 // traces, few enough that a row click answers in about a second.
 const SKILL_TRACK_SAMPLES = 50;
 
@@ -652,7 +652,7 @@ function App() {
   });
   const [wideSkills, setWideSkills] = useState(() => localStorage.getItem('umalator_v2_wideSkills') !== 'false');
   const [selectedSkillForChart, setSelectedSkillForChart] = useState("");
-  const [chartRunType, setChartRunType] = useState("medianrun");
+  const [chartRunType, setChartRunType] = useState("meanrun");
 
   // Simulation runs go through the GlobalSim wasm worker pool (see the run
   // handlers). The classic TS simulator.worker.ts and its lazy worker pools
@@ -1720,7 +1720,7 @@ function App() {
   // The chart measures margins only, so a row has no race traces of its own.
   // Selecting a row races the base build against the build with that skill
   // (the chart's swap) on the chart's first seeds, and the row keeps the
-  // traces for the track view and its min/max/mean/median picker.
+  // traces for the track view and its min/max/mean picker.
   useEffect(() => {
     if (mode !== "skill" || chartRunning || !selectedSkillForChart) return;
     const inp = chartInputRef.current;
@@ -1764,8 +1764,8 @@ function App() {
     const result = skillChartResults.get(selectedSkillForChart);
     if (!result?.runData) return null;
 
-    // Get the selected run type (medianrun, minrun, maxrun, meanrun)
-    return result.runData[chartRunType as keyof typeof result.runData] || result.runData.medianrun;
+    // Get the selected run type (minrun, maxrun, meanrun)
+    return result.runData[chartRunType as keyof typeof result.runData] || result.runData.meanrun;
   }, [mode, selectedSkillForChart, skillChartResults, chartRunType]);
 
   // The race the track draws: the selected chart row in Skill, the Compare run
@@ -3115,10 +3115,6 @@ function App() {
                   </button>
                 </div>
                 <div class="v2-skill-popover-stats">
-                  <span>
-                    Median:{" "}
-                    {skillChartResults.get(popoverSkillId)?.median.toFixed(2)}L
-                  </span>
                   <span>
                     Mean:{" "}
                     {skillChartResults.get(popoverSkillId)?.mean.toFixed(2)}L

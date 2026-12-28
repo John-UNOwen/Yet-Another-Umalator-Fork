@@ -25,6 +25,17 @@ export interface SkillChartGlobalsim {
   /** Player activations of the TESTED skill per sampled seed (mean; rate = share of seeds with ≥1). */
   activationMean?: number;
   activationRate?: number;
+  /** Mean margin in lengths over the seeds where the tested skill fired. Undefined when it never did. */
+  firedMean?: number;
+  /**
+   * Shares of the paired seeds where both races report a finishing place,
+   * undefined when none do. Gained: lost without the skill, 1st with it. Lost: the reverse.
+   */
+  winsGained?: number;
+  winsLost?: number;
+  /** Share of those seeds finished 1st of the whole field, without and with the skill. */
+  firstRateBase?: number;
+  firstRateSkill?: number;
   /** Per-seed engine errors counted into this row. */
   seedErrors: number;
   /** 1 = round-1-only sample, 2 = refilled through round 2 (sampleCount differs). */

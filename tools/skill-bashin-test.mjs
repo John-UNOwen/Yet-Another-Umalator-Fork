@@ -32,7 +32,7 @@ console.log('  1. cd umalator-global && node build.mjs --serve');
 console.log('  2. Open http://localhost:8000/umalator-global/v2/');
 console.log('  3. Set course to Nakayama 2500m Inner');
 console.log('  4. Import the test uma');
-console.log('  5. Use Skill mode to measure each skill (vs Base points)');
+console.log('  5. Use Skill mode to measure each skill (Mean and Wins gained)');
 console.log('');
 console.log('Skills to test:');
 SKILLS_TO_TEST.forEach((s, i) => {

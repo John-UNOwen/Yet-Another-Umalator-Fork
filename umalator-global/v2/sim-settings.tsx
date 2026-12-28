@@ -247,7 +247,7 @@ export function SimAdvancedControls({
 			)}
 
 			<span class="v2-globalsim-notice">
-				Compare, skill chart and the optimizer run the GlobalSim full-field engine (9-runner mob field, margin in lengths, vs Base points).
+				Compare, skill chart and the optimizer run the GlobalSim full-field engine (9-runner mob field, margin in lengths). The skill chart's Wins gained is the share of races lost without a skill and won with it.
 				{typeof globalsimUncoveredCount === 'number' && globalsimUncoveredCount > 0 && (
 					` ${globalsimUncoveredCount} in-game skill${globalsimUncoveredCount === 1 ? ' is' : 's are'} not yet supported by GlobalSim.`
 				)}

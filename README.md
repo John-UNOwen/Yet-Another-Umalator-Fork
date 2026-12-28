@@ -23,7 +23,7 @@ There is one engine and no engine selector: GlobalSim runs every mode. The class
 GlobalSim mode changes what Compare and the skill chart measure:
 
 - Every simulated race carries nine runners: the tested uma plus eight mobs from a fixed preset (`umalator-global/v2/engines/globalsim/mob-presets.json`). Compare races both builds over paired seeds and reports the full-field finish difference, win rate, ties, HP-out and rushing rates, and min/max/mean/median snapshots with representative replays.
-- The skill chart reports, per skill, the mean margin with a 95% CI against the baseline build, how often the skill fired, and `vs Base`: the paired ahead-share as signed points around the 50% neutral point (ties counted against).
+- The skill chart reports, per skill, the mean margin with a 95% CI against the baseline build, how often the skill fired, the mean margin in the races where it fired, and `Wins gained`: the share of races lost without the skill and won (1st place) with it.
 - Race outcomes come from the engine's own frame data, so position, speed and HP curves in the track overlay are real full-field traces.
 - Skills are gated to the engine's skill table: 751 entries (730 validated against engine v70 plus 21 supplemented, see `globalsim/skills-supplement.json`). Uncovered skills, outfits and awakenings are hidden in GlobalSim mode, and the settings panel shows how many of your skills are not yet covered.
 - The Simulation threads setting sizes the worker pool (1-32, or auto). Auto uses one fewer core than your machine reports, capped at 32.

@@ -40,7 +40,7 @@ import {
 	GlobalsimSkillChartInput, CHART_FILTER_MAX_L, CHART_FILTER_SPREAD_L,
 	CHART_DEFAULT_SEEDS, CHART_FAST_SEEDS, CHART_MAX_SEEDS, resolveChartSeedCount,
 } from './chart';
-import { newAggregate, addPair, summarizeAggregate, ci95, medianOf, SeedCompactRecord } from './metrics';
+import { newAggregate, addPair, pairMargin, summarizeAggregate, ci95, medianOf, SeedCompactRecord } from './metrics';
 import type { SkillChartResult } from '../../skill-chart-types';
 
 // ── engine fixtures (identical bridge pattern to compare.acceptance.test.ts) ──
@@ -202,7 +202,7 @@ test('(c) same seed list twice ⇒ identical per-skill aggregates', async t => {
 		t.equal(b[key], a[key], `${key} identical`);
 	}
 	const ga = a.globalsim!, gb = b.globalsim!;
-	for (const key of ['winRate', 'lossRate', 'tieRate', 'activationMean', 'activationRate', 'seedErrors'] as const) {
+	for (const key of ['winRate', 'lossRate', 'tieRate', 'activationMean', 'activationRate', 'firedMean', 'winsGained', 'winsLost', 'firstRateBase', 'firstRateSkill', 'seedErrors'] as const) {
 		t.equal(gb[key], ga[key], `globalsim.${key} identical`);
 	}
 	t.deepEqual(gb.ci95, ga.ci95, 'CI identical');
@@ -331,6 +331,55 @@ test('(e) collector: streaming merge (B-before-A), win/tie rates, CI, round-2 me
 	t.equal(meta['200011'].groupId, meta['200012'].groupId, 'fixture sanity: 200011/200012 share a group');
 	t.same(Array.from(swapped.get('skills').values()).sort(), ['100011', '100031', '200012'], 'owned group member swapped out, candidate in');
 	t.same(Array.from(horse.get('skills').values()).sort(), PLAIN_BUILD.slice(0, 2).concat('200011'), 'baseline horse untouched');
+	t.end();
+});
+
+test('(e) collector: wins gained and lost, 1st-place rates and the mean when fired', t => {
+	const distance = 2000;
+	// [seed, baseline place, skill place, skill finish time, activations]. Places are 0-based.
+	const cases: [number, number, number | null, number, number][] = [
+		[1, 2, 0, 10.0, 1],      // gained
+		[2, 0, 0, 10.1, 2],      // won both ways
+		[3, 0, 1, 10.7, 1],      // lost
+		[4, 4, 4, 10.5, 0],      // never fired, tie
+		[5, 3, 0, 9.0, 1],       // baseline errored
+		[6, 3, 0, 9.0, 1],       // skill side errored
+		[7, 1, null, 10.2, 1],   // no place: out of the win shares, still a fired margin
+		[8, 1, 0, 10.33, 1],     // gained
+	];
+	const A = ([seed, place]: typeof cases[number]): SeedCompactRecord =>
+		({ seed, finishTimeRaw: 10.5, finishOrder: place, ...(seed === 5 ? { error: 'boom' } : {}) });
+	const B = ([seed, , place, time, activations]: typeof cases[number]): SeedCompactRecord =>
+		({ seed, finishTimeRaw: time, finishOrder: place as number, activations, ...(seed === 6 ? { error: 'boom' } : {}) });
+
+	const c1 = createChartCollector(distance, ['900001']);
+	for (const c of cases) c1.addBaseline(c[0], A(c));
+	for (const c of cases) c1.addVariant('900001', c[0], B(c));
+	const gs = c1.rows()[0].globalsim!;
+	t.equal(gs.n, 6, 'the two errored seeds have no margin');
+	t.equal(gs.winsGained, 2 / 5, 'winsGained: seeds 1 and 8 of the 5 with both places');
+	t.equal(gs.winsLost, 1 / 5, 'winsLost: seed 3');
+	t.equal(gs.firstRateBase, 2 / 5, 'baseline 1st in seeds 2 and 3');
+	t.equal(gs.firstRateSkill, 3 / 5, 'skill side 1st in seeds 1, 2 and 8');
+	const fired = cases.filter(c => [1, 2, 3, 7, 8].includes(c[0])).map(c => pairMargin(A(c), B(c), distance).marginL).sort((x, y) => x - y);
+	t.equal(gs.firedMean, fired.reduce((x, y) => x + y, 0) / 5, 'firedMean: error-free seeds with an activation only');
+
+	// Reversed, with every skill record ahead of its baseline.
+	const c2 = createChartCollector(distance, ['900001']);
+	for (const c of cases.slice().reverse()) { c2.addVariant('900001', c[0], B(c)); c2.addBaseline(c[0], A(c)); }
+	t.deepEqual(c2.rows()[0].globalsim, gs, 'arrival order changes nothing, down to the last bit');
+
+	const c3 = createChartCollector(distance, ['900002', '900003']);
+	for (const seed of [1, 2]) {
+		c3.addBaseline(seed, { seed, finishTimeRaw: 10.5, finishOrder: 0 });
+		c3.addVariant('900002', seed, { seed, finishTimeRaw: 10.5, finishOrder: 0, activations: 0 });
+		c3.addVariant('900003', seed, { seed, finishTimeRaw: 10.0, finishOrder: null as any, activations: 1 });
+	}
+	const [idle, noPlace] = c3.rows().map(r => r.globalsim!);
+	t.equal(idle.firedMean, undefined, 'a skill that never fired has no firedMean');
+	t.deepEqual([idle.winsGained, idle.winsLost, idle.firstRateBase, idle.firstRateSkill], [0, 0, 1, 1], 'and gains or loses no wins');
+	t.deepEqual([noPlace.winsGained, noPlace.winsLost, noPlace.firstRateBase, noPlace.firstRateSkill], [undefined, undefined, undefined, undefined], 'no places at all: the win shares stay undefined');
+	t.ok(Number.isFinite(noPlace.firedMean), 'while firedMean is still there');
 	t.end();
 });
 
