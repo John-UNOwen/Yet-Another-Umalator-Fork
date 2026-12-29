@@ -52,7 +52,7 @@ import { buildGlobalSimRequest, AdapterConfig } from './adapter';
 import { buildMobField, deriveGate, fieldSizeOf, MobPreset, MobError } from './mobs';
 import { createGlobalsimPool, GlobalsimPool, PoolJob, WorkerFactory, resolveThreadCount } from './pool';
 import { DEFAULT_CHUNK_SIZE, globalsimSeedList, hashString64, mergeCanonicalField, streamModeTag } from './compare';
-import { SeedCompactRecord, CompareAggregate, newAggregate, addPair, summarizeAggregate } from './metrics';
+import { ActivationSpan, SeedCompactRecord, CompareAggregate, newAggregate, addPair, summarizeAggregate } from './metrics';
 import type { SkillChartResult, SkillChartGlobalsim } from '../../skill-chart-types';
 
 /** Plan §4.1 round sizes (classic parity): 25 + 175 = 200 seeds, fast 50. */
@@ -284,6 +284,8 @@ interface SkillState {
 	actSum: number; actN: number; actPositive: number;
 	/** Margins of the seeds where the tested skill fired. */
 	firedMargins: number[];
+	/** Where the tested skill fired, over the paired error-free seeds, in arrival order. Null until a record reports it. */
+	spans: ActivationSpan[] | null;
 	/** Seeds where both records carry a finishOrder, and the 1st places among them. */
 	placedN: number; firstBase: number; firstSkill: number; gained: number; lost: number;
 	round: number;
@@ -302,7 +304,7 @@ export function createChartCollector(distanceM: number, skills: readonly string[
 	const baseBySeed = new Map<number, SeedCompactRecord>();
 	const state = new Map<string, SkillState>();
 	for (const id of skills) {
-		state.set(id, { agg: newAggregate(), pending: new Map(), actSum: 0, actN: 0, actPositive: 0, firedMargins: [], placedN: 0, firstBase: 0, firstSkill: 0, gained: 0, lost: 0, round: 1 });
+		state.set(id, { agg: newAggregate(), pending: new Map(), actSum: 0, actN: 0, actPositive: 0, firedMargins: [], spans: null, placedN: 0, firstBase: 0, firstSkill: 0, gained: 0, lost: 0, round: 1 });
 	}
 
 	const pair = (sk: SkillState, seed: number, b: SeedCompactRecord) => {
@@ -316,6 +318,10 @@ export function createChartCollector(distanceM: number, skills: readonly string[
 		if (!a.error && !b.error) {
 			// addPair has just pushed this seed's margin.
 			if ((b.activations ?? 0) > 0) sk.firedMargins.push(sk.agg.margins[sk.agg.margins.length - 1]);
+			if (b.activationSpans) {
+				sk.spans ??= [];
+				for (const span of b.activationSpans) sk.spans.push(span);
+			}
 			if (typeof a.finishOrder === 'number' && typeof b.finishOrder === 'number') {
 				const baseWon = a.finishOrder === 0, skillWon = b.finishOrder === 0; // 0-based place
 				sk.placedN += 1;
@@ -361,6 +367,7 @@ export function createChartCollector(distanceM: number, skills: readonly string[
 					gs.activationMean = sk.actSum / sk.actN;
 					gs.activationRate = sk.actPositive / sk.actN;
 				}
+				if (sk.spans) gs.activationSpans = sk.spans;
 				if (sk.firedMargins.length > 0) {
 					// Summed in sorted order, so chunk arrival order can't shift the
 					// last bits (same reason as summarizeAggregate).

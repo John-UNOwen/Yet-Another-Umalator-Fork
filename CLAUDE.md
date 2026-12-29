@@ -504,6 +504,21 @@ win rates and each runner's share, each with a details view.
 
 **Full-field race stats card** (`results-pane.tsx` `GlobalSimStatsBlock`): ahead rates, ties (only when there are any), mean margin with its CI, full spurt rate, HP survival and rushing. Every compact record carries `hpEmptyPos`, the player's position on the first frame with no HP left, when HP ran out. `hp_empty_point` in `globalsim-wasm` builds it for the wasm, native and GPU lanes (all go through `compact_record`), and `hpEmptyPoint` in `metrics.ts` is its JS twin, which `compact-parity.test.ts` pins. The aggregate keeps a histogram of the whole metres still to run when HP ran out (`hpEmptyLeft1/2`), so the tile's "HP lasted to N m from the finish" (default 50, kept in localStorage `umalator_v2_hp_survival_m`) recounts with `hpSurvivalRate` without re-running. A record that says HP ran out but has no position (a native addon built before the field) is left out of that rate. In team mode, "With Uma 2 instead" sits at the bottom of Your team.
 
+**Where a skill fires (Skill mode).** A compact record made with a `trackSkillId` also carries
+`activationSpans`: `[start, end]` in metres for each activation of that skill, in order (an instant or
+passive skill ends where it starts). `position_at` in `globalsim-wasm` and `activationSpans` in
+`metrics.ts` are twins that `compact-parity.test.ts` pins, and records without a tracked skill are
+unchanged. The GPU group lane builds its records inside `vendor/GlobalSim/gpu` and does not send the
+field, nor does a native addon built before it. The chart row keeps the raw spans of its paired
+error-free seeds (`globalsim.activationSpans`). `v2/skill-zone.ts` turns them into a histogram of the
+starts (80 bins), zones of filled bins (holes of up to 2 bins
+stay inside one zone, since most rows have 25 or 50 races), and the median activation, which is always a real
+one. `v2/skill-zone-view.tsx` draws the zone (violet) and the median (orange) over the track, plus the
+key under it, which also names the blue and red lines in Skill and Compare. The lines come from one
+race of the row's own 50-race run. The zone is hidden while the track shows another course than the
+chart's. The text boxes of that race's skills are behind the Race skills switch, off by default, and
+Compare always shows them. Tests: `npm run test:skill-zone`.
+
 **Import race** (`v2/race-import.ts`, `v2/race-import-modal.tsx`; the Umas tab's saved builds and the
 Team modal) reads one real race:
 
@@ -893,7 +908,7 @@ npx wrangler secret put DISCORD_WEBHOOK  # Set real webhook URL
 
 **Features:**
 - Bottom navigation bar on mobile (<768px)
-- Tabs: Track, Uma, Skills, Results
+- Tabs: Track, Uma, RUN, More
 - Smooth tab switching
 - Persistent across page reloads
 
@@ -999,7 +1014,7 @@ The old v1 scheme (hand-edited `?v=YYYYMMDD[x]` version queries on `bundle.js`,
 
 `ci.yml` runs on push and pull request: the engine's own `cargo test`, the wasm-vs-native byte
 parity check on the PGO wasm build, the GlobalSim suites (compact-record parity and the full-spurt judge included),
-`test:optimizer`, and the career import, skill hints, team presets, share link, lane plan, skill drift, mechanics, base-path,
+`test:optimizer`, and the career import, skill hints, team presets, share link, skill zone, lane plan, skill drift, mechanics, base-path,
 data sync and `uma-skill-tools` suites. It does not run `test:optimizer:slow` or `test:roster`.
 
 `sync-upstream-data.yml` runs daily and pulls the upstream game data. It pushes the result to the

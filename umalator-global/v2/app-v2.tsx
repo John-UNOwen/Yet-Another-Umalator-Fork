@@ -35,7 +35,6 @@ import {
 } from "./skill-chart-utils";
 
 import { RaceTrack, RegionDisplayType } from "../../components/RaceTrack";
-import { RaceSummary } from "../../components/RaceSummary";
 import { Language } from "../../components/Language";
 import { BASE_PATH } from "../../components/base-path";
 import {
@@ -67,8 +66,10 @@ import { V2UmaPanel, UmaState, defaultUmaState } from "./uma-panel";
 import { TraineesTab } from "./trainees-tab";
 import { UmasHub, UmasView } from "./umas-hub";
 import { UmasTab, UmasTabState, initialUmasTabState } from "./roster/umas-tab";
-import { V2ResultsPane, CompareResults, RaceSnapshot, calcStats } from "./results-pane";
+import { V2ResultsPane, CompareResults, RaceSnapshot } from "./results-pane";
 import { VelocityOverlay } from "./velocity-overlay";
+import { SkillZoneOverlay, SkillTrackKey, CompareTrackKey } from "./skill-zone-view";
+import { summarizeSpans } from "./skill-zone";
 import { SkillChartPane } from "./skill-chart-pane";
 import { OptimizerPane, OptimizerControl } from "./optimizer-pane";
 import { PoolExclusionList } from "./pool-exclusions";
@@ -147,7 +148,6 @@ import {
 import { isShareText } from "./share-link-codec";
 import courseData from "../course_data.json";
 import skilldata from "../skill_data.json";
-import skillnames from "../skillnames.json";
 import notInGame from "../not-in-game.json";
 import { skillDisplayName } from "./skill-name";
 import skillmeta from "../../skill_meta.json";
@@ -597,7 +597,6 @@ function App() {
   const [umasView, setUmasView] = useState<UmasView>("saved");
   // Lifted so the roster/filters/sort survive the tab unmount that Load triggers.
   const [umasState, setUmasState] = useState<UmasTabState>(initialUmasTabState);
-  const [summaryDrawerOpen, setSummaryDrawerOpen] = useState(false);
   const [feedbackDrawerOpen, setFeedbackDrawerOpen] = useState(false);
 
   // Mobile navigation
@@ -607,6 +606,8 @@ function App() {
   // Velocity overlay toggles
   const [showVelocityOverlay, setShowVelocityOverlay] = useState(true);
   const [showHpOverlay, setShowHpOverlay] = useState(true);
+  // Skill mode only: off, so the selected skill's zone isn't buried under boxes.
+  const [showRaceSkills, setShowRaceSkills] = useState(false);
 
   // Which run to display (mean/median/min/max)
   const [displayRun, setDisplayRun] = useState<
@@ -921,8 +922,6 @@ function App() {
     return () => window.removeEventListener("hashchange", handleHashChange);
   }, []);
 
-  // Note: Timeline drawer no longer auto-opens - user can open manually
-
   // ============================================
   // HANDLERS
   // ============================================
@@ -1205,7 +1204,6 @@ function App() {
     setMobileView(view);
     // Close all drawers first
     setUmaDrawerOpen(false);
-    setSummaryDrawerOpen(false);
     setFeedbackDrawerOpen(false);
     setMobileSettingsOpen(false);
 
@@ -1213,9 +1211,6 @@ function App() {
     switch (view) {
       case "uma":
         setUmaDrawerOpen(true);
-        break;
-      case "timeline":
-        setSummaryDrawerOpen(true);
         break;
       case "settings":
         setMobileSettingsOpen(true);
@@ -1765,17 +1760,27 @@ function App() {
     return () => controller.abort();
   }, [mode, chartRunning, selectedSkillForChart, skillChartResults, globalsimThreads, simServerOnline, globalsimWorkerFactory, globalsimGpuFactory]);
 
+  // The selected chart row, while the track still shows the course it was measured on.
+  const chartOnTrack = chartInputRef.current?.courseId === courseId;
+  const trackRow = mode === "skill" && chartOnTrack
+    ? skillChartResults.get(selectedSkillForChart) ?? null
+    : null;
+  const trackRowSpans = trackRow?.globalsim?.activationSpans;
+  const trackRowRaces = trackRow?.globalsim?.n ?? 0;
+  // The spans array grows in place during a run, so the race count marks a change.
+  const skillZone = useMemo(
+    () => summarizeSpans(trackRowSpans, courseData[courseId]?.distance),
+    [trackRowSpans, trackRowRaces, courseId],
+  );
+
   // Skill chart snapshot - selected skill's run data for visualization
   const skillChartSnapshot = useMemo(() => {
-    if (mode !== "skill" || !selectedSkillForChart || !skillChartResults.has(selectedSkillForChart)) {
-      return null;
-    }
-    const result = skillChartResults.get(selectedSkillForChart);
+    const result = trackRow;
     if (!result?.runData) return null;
 
     // Get the selected run type (minrun, maxrun, meanrun)
     return result.runData[chartRunType as keyof typeof result.runData] || result.runData.meanrun;
-  }, [mode, selectedSkillForChart, skillChartResults, chartRunType]);
+  }, [trackRow, chartRunType]);
 
   // The race the track draws: the selected chart row in Skill, the Compare run
   // in Compare, and none in Optimizer, which has no race of its own to show.
@@ -1784,7 +1789,7 @@ function App() {
   // Extract skill activation regions from results for track visualization
   const skillRegions = useMemo(() => {
     const snapshot = trackSnapshot;
-    if (!snapshot) return [];
+    if (!snapshot || (mode === "skill" && !showRaceSkills)) return [];
 
     const colors = [
       { stroke: "#2a77c5", fill: "rgba(42, 119, 197, 0.3)" }, // Uma 1 - blue
@@ -1825,7 +1830,7 @@ function App() {
     });
 
     return regions;
-  }, [trackSnapshot]);
+  }, [trackSnapshot, mode, showRaceSkills]);
 
   // Build position keep labels from simulation results
   const posKeepLabels = useMemo(() => {
@@ -2399,6 +2404,17 @@ function App() {
                     uma1={uma1ForTrack}
                     uma2={uma2ForTrack}
                   >
+                    {skillZone && (
+                      <SkillZoneOverlay
+                        zone={skillZone}
+                        courseDistance={courseData[courseId].distance}
+                        width={960}
+                        height={250}
+                        xOffset={20}
+                        yOffset={10}
+                      />
+                    )}
+
                     {/* Velocity overlay - use appropriate snapshot based on mode */}
                     {((mode === "compare" && currentSnapshot) || (mode === "skill" && skillChartSnapshot)) && (
                       <VelocityOverlay
@@ -2433,8 +2449,22 @@ function App() {
                     </g>
                   </RaceTrack>
 
+                  {mode === "compare" && results && <CompareTrackKey />}
+                  {mode === "skill" && skillChartResults.size > 0 && (
+                    <SkillTrackKey
+                      skillId={trackRow ? selectedSkillForChart : ""}
+                      otherCourse={!chartOnTrack}
+                      zone={skillZone}
+                      passive={(skilldata as Record<string, any>)[selectedSkillForChart]?.alternatives?.[0]?.baseDuration === -1}
+                      rate={trackRow?.globalsim?.activationRate}
+                      races={trackRowRaces}
+                      lineRun={skillChartSnapshot ? chartRunType : null}
+                      lineRaces={SKILL_TRACK_SAMPLES}
+                    />
+                  )}
+
                   {/* Velocity toggle controls below track - show when there's data to display */}
-                  {((mode === "compare" && results) || (mode === "skill" && skillChartSnapshot)) && (
+                  {((mode === "compare" && results) || (mode === "skill" && skillChartResults.size > 0)) && (
                     <div class="v2-velocity-toggles">
                       <label class="v2-switch">
                         <input
@@ -2462,6 +2492,21 @@ function App() {
                         <span class="v2-switch-slider" />
                         <span class="v2-switch-label">HP</span>
                       </label>
+                      {mode === "skill" && (
+                        <label class="v2-switch" title="Name every skill both builds used in the race the lines show">
+                          <input
+                            type="checkbox"
+                            checked={showRaceSkills}
+                            onChange={(e) =>
+                              setShowRaceSkills(
+                                (e.target as HTMLInputElement).checked,
+                              )
+                            }
+                          />
+                          <span class="v2-switch-slider" />
+                          <span class="v2-switch-label">Race skills</span>
+                        </label>
+                      )}
                     </div>
                   )}
                 </div>
@@ -2951,57 +2996,6 @@ function App() {
             </div>
             {/* End v2-content-area */}
 
-            {/* RACE SUMMARY DRAWER - Slides in from right */}
-            <aside
-              class={`v2-summary-drawer ${summaryDrawerOpen ? "open" : ""}`}
-            >
-              {/* Toggle tab attached to drawer edge */}
-              <button
-                class="v2-summary-toggle"
-                onClick={() => setSummaryDrawerOpen(!summaryDrawerOpen)}
-              >
-                Timeline ◀
-              </button>
-
-              <div class="v2-drawer-header">
-                <h2>Race Summary{results?.runData ? ` · ${displayRun} run` : ""}</h2>
-                <button
-                  aria-label="Close the race summary"
-                  onClick={() => {
-                    setSummaryDrawerOpen(false);
-                    setMobileView("track");
-                  }}
-                >
-                  <X size={16} />
-                </button>
-              </div>
-
-              <div class="v2-drawer-content">
-                {currentSnapshot ? (
-                  // The same run the track overlay shows, so the two views agree.
-                  <RaceSummary
-                    medianrun={currentSnapshot}
-                    courseDistance={
-                      (courseData as any)[courseId]?.distance ?? 2000
-                    }
-                    skillnames={skillnames}
-                    result={calcStats(results!.results)[displayRun]}
-                    runName={displayRun}
-                  />
-                ) : (
-                  <p
-                    style={{
-                      color: "var(--color-text-muted)",
-                      textAlign: "center",
-                      padding: "var(--space-lg)",
-                    }}
-                  >
-                    Run a simulation to see the race timeline
-                  </p>
-                )}
-              </div>
-            </aside>
-
             {/* FOOTER */}
             <footer class="v2-footer">
               <details>
@@ -3178,7 +3172,6 @@ function App() {
               onViewChange={handleMobileViewChange}
               onRun={handleRunSimulation}
               runLabel={runLabel}
-              hasResults={!!results}
             />
 
             {/* Mobile settings panel */}

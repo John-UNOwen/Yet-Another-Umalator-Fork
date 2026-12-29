@@ -14,7 +14,6 @@ import { skillDisplayName } from './skill-name';
 import { CompareRoster, RunnerDetailsCard, TeamResults } from './compare-details';
 import type { RunnerTally, FieldTally } from './engines/globalsim/field-stats';
 import { hpSurvivalRate } from './engines/globalsim/metrics';
-import { DISPLAYED_TIME_SCALE } from '../../components/RaceSummaryUtils';
 
 // ============================================
 // TYPES
@@ -151,11 +150,13 @@ function formatBashin(bashin: number): string {
 	return `${sign}${bashin.toFixed(2)}L`;
 }
 
-/** Aggregated finish-margin stats (min/max/mean/median). Sorts defensively —
- *  the engine's margin array arrives in chunk-arrival order, not sorted.
- *  Exported so the Race Summary drawer headline reads the same aggregated
- *  median the summary tiles report (app-v2.tsx). */
-export function calcStats(results: number[]) {
+// The race scoreboard shows the engine's time times 1.18 (see the race mechanics
+// doc), so every printed finish time goes through this factor.
+const DISPLAYED_TIME_SCALE = 1.18;
+
+/** Aggregated finish-margin stats (min/max/mean/median). Sorts defensively:
+ *  the engine's margin array arrives in chunk-arrival order, not sorted. */
+function calcStats(results: number[]) {
 	if (results.length === 0) return { min: 0, max: 0, mean: 0, median: 0 };
 	const sorted = [...results].sort((a, b) => a - b);
 	const min = sorted[0];
@@ -338,7 +339,6 @@ function UmaStatsCard({ label, snapshot, umaIndex, staminaStats, allruns, colorC
 	// Get skill activations from the snapshot
 	const skillActivations = snapshot.sk[umaIndex];
 
-	// The scoreboard time, the same figure the Race Summary drawer prints.
 	const displayedFinishTime = finishTime * DISPLAYED_TIME_SCALE;
 
 	return (
@@ -708,7 +708,6 @@ export function V2ResultsPane({ results, isRunning, progress, onRunSimulation, d
 				</div>
 			)}
 
-			{/* Race Summary Timeline - moved to separate drawer */}
 			{/* Velocity Chart - moved to track overlay */}
 		</div>
 	);

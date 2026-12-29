@@ -7,21 +7,20 @@
  */
 
 import { h } from 'preact';
-import { MapPin, Users, Clock, Settings, Play } from 'lucide-react';
+import { MapPin, Users, Settings, Play } from 'lucide-react';
 
-export type MobileView = 'track' | 'uma' | 'timeline' | 'settings';
+export type MobileView = 'track' | 'uma' | 'settings';
 
 interface MobileNavProps {
 	activeView: MobileView;
 	onViewChange: (view: MobileView) => void;
 	onRun: () => void;
 	isRunning?: boolean;
-	hasResults?: boolean;
 	/** Overrides the RUN label, e.g. STOP while the optimizer is searching. */
 	runLabel?: string;
 }
 
-export function MobileNav({ activeView, onViewChange, onRun, isRunning, hasResults, runLabel }: MobileNavProps) {
+export function MobileNav({ activeView, onViewChange, onRun, isRunning, runLabel }: MobileNavProps) {
 	return (
 		<nav class="v2-mobile-nav">
 			<button
@@ -48,15 +47,6 @@ export function MobileNav({ activeView, onViewChange, onRun, isRunning, hasResul
 			>
 				<Play size={24} />
 				<span>{isRunning ? 'Running' : runLabel ?? 'RUN'}</span>
-			</button>
-			<button
-				type="button"
-				class={`v2-mobile-nav-item ${activeView === 'timeline' ? 'active' : ''} ${hasResults ? '' : 'disabled'}`}
-				onClick={() => hasResults && onViewChange('timeline')}
-				disabled={!hasResults}
-			>
-				<Clock size={20} />
-				<span>Timeline</span>
 			</button>
 			<button
 				type="button"

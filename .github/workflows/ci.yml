@@ -314,6 +314,9 @@ jobs:
       - name: share link format
         run: npm run test:share-link
 
+      - name: skill zone
+        run: npm run test:skill-zone
+
       - name: team league
         run: npm run test:league
 

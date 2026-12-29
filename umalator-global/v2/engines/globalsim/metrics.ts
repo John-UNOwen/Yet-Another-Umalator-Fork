@@ -98,6 +98,12 @@ export interface SeedCompactRecord {
 	 */
 	activations?: number;
 	/**
+	 * Where each of those activations started and ended (activationSpans), in
+	 * activation order, empty when it never fired. Absent from a native addon
+	 * built before the field and from the GPU group lane.
+	 */
+	activationSpans?: ActivationSpan[];
+	/**
 	 * §E: per-skill activation counts for the player runner of THIS race
 	 * (workerCore extractCompact / wasm run_compact, both paths). Skill id →
 	 * times activated; a skill with no entry never activated. The optimizer
@@ -251,6 +257,42 @@ export function hpEmptyPoint(frames: { horses: { pos: number; hp: number }[] }[]
 		if (h.hp <= 0) return h.pos;
 	}
 	return null;
+}
+
+/**
+ * A runner's position at time t, linear between the two frames around it and
+ * capped at the course length when known. globalsim-wasm position_at is the
+ * exact port.
+ */
+function positionAt(n: number, timeAt: (i: number) => number, posAt: (i: number) => number, t: number, distanceM?: number): number {
+	const cap = (pos: number) => (distanceM != null && distanceM > 0 && pos > distanceM ? distanceM : pos);
+	if (t <= timeAt(0)) return cap(posAt(0));
+	if (t >= timeAt(n - 1)) return cap(posAt(n - 1));
+	let lo = 0, hi = n - 1;
+	while (lo + 1 < hi) { const m = (lo + hi) >> 1; if (timeAt(m) <= t) lo = m; else hi = m; }
+	const w = (t - timeAt(lo)) / (timeAt(hi) - timeAt(lo));
+	return cap(posAt(lo) + w * (posAt(hi) - posAt(lo)));
+}
+
+/** Where one activation started and ended, in metres. Equal for an instant skill. */
+export type ActivationSpan = [number, number];
+
+/** The spans of one skill's activations by one runner, from a reply's frames and skill events. */
+export function activationSpans(
+	frames: { t: number; horses: { pos: number }[] }[],
+	index: number,
+	events: { t?: number; duration?: number }[],
+	distanceM?: number,
+): ActivationSpan[] {
+	const out: ActivationSpan[] = [];
+	if (!frames.length || !frames[0].horses[index]) return out;
+	const at = (t: number) => positionAt(frames.length, i => frames[i].t, i => frames[i].horses[index].pos, t, distanceM);
+	for (const ev of events) {
+		if (typeof ev.t !== 'number') continue;
+		const start = at(ev.t);
+		out.push([start, (ev.duration ?? 0) > 0 ? at(ev.t + ev.duration!) : start]);
+	}
+	return out;
 }
 
 /** One HP jump after the first spurt plan: [pos, hp before, hp after, drain the tick before]. */
@@ -691,19 +733,11 @@ export function buildSkillActivationMap(
 ): Map<string, number[][]> {
 	const map = new Map<string, number[][]>();
 	if (!full.skillEvents || !full.t || !full.pos) return map;
-	const posAt = (t: number): number => {
-		const ts = full.t as number[]; const ps = full.pos as number[];
-		if (t <= ts[0]) return ps[0];
-		const last = ts[ts.length - 1];
-		if (t >= last) return Math.min(ps[ps.length - 1], distanceM);
-		let lo = 0, hi = ts.length - 1;
-		while (lo + 1 < hi) { const m = (lo + hi) >> 1; if (ts[m] <= t) lo = m; else hi = m; }
-		const w = (t - ts[lo]) / (ts[hi] - ts[lo]);
-		return ps[lo] + w * (ps[hi] - ps[lo]);
-	};
+	const ts = full.t, ps = full.pos;
+	const posAt = (t: number): number => positionAt(ts.length, i => ts[i], i => ps[i], t, distanceM);
 	for (const ev of full.skillEvents) {
 		const start = posAt(ev.t);
-		const end = ev.duration > 0 ? Math.min(posAt(ev.t + ev.duration), distanceM) : start;
+		const end = ev.duration > 0 ? posAt(ev.t + ev.duration) : start;
 		const row = map.get(ev.skillId) || [];
 		row.push([start, end, Math.round(ev.duration * 100) / 100]);
 		map.set(ev.skillId, row);

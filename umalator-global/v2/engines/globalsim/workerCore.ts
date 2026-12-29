@@ -70,7 +70,7 @@
  * get_course aborts on unknown ids — INTERFACE.md).
  */
 
-import { SeedCompactRecord, FullRunData, samplePlayerTail, spurtPlanPoint, hpEmptyPoint } from './metrics';
+import { SeedCompactRecord, FullRunData, samplePlayerTail, spurtPlanPoint, hpEmptyPoint, activationSpans } from './metrics';
 import { BASE_PATH } from '../../../../components/base-path';
 
 /** One live wasm preparation handle (globalsim-wasm/src/lib.rs PreparedRace). */
@@ -391,15 +391,13 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 			}
 			rec.skillActivations = bySkill;
 		}
-		// Phase 5 chart: the worker-side activation count of the ONE tracked
+		// Phase 5 chart: the worker-side activation count (and places) of the ONE tracked
 		// skill (player runner only). Numeric + string skillIds both match —
 		// write_json emits numeric ids, tests may feed strings.
 		if (trackSkillId && Array.isArray(reply.skillEvents)) {
-			let n = 0;
-			for (const ev of reply.skillEvents) {
-				if (ev && ev.horseIndex === pi && String(ev.skillId ?? ev.id) === trackSkillId) n++;
-			}
-			rec.activations = n;
+			const own = reply.skillEvents.filter((ev: any) => ev && ev.horseIndex === pi && String(ev.skillId ?? ev.id) === trackSkillId);
+			rec.activations = own.length;
+			if (frames) rec.activationSpans = activationSpans(frames, pi, own, distance);
 		}
 		// Team-mode compare: every runner's place and skill activations, in horse
 		// order (wasm run_compact_field builds the same block).

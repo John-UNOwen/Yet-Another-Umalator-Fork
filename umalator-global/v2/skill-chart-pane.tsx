@@ -435,7 +435,7 @@ export function SkillChartPane(props: SkillChartPaneProps) {
 						<div><strong>The build, course or conditions changed since this run: press RUN to measure them.</strong></div>
 					)}
 					{/* Double-click is the only add gesture on a row and touch screens rarely send it. */}
-					<div>Click a row to show it on the track. To add a skill to Uma 1, double-click its row or click its icon.</div>
+					<div>Click a row to see where the skill fires on the track above. To add a skill to Uma 1, double-click its row or click its icon.</div>
 				</caption>
 				<thead>
 					{table.getHeaderGroups().map(headerGroup => (

@@ -92,7 +92,7 @@
   /* Where the control bar ends on screen - a fallback only. The real bar wraps
      to two or three bands depending on width, the Advanced strip adds another,
      and the page can scroll it away, so app-v2.tsx measures it at runtime and
-     overwrites this on :root. Consumers: the fixed uma and summary drawers. */
+     overwrites this on :root. Consumer: the fixed uma drawer. */
   --header-bottom: 116px;
 
   /* Drawer width - wide enough for 5 stat inputs */
@@ -1350,6 +1350,108 @@ body {
   font-family: var(--font-mono);
 }
 
+/* The selected skill's zone (violet) and median activation (orange). The white
+   halo keeps both outlines apart from every section colour of the track. */
+.v2-zone-halo {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.9);
+  stroke-width: 5px;
+}
+
+.v2-zone-area {
+  fill: rgba(109, 40, 217, 0.22);
+  stroke: #5b21b6;
+  stroke-width: 2px;
+}
+
+.v2-zone-bar {
+  fill: rgba(91, 33, 182, 0.55);
+}
+
+.v2-zone-median {
+  fill: rgba(249, 115, 22, 0.25);
+  stroke: #d9480f;
+  stroke-width: 2.5px;
+}
+
+.v2-track-key {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-xs);
+  max-width: 100%;
+  margin-top: var(--space-sm);
+  font-size: var(--font-base);
+  color: var(--color-text);
+  text-align: center;
+}
+
+/* Room for the three lines of a selected skill, so picking one moves nothing. */
+.v2-track-key-skill {
+  min-height: 5.6em;
+  justify-content: center;
+}
+
+@media (max-width: 768px) {
+  .v2-track-key-skill {
+    min-height: 14em;
+  }
+}
+
+.v2-track-key-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px var(--space-md);
+}
+
+.v2-track-key-skill-name,
+.v2-track-key-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.v2-track-key-skill-name img {
+  width: 20px;
+  height: 20px;
+}
+
+.v2-track-key-note {
+  font-size: var(--font-sm);
+  color: var(--color-text-muted);
+}
+
+.v2-track-key-swatch {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  border: 2px solid;
+  border-radius: 3px;
+}
+
+.v2-track-key-swatch.zone {
+  background: #a78bda;
+  border-color: #5b21b6;
+}
+
+.v2-track-key-swatch.median {
+  background: #fdba74;
+  border-color: #d9480f;
+}
+
+.v2-track-key-swatch.uma1,
+.v2-track-key-swatch.uma2 {
+  height: 4px;
+  border: 0;
+  background: #2a77c5;
+}
+
+.v2-track-key-swatch.uma2 {
+  background: #c52a2a;
+}
+
 .v2-velocity-toggles {
   display: flex;
   gap: var(--space-lg);
@@ -1781,64 +1883,6 @@ body {
 }
 
 /* ============================================
-   RACE SUMMARY DRAWER - Slide-out panel from right
-   ============================================ */
-
-.v2-summary-toggle {
-  visibility: visible; /* shows while the drawer around it is hidden */
-  position: absolute;
-  left: -32px;
-  top: 50%;
-  transform: translateY(-50%);
-  padding: var(--space-md) var(--space-sm);
-  background: linear-gradient(
-    180deg,
-    var(--color-accent) 0%,
-    var(--color-accent-muted) 100%
-  );
-  border: none;
-  border-radius: var(--radius-md) 0 0 var(--radius-md);
-  color: var(--color-bg);
-  font-weight: 700;
-  font-size: var(--font-sm);
-  letter-spacing: 0.5px;
-  cursor: pointer;
-  writing-mode: vertical-rl;
-  text-orientation: mixed;
-  z-index: 101;
-  box-shadow: var(--shadow-sm);
-  transition: all var(--transition-fast);
-  text-transform: uppercase;
-}
-
-.v2-summary-toggle:hover {
-  box-shadow: var(--shadow-md);
-  filter: brightness(1.1);
-}
-
-.v2-summary-drawer {
-  position: fixed;
-  top: 0;
-  right: calc(-1 * var(--drawer-width));
-  width: var(--drawer-width);
-  height: 100vh;
-  background: var(--color-surface);
-  border-left: 1px solid var(--color-border);
-  box-shadow: var(--shadow-lg);
-  z-index: 100;
-  visibility: hidden; /* see .v2-uma-drawer */
-  transition: right 0.5s cubic-bezier(0.4, 0, 0.2, 1), visibility 0s linear 0.5s;
-  display: flex;
-  flex-direction: column;
-}
-
-.v2-summary-drawer.open {
-  right: 0;
-  visibility: visible;
-  transition: right 0.5s cubic-bezier(0.4, 0, 0.2, 1), visibility 0s;
-}
-
-/* ============================================
    INTRO VIDEO - Plays next to drawer on first uma select
    ============================================ */
 
@@ -2198,11 +2242,6 @@ body {
     display: none !important;
   }
 
-  /* Summary drawer stays as overlay on right */
-  .v2-summary-drawer {
-    order: 3;
-  }
-
   /* Footer at bottom */
   .v2-footer {
     order: 10;
@@ -2226,17 +2265,9 @@ body {
   }
 }
 
-/* The fixed drawers start below the control bar, which sits above them
-   (z-index 200) and would otherwise cover their headers. Phones (768px and
-   below) keep their full-screen overlays, and from 1920px the uma drawer is a
-   static column. */
-@media (min-width: 769px) {
-  .v2-summary-drawer {
-    top: var(--header-bottom);
-    height: calc(100vh - var(--header-bottom)); /* fallback */
-    height: calc(100dvh - var(--header-bottom));
-  }
-}
+/* The fixed uma drawer starts below the control bar, which sits above it
+   (z-index 200) and would otherwise cover its header. Phones (768px and
+   below) keep the full-screen overlay, and from 1920px it is a static column. */
 @media (min-width: 769px) and (max-width: 1919px) {
   .v2-uma-drawer {
     top: var(--header-bottom);
@@ -2406,17 +2437,6 @@ body {
 
   .v2-uma-toggle {
     right: -28px;
-    font-size: var(--font-xs);
-    padding: var(--space-sm) var(--space-xs);
-  }
-
-  .v2-summary-drawer {
-    border-left: none;
-    border-radius: 0;
-  }
-
-  .v2-summary-toggle {
-    left: -28px;
     font-size: var(--font-xs);
     padding: var(--space-sm) var(--space-xs);
   }
@@ -6072,7 +6092,7 @@ body {
    FEEDBACK DRAWER
    ============================================ */
 
-/* Toggle Tab - Bottom Right (matches Timeline tab style) */
+/* Toggle Tab - Bottom Right */
 .v2-feedback-toggle {
   position: fixed;
   bottom: 120px;
@@ -6437,135 +6457,6 @@ body {
 }
 
 /* ============================================
-   RACE SUMMARY V2 THEME OVERRIDES
-   Override shared RaceSummary component to match v2 theme
-   ============================================ */
-
-.raceSummary {
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  font-family: var(--font-family);
-  /* Remove nested scrolling - drawer handles it */
-  max-height: none;
-  overflow-y: visible;
-  margin: 0;
-}
-
-.raceSummary__disclaimer {
-  color: var(--color-text-muted);
-}
-
-.raceSummary__result {
-  border-color: var(--color-border);
-}
-
-.raceSummary__resultValue {
-  color: var(--color-primary);
-  font-weight: 600;
-}
-
-.raceSummary__resultStat {
-  background: var(--color-surface-overlay);
-  color: var(--color-text-secondary);
-  border-radius: var(--radius-sm);
-}
-
-.raceSummaryPhase {
-  border-color: var(--color-border);
-  border-radius: var(--radius-md);
-}
-
-.raceSummaryPhase__header {
-  background: var(--color-surface-elevated);
-  border-color: var(--color-border);
-  color: var(--color-text-secondary);
-}
-
-.raceSummaryEvent {
-  color: var(--color-text-secondary);
-}
-
-.raceSummaryEvent--empty {
-  color: var(--color-text-muted);
-}
-
-.raceSummaryEvent__position {
-  color: var(--color-accent);
-  font-family: var(--font-mono);
-}
-
-.raceSummaryEvent--skill .raceSummaryEvent__text {
-  color: var(--color-success);
-}
-
-.raceSummaryEvent--warning .raceSummaryEvent__text {
-  color: var(--color-warning);
-}
-
-.raceSummaryEvent--mechanic .raceSummaryEvent__text {
-  color: #7eaad0;
-}
-
-.raceSummaryEvent--spurt .raceSummaryEvent__text {
-  color: var(--color-accent);
-  font-weight: 500;
-}
-
-.raceSummaryEvent--poskeep .raceSummaryEvent__text {
-  color: #b89ed4;
-}
-
-.raceSummaryEvent--downhill .raceSummaryEvent__text {
-  color: #8ec4a8;
-}
-
-.raceSummary__tips {
-  border-color: var(--color-border);
-}
-
-.raceSummary__tipsHeader {
-  color: var(--color-text-secondary);
-}
-
-.raceSummaryTip {
-  border-radius: var(--radius-sm);
-}
-
-.raceSummaryTip--info {
-  background: rgba(126, 170, 208, 0.15);
-  color: #7eaad0;
-}
-
-.raceSummaryTip--success {
-  background: rgba(34, 197, 94, 0.15);
-  color: var(--color-success);
-}
-
-.raceSummaryTip--warning {
-  background: rgba(245, 158, 11, 0.15);
-  color: var(--color-warning);
-}
-
-/* Light mode adjustments for Race Summary */
-.v2-light .raceSummaryEvent--mechanic .raceSummaryEvent__text {
-  color: #4a7a9e;
-}
-
-.v2-light .raceSummaryEvent--poskeep .raceSummaryEvent__text {
-  color: #8b6db0;
-}
-
-.v2-light .raceSummaryEvent--downhill .raceSummaryEvent__text {
-  color: #5a9a78;
-}
-
-.v2-light .raceSummaryTip--info {
-  background: rgba(74, 122, 158, 0.12);
-  color: #4a7a9e;
-}
-
-/* ============================================
    MOBILE LAYOUT
    Complete mobile-specific styles for < 768px
    ============================================ */
@@ -6613,13 +6504,13 @@ body {
   color: var(--color-primary);
 }
 
-.v2-mobile-nav-item.disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
 .v2-mobile-nav-item svg {
   color: inherit;
+}
+
+/* One item right of RUN and two left of it: double width keeps RUN in the middle. */
+.v2-mobile-nav-run + .v2-mobile-nav-item {
+  flex: 2;
 }
 
 /* Mobile nav RUN button - prominent center action */
@@ -6767,7 +6658,6 @@ body {
 
   /* Hide desktop side tabs */
   .v2-uma-toggle,
-  .v2-summary-toggle,
   .v2-feedback-toggle {
     display: none !important;
   }
@@ -6778,8 +6668,7 @@ body {
   }
 
   /* Full-width drawers on mobile */
-  .v2-uma-drawer,
-  .v2-summary-drawer {
+  .v2-uma-drawer {
     width: 100%;
     border-radius: 0;
   }
@@ -6797,14 +6686,6 @@ body {
 
   .v2-uma-drawer.open {
     left: 0;
-  }
-
-  .v2-summary-drawer {
-    right: -100%;
-  }
-
-  .v2-summary-drawer.open {
-    right: 0;
   }
 
   /* Feedback drawer full width */
@@ -7004,8 +6885,7 @@ body {
   }
 
   /* Drawer content should account for bottom nav */
-  .v2-uma-drawer .v2-drawer-content,
-  .v2-summary-drawer .v2-drawer-content {
+  .v2-uma-drawer .v2-drawer-content {
     padding-bottom: calc(80px + env(safe-area-inset-bottom, 0));
   }
 

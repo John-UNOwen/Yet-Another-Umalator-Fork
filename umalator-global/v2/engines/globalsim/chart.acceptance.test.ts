@@ -380,6 +380,20 @@ test('(e) collector: wins gained and lost, 1st-place rates and the mean when fir
 	t.deepEqual([idle.winsGained, idle.winsLost, idle.firstRateBase, idle.firstRateSkill], [0, 0, 1, 1], 'and gains or loses no wins');
 	t.deepEqual([noPlace.winsGained, noPlace.winsLost, noPlace.firstRateBase, noPlace.firstRateSkill], [undefined, undefined, undefined, undefined], 'no places at all: the win shares stay undefined');
 	t.ok(Number.isFinite(noPlace.firedMean), 'while firedMean is still there');
+	t.notOk('activationSpans' in idle, 'records without places leave activationSpans out');
+
+	const c4 = createChartCollector(distance, ['900001', '900002']);
+	const rec = (seed: number, activationSpans: [number, number][], error?: string): SeedCompactRecord =>
+		({ seed, finishTimeRaw: 10, activations: activationSpans.length, activationSpans, ...(error ? { error } : {}) });
+	for (const seed of [1, 2, 3, 4]) c4.addBaseline(seed, { seed, finishTimeRaw: 10.5, ...(seed === 4 ? { error: 'boom' } : {}) });
+	c4.addVariant('900001', 1, rec(1, [[100, 150], [900, 950]]));
+	c4.addVariant('900001', 2, rec(2, []));
+	c4.addVariant('900001', 3, rec(3, [[1, 2]], 'boom'));
+	c4.addVariant('900001', 4, rec(4, [[3, 4]]));
+	c4.addVariant('900002', 1, rec(1, []));
+	const [spans, never] = c4.rows().map(r => r.globalsim!.activationSpans);
+	t.deepEqual(spans, [[100, 150], [900, 950]], 'every activation of the seeds with no error on either side');
+	t.deepEqual(never, [], 'a skill that never fired has an empty list');
 	t.end();
 });
 

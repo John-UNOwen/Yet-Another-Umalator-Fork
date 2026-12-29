@@ -120,7 +120,8 @@ impl PreparedRace {
     /// reply — `{seed, finishTimeRaw, finishOrder, hpEmptyOnRace,
     /// rushingStartCount, rushingPenaltyCount, lastSpurtStartDistance,
     /// startDelayTime, tail}` (+ `opp` when `second_player_index >= 0`,
-    /// + `activations` counting `track_skill_id` for the player, + the
+    /// + `activations` counting `track_skill_id` for the player and
+    /// `activationSpans` placing each one, + the
     /// player's `spurtPlanPos`/`spurtPlanHp` when `distance` is the course
     /// length, with `spurtHeals`/`spurtMaxHp` when a final-leg heal redoes
     /// the plan), or `{seed, error}` for a per-seed failure. Frames never serialize:
@@ -407,6 +408,28 @@ fn hp_empty_point(packet: &[u8], frame_count: usize, horse_count: usize, meta_le
     None
 }
 
+/// metrics.ts positionAt, exact port: a runner's position at time `t`, linear
+/// between the two frames around it, capped at the course length when known.
+fn position_at(packet: &[u8], frame_count: usize, horse_count: usize, meta_len: usize, index: usize, t: f64, distance: f64) -> Option<f64> {
+    if index >= horse_count || frame_count == 0 { return None; }
+    let at = |i: usize| -> Option<(f64, f64)> {
+        let (time, row) = packet_field(packet, frame_count, horse_count, meta_len, i)?;
+        Some((time, packet_f64(packet, row, index * 6)?))
+    };
+    let cap = |pos: f64| if distance > 0. && pos > distance { distance } else { pos };
+    let (first, last) = (at(0)?, at(frame_count - 1)?);
+    if t <= first.0 { return Some(cap(first.1)); }
+    if t >= last.0 { return Some(cap(last.1)); }
+    let (mut lo, mut hi) = (0usize, frame_count - 1);
+    while lo + 1 < hi {
+        let mid = (lo + hi) >> 1;
+        if at(mid)?.0 <= t { lo = mid; } else { hi = mid; }
+    }
+    let (a, b) = (at(lo)?, at(hi)?);
+    let w = (t - a.0) / (b.0 - a.0);
+    Some(cap(a.1 + w * (b.1 - a.1)))
+}
+
 /// A runner's HP on the first frame: the race starts at maximum HP.
 fn first_hp(packet: &[u8], frame_count: usize, horse_count: usize, meta_len: usize, index: usize) -> Option<f64> {
     let (_, row) = packet_field(packet, frame_count, horse_count, meta_len, 0)?;
@@ -574,11 +597,13 @@ pub fn compact_record(meta: &str, packet: &[u8], seed: f64, track_skill_id: &str
     // optimizer cache folds these into a per-build activation report (§E),
     // so a skill's activation rate comes from the races already run instead
     // of costing extra ones. `activations` keeps the skill-chart column-4
-    // count of the one tracked id. Key presence and id text mirror the JS
+    // count of the one tracked id, and `activationSpans` where each of those
+    // started and ended in metres (metrics.ts activationSpans). Key presence and id text mirror the JS
     // extractCompact fallback exactly (compact-parity pins the two paths).
     if let Some(events) = v.get("skillEvents").and_then(|x| x.as_array()) {
         let mut per_skill: Vec<(String, usize)> = Vec::new();
         let mut n = 0usize;
+        let mut spans: Vec<[f64; 2]> = Vec::new();
         for ev in events {
             let horse_index_matches = ev.get("horseIndex").and_then(|x| x.as_f64()).map(|x| x as usize) == Some(pi);
             if !horse_index_matches { continue; }
@@ -590,7 +615,16 @@ pub fn compact_record(meta: &str, packet: &[u8], seed: f64, track_skill_id: &str
                 match v.as_number() { Some(num) => Some(num_to_js_string(num)), None => v.as_str().map(|s| s.to_string()) }
             };
             let id = match id("skillId") { Some(s) => s, None => match id("id") { Some(s) => s, None => continue } };
-            if !track_skill_id.is_empty() && id == track_skill_id { n += 1; }
+            if !track_skill_id.is_empty() && id == track_skill_id {
+                n += 1;
+                let num = |key: &str| ev.get(key).and_then(|x| x.as_f64());
+                let pos = |t: f64| position_at(packet, frame_count, horse_count, meta_len, pi, t, distance);
+                if let Some((t, start)) = num("t").and_then(|t| Some((t, pos(t)?))) {
+                    let duration = num("duration").unwrap_or(0.);
+                    let end = if duration > 0. { pos(t + duration).unwrap_or(start) } else { start };
+                    spans.push([start, end]);
+                }
+            }
             match per_skill.iter_mut().find(|(k, _)| *k == id) {
                 Some((_, c)) => *c += 1,
                 None => per_skill.push((id, 1)),
@@ -600,7 +634,10 @@ pub fn compact_record(meta: &str, packet: &[u8], seed: f64, track_skill_id: &str
         let mut map = serde_json::Map::new();
         for (k, c) in per_skill { map.insert(k, serde_json::json!(c)); }
         out.insert("skillActivations".into(), serde_json::Value::Object(map));
-        if !track_skill_id.is_empty() { out.insert("activations".into(), serde_json::json!(n)); }
+        if !track_skill_id.is_empty() {
+            out.insert("activations".into(), serde_json::json!(n));
+            out.insert("activationSpans".into(), serde_json::json!(spans));
+        }
     }
 
     // Ghost tick report (request key ghostSkills): the player's ghost would-fire

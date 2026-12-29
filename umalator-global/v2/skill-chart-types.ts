@@ -25,6 +25,12 @@ export interface SkillChartGlobalsim {
   /** Player activations of the TESTED skill per sampled seed (mean; rate = share of seeds with ≥1). */
   activationMean?: number;
   activationRate?: number;
+  /**
+   * Start and end (m) of every activation of the tested skill, unsorted. The
+   * collector's own array, so it keeps growing during a run: read it, never
+   * change it. Undefined when the engine did not report places.
+   */
+  activationSpans?: [number, number][];
   /** Mean margin in lengths over the seeds where the tested skill fired. Undefined when it never did. */
   firedMean?: number;
   /**

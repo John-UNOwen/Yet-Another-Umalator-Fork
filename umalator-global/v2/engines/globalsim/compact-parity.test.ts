@@ -10,7 +10,7 @@
  * and once with a pkg whose PreparedRace instances have run_compact shadowed
  * out (forcing the JS extractCompact fallback). Every SeedCompactRecord
  * (finish metadata, the 41-sample tail grid, the h2h opp block, the
- * activation counts and the spurt plan point) must deepStrictEqual, bit
+ * activation counts and places, and the spurt plan point) must deepStrictEqual, bit
  * for bit. If the two paths
  * ever drift, sampling results would change silently when pkg is updated,
  * which is exactly what this test exists to catch.
@@ -28,7 +28,7 @@ import { HorseState, SkillSet } from '../../../../components/HorseDefTypes';
 import { GroundCondition, Weather, Season, Time } from '../../../../uma-skill-tools/RaceParameters';
 import { parseMobPresets } from './mobs';
 import { createGlobalsimWorkerCore, WasmApi } from './workerCore';
-import { SeedCompactRecord, leadMarginL } from './metrics';
+import { SeedCompactRecord, FullRunData, buildSkillActivationMap, leadMarginL } from './metrics';
 import { buildCompareJobs, GlobalsimCompareInput } from './compare';
 import { buildGlobalsimChartJobs } from './chart';
 
@@ -65,13 +65,13 @@ async function loadPkgFresh(stripCompact: boolean): Promise<WasmApi> {
 }
 
 /** Drive workerCore (mode compact) for one job; resolve with its records. */
-function runCore(request: any, seeds: number[], trackSkillId: string | undefined, secondPlayerIndex: number | undefined, stripCompact: boolean, distance = DISTANCE): Promise<SeedCompactRecord[]> {
+function runCore(request: any, seeds: number[], trackSkillId: string | undefined, secondPlayerIndex: number | undefined, stripCompact: boolean, distance = DISTANCE, mode: 'compact' | 'full' = 'compact'): Promise<SeedCompactRecord[]> {
 	return new Promise((resolve, reject) => {
 		const core = createGlobalsimWorkerCore({
 			postMessage: (m: any) => queueMicrotask(() => {
 				if (m.type === 'prepared') {
 					if (!m.ok) reject(new Error(`prepare failed: ${m.error}`));
-					else core.onMessage({ type: 'run', jobId: 'j1', seeds, mode: 'compact' });
+					else core.onMessage({ type: 'run', jobId: 'j1', seeds, mode });
 				} else if (m.type === 'chunk') {
 					if (m.ok) resolve(m.records);
 					else reject(new Error(`chunk failed: ${m.error}`));
@@ -228,6 +228,33 @@ test('trackSkillId: activation counts match, and the skill really activates', as
 	// skill (one source of truth, not two counting rules).
 	const mapTotal = viaWasm.reduce((n, r) => n + (r.skillActivations?.['200011'] ?? 0), 0);
 	t.equal(mapTotal, total, 'skillActivations["200011"] totals the tracked activations');
+	const plain = await runCore(job.request, job.seeds, undefined, undefined, false);
+	t.deepEqual(viaWasm.map(({ activations, activationSpans, ...rest }) => rest), plain, 'tracking a skill adds its two fields and changes nothing else');
+	t.end();
+});
+
+test('activationSpans: deepStrictEqual, one per activation, equal to the full run\'s skill map', async t => {
+	// A passive green, which the engine gives no end, a timed corner skill and a heal.
+	for (const [id, kind] of [['200011', 'instant'], ['200331', 'timed'], ['200351', 'instant']] as const) {
+		const h = horseWithSkills([id]);
+		const built = buildCompareJobs(compareInput(h, h), Array.from({ length: N }, (_, i) => BASE_SEED + i), 'compact');
+		t.equal(built.errors.length, 0, `job build errors: ${built.errors.join(' | ')}`);
+		const job = built.jobs[0];
+		for (const distance of [DISTANCE, 0]) {
+			const viaWasm = await runCore(job.request, job.seeds, id, undefined, false, distance);
+			const viaJs = await runCore(job.request, job.seeds, id, undefined, true, distance);
+			t.deepEqual(viaWasm, viaJs, `${id}: records bit-identical (wasm vs JS extraction, distance ${distance})`);
+			t.ok(viaWasm.every(r => r.activationSpans!.length === r.activations), `${id}: one span per activation`);
+			t.ok(viaWasm.some(r => r.activations! > 0), `${id}: fired in some races`);
+			if (!distance) continue; // the chart sends no course length, so only these are capped
+			const spans = viaWasm.flatMap(r => r.activationSpans!);
+			t.ok(spans.every(([a, b]) => a >= 0 && b >= a && b <= DISTANCE), `${id}: spans stay on the course`);
+			t.ok(spans.every(([a, b]) => (kind === 'instant') === (a === b)), `${id}: ${kind} skill, ${kind === 'instant' ? 'start equals end' : 'end after start'}`);
+			const full = await runCore(job.request, job.seeds, id, undefined, false, distance, 'full') as unknown as FullRunData[];
+			t.deepEqual(viaWasm.map(r => r.activationSpans), full.map(f => (buildSkillActivationMap(f, DISTANCE).get(id) ?? []).map(([a, b]) => [a, b])),
+				`${id}: the spans are the places a full run of the same seed shows`);
+		}
+	}
 	t.end();
 });
 
