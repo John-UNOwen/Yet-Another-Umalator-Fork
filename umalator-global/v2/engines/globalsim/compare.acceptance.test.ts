@@ -38,6 +38,8 @@ import { parseMobPresets } from './mobs';
 import type { WorkerFactory, WorkerLike } from './pool';
 import { createGlobalsimWorkerCore, WasmApi } from './workerCore';
 import { runGlobalsimCompare, buildCompareJobs, GlobalsimCompareInput, GlobalsimCompareResults } from './compare';
+import { runGlobalsimSkillChart } from './chart';
+import { browserWorkerFactory } from './simLink';
 import { pairMarginFromFull, FullRunData } from './metrics';
 
 // ── engine fixtures ──────────────────────────────────────────────────────────
@@ -422,5 +424,40 @@ test('(j) team layout run: team wins and every runner tallied', async t => {
 	t.deepEqual(gs.team!.teamOfSlot, [0, ...ROW_TEAMS], 'team of each slot');
 	t.equal(gs.team!.runnerSkills.length, 8, 'skill lists for the 8 field runners');
 	t.ok(a.runners.slice(1).some(r => Object.keys(r.activated).length > 0), 'field runners activate skills');
+	t.end();
+});
+
+test('(k) reused browser workers: two compares and a chart match fresh workers', async t => {
+	const hA = horseWithSkills(['100011', '100031', '100051']);
+	const hB = horseWithSkills(['100011', '100031', '100051', '200011']);
+	const makeBase = bridgeFactory();
+	let made = 0;
+	const reused = browserWorkerFactory(() => { made++; return makeBase(); });
+	const compareFor = (factory: WorkerFactory, uma2: HorseState) => runGlobalsimCompare(compareInput(hA, uma2, {
+		threads: 2, sampleCount: 8, fixedGate: 3, paired: true,
+		workerFactory: factory, cpuFactory: factory,
+	}));
+	const chartFor = (factory: WorkerFactory) => runGlobalsimSkillChart({
+		uma: hA, skills: ['200011'], courseId: COURSE, distance: DISTANCE,
+		ground: GroundCondition.Good, weather: Weather.Sunny, season: Season.Spring, time: Time.Midday,
+		knownSkillIds, skillData: mergedTable, courseIds, mobPreset, fixedGate: 3, paired: true,
+		seedBase: BASE_SEED, sampleCount: 8, fastMode: true, threads: 2,
+		workerFactory: factory, cpuFactory: factory,
+	});
+	const digit = (r: GlobalsimCompareResults) => {
+		const g = { ...r.globalsim } as any;
+		delete g.elapsedMs;
+		return { results: r.results.slice().sort((a, b) => a - b), runData: r.runData, globalsim: g };
+	};
+	const warm1 = await compareFor(reused, hB);
+	const created = made;
+	t.ok(created > 0, 'the first compare created workers');
+	const warm2 = await compareFor(reused, hA);
+	t.equal(made, created, 'the second compare created no workers');
+	const warmChart = await chartFor(reused);
+	t.equal(made, created, 'the chart created no workers');
+	t.deepEqual(digit(warm1), digit(await compareFor(bridgeFactory(), hB)), 'first compare matches fresh workers');
+	t.deepEqual(digit(warm2), digit(await compareFor(bridgeFactory(), hA)), 'second compare matches fresh workers');
+	t.deepEqual(warmChart, await chartFor(bridgeFactory()), 'chart rows match fresh workers');
 	t.end();
 });

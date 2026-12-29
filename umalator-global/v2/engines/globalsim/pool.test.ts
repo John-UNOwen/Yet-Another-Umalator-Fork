@@ -29,6 +29,7 @@ import {
 } from './pool';
 import { pickRotationBackend } from './sim-server';
 import type { Backend } from './sim-server';
+import { browserWorkerFactory } from './simLink';
 import { buildCompareJobs, interleaveVariants, globalsimSeedList, hashString64, GlobalsimCompareInput, DEFAULT_CHUNK_SIZE } from './compare';
 import { parseMobPresets } from './mobs';
 import { HorseState, SkillSet } from '../../../../components/HorseDefTypes';
@@ -1744,5 +1745,306 @@ test('gpu lane: a gated-entry lane takes the gate batch and every part keeps its
 		}
 	}
 	t.equal(checked, jobs.reduce((n, j) => n + j.seeds.length, 0), 'every seed rode a packed part with its own gate');
+	t.end();
+});
+
+test('browserWorkerFactory: a plain worker is ready with no backend', t => {
+	const w = new FakeWorker(1);
+	const factory = browserWorkerFactory(() => w, 50);
+	const wrapped = factory();
+	t.equal(wrapped.ready, undefined, 'no ready promise, so the pool treats it as ready at once');
+	t.equal(wrapped.backend, undefined, 'no backend, so it is a CPU lane');
+	wrapped.terminate?.();
+	t.ok(w.terminated, 'terminate closes the inner worker');
+	t.end();
+});
+
+test('browserWorkerFactory: dispose keeps an idle worker for the next pool', async t => {
+	const { workers, factory } = scripted((m, w) => {
+		if (m.type === 'prepare') w.fire(preparedOk(m));
+		else if (m.type === 'run') w.fire(chunkOk(m));
+	});
+	const browser = browserWorkerFactory(factory, 50);
+	const p1 = createGlobalsimPool({ factory: browser, threads: 1 });
+	const r1 = await p1.runJobs([job('a1', 'X', [1])]);
+	p1.dispose();
+	t.deepEqual(r1.errors, [], 'first batch ok');
+	t.equal(workers.length, 1, 'one worker created');
+	t.equal(workers[0].terminated, false, 'dispose leaves the idle worker cached');
+	const p2 = createGlobalsimPool({ factory: browser, threads: 1 });
+	const r2 = await p2.runJobs([job('a2', 'X', [2])]);
+	p2.dispose();
+	t.deepEqual(r2.errors, [], 'second batch ok');
+	t.equal(workers.length, 1, 'the next pool took the same worker');
+	const idle = browser();
+	t.ok(idle, 'factory still hands out the cached worker until terminate');
+	idle.terminate?.();
+	t.ok(workers[0].terminated, 'terminate closes it');
+	t.end();
+});
+
+test('browserWorkerFactory: an aborted worker is terminated and not reused', async t => {
+	const { workers, factory } = scripted((m, w) => {
+		if (m.type === 'prepare') w.fire(preparedOk(m));
+		else if (m.type === 'run' && w.instance > 1) w.fire(chunkOk(m));
+	});
+	const browser = browserWorkerFactory(factory, 50);
+	const p1 = createGlobalsimPool({ factory: browser, threads: 1 });
+	const done = p1.runJobs([job('a', 'X', [1])]);
+	for (let i = 0; i < 200 && !workers[0]?.sent.some(m => m.type === 'run'); i++) await new Promise<void>(r => setTimeout(r, 1));
+	p1.abort();
+	p1.dispose();
+	await done.catch(() => { /* aborted */ });
+	t.ok(workers[0].terminated, 'aborted worker terminated');
+	const p2 = createGlobalsimPool({ factory: browser, threads: 1 });
+	const res2 = await p2.runJobs([job('b', 'X', [2])]);
+	p2.dispose();
+	t.deepEqual(res2.errors, [], 'later batch ok');
+	t.equal(workers.length, 2, 'later pool created a fresh worker');
+	const idle = browser();
+	idle?.terminate?.();
+	t.end();
+});
+
+test('browserWorkerFactory: a worker with a reply in flight is not cached', async t => {
+	const { workers, factory } = scripted((m, w) => {
+		if (m.type === 'prepare') w.fire(preparedOk(m));
+		else if (m.type === 'run' && w.instance > 1) w.fire(chunkOk(m));
+	});
+	const browser = browserWorkerFactory(factory, 50);
+	const p1 = createGlobalsimPool({ factory: browser, threads: 1 });
+	const done = p1.runJobs([job('a', 'X', [1])]);
+	for (let i = 0; i < 200 && !workers[0]?.sent.some(m => m.type === 'run'); i++) await new Promise<void>(r => setTimeout(r, 1));
+	p1.dispose();
+	await done;
+	t.ok(workers[0].terminated, 'an outstanding reply keeps the worker out of the cache');
+	const p2 = createGlobalsimPool({ factory: browser, threads: 1 });
+	const res2 = await p2.runJobs([job('b', 'X', [2])]);
+	p2.dispose();
+	t.deepEqual(res2.errors, [], 'later batch ok');
+	t.equal(workers.length, 2, 'the next pool creates a fresh worker');
+	const idle = browser();
+	idle?.terminate?.();
+	t.end();
+});
+
+test('browserWorkerFactory: a crashed worker is terminated and never cached', async t => {
+	const { workers, factory } = scripted((m, w) => {
+		if (m.type === 'prepare') w.fire(preparedOk(m));
+		else if (m.type === 'run') {
+			if (w.instance === 1) w.fireError();
+			else w.fire(chunkOk(m));
+		}
+	});
+	const browser = browserWorkerFactory(factory, 50);
+	const p1 = createGlobalsimPool({ factory: browser, threads: 1 });
+	const r1 = await p1.runJobs([job('a', 'X', [1])]);
+	p1.dispose();
+	t.deepEqual(r1.errors, [], 'recovered after the crash');
+	t.ok(workers[0].terminated, 'crashed worker terminated');
+	t.equal(workers.length, 2, 'replacement worker created');
+	const p2 = createGlobalsimPool({ factory: browser, threads: 1 });
+	const before = workers[0].sent.length;
+	const r2 = await p2.runJobs([job('b', 'X', [2])]);
+	p2.dispose();
+	t.deepEqual(r2.errors, [], 'later batch ok');
+	t.equal(workers.length, 2, 'the healthy replacement was reused, not the crashed worker');
+	t.equal(workers[0].sent.length, before, 'the crashed worker received nothing more');
+	const idle = browser();
+	idle?.terminate?.();
+	t.end();
+});
+
+test('browserWorkerFactory: a free worker closes after its idle grace', async t => {
+	const { workers, factory } = scripted((m, w) => {
+		if (m.type === 'prepare') w.fire(preparedOk(m));
+		else if (m.type === 'run') w.fire(chunkOk(m));
+	});
+	const browser = browserWorkerFactory(factory, 30);
+	const p1 = createGlobalsimPool({ factory: browser, threads: 1 });
+	await p1.runJobs([job('a', 'X', [1])]);
+	p1.dispose();
+	t.equal(workers[0].terminated, false, 'idle worker waits in the cache');
+	for (let i = 0; i < 200 && !workers[0].terminated; i++) await new Promise<void>(r => setTimeout(r, 5));
+	t.ok(workers[0].terminated, 'the idle worker closed after the grace');
+	const p2 = createGlobalsimPool({ factory: browser, threads: 1 });
+	await p2.runJobs([job('b', 'X', [2])]);
+	p2.dispose();
+	t.equal(workers.length, 2, 'a later pool creates a new worker after the idle close');
+	const idle = browser();
+	idle?.terminate?.();
+	t.end();
+});
+
+test('browserWorkerFactory: a repeated skillData on attach clears without resending the table', async t => {
+	const { workers, factory } = scripted((m, w) => {
+		if (m.type === 'skillData') w.fire({ type: 'prepared', id: 'noop', setupKey: 'none', ok: true });
+	});
+	const browser = browserWorkerFactory(factory, 50);
+	const first = browser();
+	const table = { mark: '1' };
+	first.postMessage({ type: 'skillData', skillData: table });
+	await tick();
+	t.equal(workers[0].sent[0]?.skillData, table, 'the first attach sends the table');
+	first.retain?.();
+	const second = browser();
+	second.postMessage({ type: 'skillData', skillData: table });
+	t.equal(workers[0].sent[1]?.type, 'skillData', 'the next attach still starts with skillData');
+	t.equal(workers[0].sent[1]?.unchanged, true, 'the same table object is marked unchanged');
+	t.equal('skillData' in (workers[0].sent[1] ?? {}), false, 'the table is not cloned again');
+	second.terminate?.();
+	t.end();
+});
+
+function rawRaceCore() {
+	const out: any[] = [];
+	const built: string[] = [];
+	class FakeRace {
+		private readonly raw: number;
+		constructor(json: string) {
+			const req = JSON.parse(json);
+			built.push(req.mark);
+			this.raw = req.raw;
+		}
+		free(): void { /* nothing to free */ }
+		run(): string { return JSON.stringify({ playerHorseIndex: 0, results: [{ finishTimeRaw: this.raw, finishOrder: 0 }] }); }
+	}
+	const core = createGlobalsimWorkerCore({
+		postMessage: (m) => out.push(m),
+		loadWasm: async () => ({ register_geometry: () => { /* noop */ }, PreparedRace: FakeRace as any }),
+		fetchText: async () => '{}',
+	});
+	const waitFor = async (pred: () => boolean) => {
+		for (let i = 0; i < 200 && !pred(); i++) await new Promise<void>(r => setImmediate(r));
+	};
+	return { core, out, built, waitFor };
+}
+
+test('workerCore: a re-prepare of a held key answers the new request', async t => {
+	const out: any[] = [];
+	const built: string[] = [];
+	class FakeRace {
+		private readonly mark: string;
+		constructor(json: string) {
+			const req = JSON.parse(json);
+			this.mark = req.mark;
+			built.push(this.mark);
+		}
+		free(): void { /* nothing to free */ }
+		run(): string { return JSON.stringify({ playerHorseIndex: 0, results: [{ finishTimeRaw: this.mark === 'B' ? 2 : 1, finishOrder: 0 }] }); }
+	}
+	const core = createGlobalsimWorkerCore({
+		postMessage: (m) => out.push(m),
+		loadWasm: async () => ({ register_geometry: () => { /* noop */ }, PreparedRace: FakeRace as any }),
+		fetchText: async () => '{}',
+	});
+	const waitFor = async (pred: () => boolean) => {
+		for (let i = 0; i < 200 && !pred(); i++) await new Promise<void>(r => setImmediate(r));
+	};
+	core.onMessage({ type: 'prepare', id: 'p1', setupKey: 'K', request: { courseId: 10504, mark: 'A' } } as any);
+	await waitFor(() => out.some(m => m.type === 'prepared' && m.id === 'p1'));
+	core.onMessage({ type: 'prepare', id: 'p2', setupKey: 'K', request: { courseId: 10504, mark: 'B' } } as any);
+	await waitFor(() => out.some(m => m.type === 'prepared' && m.id === 'p2'));
+	core.onMessage({ type: 'run', jobId: 'j1', setupKey: 'K', seeds: [1], mode: 'compact' } as any);
+	await waitFor(() => out.some(m => m.type === 'chunk' && m.jobId === 'j1'));
+	const chunk = out.find(m => m.type === 'chunk' && m.jobId === 'j1');
+	t.deepEqual(built, ['A', 'B'], 'the held key was re-prepared from the new request');
+	t.equal(chunk?.ok, true, 'chunk ok');
+	t.equal(chunk?.records?.[0]?.finishTimeRaw, 2, 'the run answered the new request');
+	t.end();
+});
+
+test('workerCore: a reused worker given skillData answers a new request for an old key', async t => {
+	const { core, out, built, waitFor } = rawRaceCore();
+	core.onMessage({ type: 'skillData', skillData: { mark: 'T' } });
+	core.onMessage({ type: 'prepare', id: 'p1', setupKey: 'K', request: { courseId: 10504, mark: 'A', raw: 1 } } as any);
+	await waitFor(() => out.some(m => m.type === 'prepared' && m.id === 'p1'));
+	core.onMessage({ type: 'run', jobId: 'j1', setupKey: 'K', seeds: [1], mode: 'compact' } as any);
+	await waitFor(() => out.some(m => m.type === 'chunk' && m.jobId === 'j1'));
+	t.equal(out.find(m => m.type === 'chunk' && m.jobId === 'j1')?.records?.[0]?.finishTimeRaw, 1, 'earlier pool request answers');
+	core.onMessage({ type: 'skillData', skillData: { mark: 'T' } });
+	t.deepEqual(core.heldKeys, [], 'the attach drops the earlier pool preparation');
+	core.onMessage({ type: 'run', jobId: 'j2', setupKey: 'K', seeds: [1], mode: 'compact', request: { courseId: 10504, mark: 'B', raw: 2 } } as any);
+	await waitFor(() => out.some(m => m.type === 'chunk' && m.jobId === 'j2'));
+	const chunk = out.find(m => m.type === 'chunk' && m.jobId === 'j2');
+	t.deepEqual(built, ['A', 'B'], 'the run request prepared the new race');
+	t.equal(chunk?.ok, true, 'chunk ok');
+	t.equal(chunk?.records?.[0]?.finishTimeRaw, 2, 'the run answered the new request, not the earlier pool race');
+	t.end();
+});
+
+test('workerCore: a cold inline prepare evicting a pipelined key re-prepares it', async t => {
+	const { core, out, built, waitFor } = rawRaceCore();
+	for (let i = 0; i < PREPARED_LRU; i++) core.onMessage({ type: 'prepare', id: `p${i}`, setupKey: `k${i}`, request: { courseId: 10504, mark: `k${i}`, raw: i } } as any);
+	await waitFor(() => out.filter(m => m.type === 'prepared' && m.ok).length === PREPARED_LRU);
+	t.equal(core.heldKeys.length, PREPARED_LRU, 'the LRU is full');
+	core.onMessage({ type: 'run', jobId: 'cold', setupKey: 'Knew', seeds: [1], mode: 'compact', request: { courseId: 10504, mark: 'new', raw: 10 } } as any);
+	core.onMessage({ type: 'run', jobId: 'evicted', setupKey: 'k0', seeds: [2], mode: 'compact', request: { courseId: 10504, mark: 'again', raw: 11 } } as any);
+	await waitFor(() => out.some(m => m.type === 'chunk' && m.jobId === 'cold') && out.some(m => m.type === 'chunk' && m.jobId === 'evicted'));
+	const cold = out.find(m => m.type === 'chunk' && m.jobId === 'cold');
+	const evicted = out.find(m => m.type === 'chunk' && m.jobId === 'evicted');
+	t.equal(cold?.ok, true, 'the cold run answers');
+	t.equal(cold?.records?.[0]?.finishTimeRaw, 10, 'the cold run used its request');
+	t.equal(evicted?.ok, true, 'the evicted key run answers');
+	t.equal(evicted?.records?.[0]?.finishTimeRaw, 11, 'the evicted key re-prepared from its request');
+	t.ok(built.includes('again'), 'the evicted key was prepared again');
+	t.end();
+});
+
+test('workerCore: two pipelined runs of one cold key prepare once', async t => {
+	const { core, out, built, waitFor } = rawRaceCore();
+	core.onMessage({ type: 'run', jobId: 'a', setupKey: 'K', seeds: [1], mode: 'compact', request: { courseId: 10504, mark: 'one', raw: 5 } } as any);
+	core.onMessage({ type: 'run', jobId: 'b', setupKey: 'K', seeds: [2], mode: 'compact', request: { courseId: 10504, mark: 'one', raw: 5 } } as any);
+	await waitFor(() => out.some(m => m.type === 'chunk' && m.jobId === 'a') && out.some(m => m.type === 'chunk' && m.jobId === 'b'));
+	t.deepEqual(built, ['one'], 'both pipelined runs share one preparation');
+	t.equal(out.find(m => m.type === 'chunk' && m.jobId === 'a')?.records?.[0]?.finishTimeRaw, 5, 'first run answers');
+	t.equal(out.find(m => m.type === 'chunk' && m.jobId === 'b')?.records?.[0]?.finishTimeRaw, 5, 'second run answers');
+	t.end();
+});
+
+test('workerCore: a new skillData drops old preparations and replaces the session table', async t => {
+	const out: any[] = [];
+	const setTables: string[] = [];
+	let sessionMark: string | null = null;
+	class FakeRace {
+		private readonly mark: string | null;
+		constructor(json: string) {
+			const req = JSON.parse(json);
+			this.mark = req.skillData ? req.skillData.mark : sessionMark;
+		}
+		free(): void { /* nothing to free */ }
+		run(): string { return JSON.stringify({ playerHorseIndex: 0, results: [{ finishTimeRaw: Number(this.mark), finishOrder: 0 }] }); }
+	}
+	const core = createGlobalsimWorkerCore({
+		postMessage: (m) => out.push(m),
+		loadWasm: async () => ({
+			register_geometry: () => { /* noop */ },
+			setSkillTable: (text: string) => { sessionMark = JSON.parse(text).mark; setTables.push(sessionMark!); },
+			PreparedRace: FakeRace as any,
+		}),
+		fetchText: async () => '{}',
+	});
+	const waitFor = async (pred: () => boolean) => {
+		for (let i = 0; i < 200 && !pred(); i++) await new Promise<void>(r => setImmediate(r));
+	};
+	core.onMessage({ type: 'skillData', skillData: { mark: '1', version: 1 } });
+	core.onMessage({ type: 'prepare', id: 'p1', setupKey: 'K', request: { courseId: 10504 } } as any);
+	await waitFor(() => out.some(m => m.type === 'prepared' && m.id === 'p1'));
+	core.onMessage({ type: 'run', jobId: 'j1', setupKey: 'K', seeds: [1], mode: 'compact' } as any);
+	await waitFor(() => out.some(m => m.type === 'chunk' && m.jobId === 'j1'));
+	t.equal(out.find(m => m.type === 'chunk' && m.jobId === 'j1')?.records?.[0]?.finishTimeRaw, 1, 'first table answers');
+	t.deepEqual(core.heldKeys, ['K'], 'preparation held before the table change');
+	core.onMessage({ type: 'skillData', skillData: { mark: '2', version: 2 } });
+	t.deepEqual(core.heldKeys, [], 'new table drops the old preparation');
+	t.equal(sessionMark, '2', 'session table replaced');
+	t.deepEqual(setTables, ['1', '2'], 'both tables reached the engine');
+	core.onMessage({ type: 'prepare', id: 'p2', setupKey: 'K', request: { courseId: 10504 } } as any);
+	await waitFor(() => out.some(m => m.type === 'prepared' && m.id === 'p2'));
+	core.onMessage({ type: 'run', jobId: 'j2', setupKey: 'K', seeds: [1], mode: 'compact' } as any);
+	await waitFor(() => out.some(m => m.type === 'chunk' && m.jobId === 'j2'));
+	t.equal(out.find(m => m.type === 'chunk' && m.jobId === 'j2')?.records?.[0]?.finishTimeRaw, 2, 'the new preparation answers with the new table');
+	core.onMessage({ type: 'skillData', skillData: { mark: '2', version: 2 } });
+	t.deepEqual(core.heldKeys, [], 'the same table again still drops the preparation');
+	t.deepEqual(setTables, ['1', '2'], 'the same table skips the table install');
 	t.end();
 });

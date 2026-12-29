@@ -608,19 +608,25 @@ class WarmLane implements SimLaneWorker {
 	}
 }
 
-/** Free cpu sessions, keyed by server, token and engine. A pool retains its
- *  idle sessions at dispose and the next pool takes them, so a run's first
- *  batch pays no session opens. The idle grace keeps sessions from lingering. */
+/** Free cpu workers, keyed by server, token and engine or by browser factory.
+ *  A pool retains idle workers at dispose and the next pool takes them, so a
+ *  run pays no worker open. The idle grace keeps them from lingering. */
 const warmSessions = new Map<string, WarmSession[]>();
 
+/** A sim session or a plain browser worker. Only the session has backend and ready. */
+interface WarmInner extends WorkerLike {
+	readonly backend?: string;
+	readonly ready?: Promise<void>;
+}
+
 /**
- * A cpu session that outlives its pool. Only `retain()` hands it to the cache,
+ * A cpu worker that outlives its pool. Only `retain()` hands it to the cache,
  * which keeps a session whose engine died on the normal terminate path.
  */
 class WarmSession implements SimLaneWorker {
 	/** Live, like WarmLane: the backend is known only after the session opens. */
 	get backend(): string | undefined { return this.inner.backend; }
-	readonly ready: Promise<void>;
+	readonly ready?: Promise<void>;
 	warm = false;
 	private msgCbs: Array<(e: { data: any }) => void> = [];
 	private errCbs: Array<(e: unknown) => void> = [];
@@ -630,8 +636,10 @@ class WarmSession implements SimLaneWorker {
 	private poisoned = false;
 	private closed = false;
 	private idleTimer: ReturnType<typeof setTimeout> | null = null;
+	private hasSkillData = false;
+	private lastSkillData: unknown = undefined;
 
-	constructor(private readonly key: string, private readonly inner: SimWorker) {
+	constructor(private readonly key: string, private readonly inner: WarmInner, private readonly idleCloseMs: number = WARM_IDLE_CLOSE_MS, private readonly reuseSkillData: boolean = false) {
 		this.ready = inner.ready;
 		inner.addEventListener('message', (e) => this.onMessage(e.data));
 		inner.addEventListener('error', (e) => this.onError(e));
@@ -651,6 +659,17 @@ class WarmSession implements SimLaneWorker {
 	postMessage(msg: unknown): void {
 		if (this.closed) return;
 		const type = (msg as { type?: string } | null)?.type;
+		if (this.reuseSkillData && type === 'skillData') {
+			const data = (msg as { skillData?: unknown } | null)?.skillData;
+			// A pool resends the same table object on every attach. A marker
+			// clears the worker's preparations without cloning or stringifying it.
+			if (this.hasSkillData && data === this.lastSkillData) {
+				this.inner.postMessage({ type: 'skillData', unchanged: true });
+				return;
+			}
+			this.hasSkillData = true;
+			this.lastSkillData = data;
+		}
 		// Only messages the worker answers hold a session back: a skillData
 		// install is fire and forget, and counting it would never drain.
 		if (type === 'prepare' || type === 'run') this.outstanding++;
@@ -696,7 +715,7 @@ class WarmSession implements SimLaneWorker {
 		this.idleTimer = setTimeout(() => {
 			this.idleTimer = null;
 			if (!this.adopted) { this.close(); this.forget(); }
-		}, WARM_IDLE_CLOSE_MS);
+		}, this.idleCloseMs);
 		(this.idleTimer as { unref?: () => void }).unref?.();
 	}
 
@@ -756,6 +775,21 @@ function takeWarmSession(key: string): WarmSession | undefined {
 export function simSessionFactory(url: string, token = '', engine: 'native' | 'wasm' = 'native'): () => SimLaneWorker {
 	const key = `${laneKey(url, token)}|${engine}`;
 	return () => takeWarmSession(key) ?? new WarmSession(key, new SimWorker(url, token, engine)).take();
+}
+
+/** A browser worker keeps the wasm engine and geometry loaded, so it waits
+ *  longer in the cache than a sim session. */
+const BROWSER_WORKER_IDLE_CLOSE_MS = 60_000;
+let browserWorkerCacheId = 0;
+
+/**
+ * The browser worker factory a pool gets: idle workers are retained at dispose
+ * and taken by the next pool, so the next run skips the worker startup and
+ * wasm load. The idle grace closes a worker no pool took.
+ */
+export function browserWorkerFactory(create: () => WorkerLike, idleCloseMs: number = BROWSER_WORKER_IDLE_CLOSE_MS): () => SimLaneWorker {
+	const key = `browser|${++browserWorkerCacheId}`;
+	return () => takeWarmSession(key) ?? new WarmSession(key, create(), idleCloseMs, true).take();
 }
 
 /** A reusable lane for this server, else undefined. Stale or dead entries are

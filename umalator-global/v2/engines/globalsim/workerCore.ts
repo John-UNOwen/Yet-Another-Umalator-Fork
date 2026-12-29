@@ -11,8 +11,9 @@
  *
  * ## Message protocol (main ⇄ worker)
  *
- *   → {type:'skillData', skillData}                     (once per worker,
- *     first message; injected into prepare requests that omit skillData)
+ *   → {type:'skillData', skillData, unchanged?}         (first message a pool
+ *     sends on attach. Drops held preparations. Injected into prepare requests
+ *     that omit skillData. The table install is skipped when it is unchanged.)
  *
  *   → {type:'prepare', id, setupKey, request, trackSkillId?}
  *     request = the full GlobalSim race request from adapter.ts (profile +
@@ -189,13 +190,10 @@ export interface PrepareMsg {
 	 */
 	distance?: number;
 }
-/**
- * One-time engine skillData injection (sent by the pool right after worker
- * creation): the merged active skill table. handlePrepare injects it into
- * requests that omit skillData (adapter config.skillData === null), so big
- * charts never re-ship the ~350 KB table per preparation.
- */
-export interface SkillDataMsg { type: 'skillData'; skillData: unknown }
+/** Engine skillData injection sent when a pool takes a worker. Every message
+ *  drops held preparations. The table install is skipped when the JSON content
+ *  matches the last table, and `unchanged` marks a same-object resend. */
+export interface SkillDataMsg { type: 'skillData'; skillData: unknown; unchanged?: boolean }
 /**
  * One setup's slice of a multi-preparation run message. The pool packs queued
  * chunks of compatible setup keys into one call, and every part carries its own
@@ -284,19 +282,30 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 	// a time in arrival order: a run that prepares inline cannot interleave.
 	let tail: Promise<void> = Promise.resolve();
 	let heldSkillData: unknown = null;
+	let heldSkillJson: string | null = null;
 	// True once the engine holds the table per session (the gpu lane): requests
 	// then omit skillData, so a packed part carries its own fields only.
 	let engineHoldsSkill = false;
 
+	function skillJsonOf(data: unknown): string | null {
+		if (data == null) return null;
+		try {
+			const text = JSON.stringify(data);
+			return text === undefined ? String(data) : text;
+		} catch { return String(data); }
+	}
+
 	/** Hand the table to an engine that holds one per session, if it can. */
 	function installHeldTable(w: WasmApi | null): void {
 		if (!w || heldSkillData == null) return;
+		if (heldSkillJson == null) heldSkillJson = skillJsonOf(heldSkillData);
+		if (heldSkillJson == null) return;
 		const setTable = w.setSkillTable;
 		if (typeof setTable !== 'function') return;
 		try {
 			// The engine keeps it in the worker's thread-local table and answers
 			// requests that omit skillData from it.
-			setTable.call(w, JSON.stringify(heldSkillData));
+			setTable.call(w, heldSkillJson);
 			engineHoldsSkill = true;
 		} catch { engineHoldsSkill = false; }
 	}
@@ -495,6 +504,30 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 
 	function freePrep(p: HeldPrep): void {
 		try { p.race.free(); } catch { /* already dead */ }
+	}
+
+	function clearPrepared(): void {
+		for (const p of prepared.values()) freePrep(p);
+		prepared.clear();
+	}
+
+	/** Each pool attach starts with skillData, so a reused worker drops its old
+	 *  preparations and installs the table only when its content changed. */
+	function handleSkillData(msg: SkillDataMsg): void {
+		clearPrepared();
+		if (msg.unchanged === true) return;
+		if (wasm == null) {
+			heldSkillData = msg.skillData;
+			heldSkillJson = null;
+			engineHoldsSkill = false;
+			return;
+		}
+		const next = skillJsonOf(msg.skillData);
+		if (next === heldSkillJson) return;
+		heldSkillData = msg.skillData;
+		heldSkillJson = next;
+		engineHoldsSkill = false;
+		installHeldTable(wasm);
 	}
 
 	async function handlePrepare(m: PrepareMsg): Promise<void> {
@@ -949,7 +982,7 @@ export function createGlobalsimWorkerCore(deps: WorkerCoreDeps) {
 		/** Entry point: wire the host's message events into this. */
 		onMessage(msg: WorkerInMsg): void {
 			if (!msg || typeof msg !== 'object') return;
-			if (msg.type === 'skillData') { heldSkillData = (msg as SkillDataMsg).skillData; installHeldTable(wasm); return; }
+			if (msg.type === 'skillData') { handleSkillData(msg as SkillDataMsg); return; }
 			if (msg.type === 'prepare') tail = tail.then(() => handlePrepare(msg as PrepareMsg)).catch(() => { /* handler reports */ });
 			else if (msg.type === 'run') tail = tail.then(() => handleRun(msg as RunMsg)).catch(() => { /* handler reports */ });
 			else if (msg.type === 'warm') tail = tail.then(() => handleWarm()).catch(() => { /* handler reports */ });

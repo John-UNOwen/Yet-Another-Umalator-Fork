@@ -115,6 +115,7 @@ import {
   saveSimServerSettings,
   simGpuFactory,
   simSessionFactory,
+  browserWorkerFactory,
 } from "./engines/globalsim/simLink";
 import type { SimAccess } from "./engines/globalsim/simLink";
 import type { GpuVerdict, LastJob } from "./engines/globalsim/lanePlan";
@@ -1229,10 +1230,12 @@ function App() {
     () =>
       simServerOnline
         ? simSessionFactory(simServerUrl, simServerToken)
-        : () =>
-            new Worker(new URL("./engines/globalsim/globalsim.worker.ts", import.meta.url), {
-              type: "module",
-            }),
+        : browserWorkerFactory(
+            () =>
+              new Worker(new URL("./engines/globalsim/globalsim.worker.ts", import.meta.url), {
+                type: "module",
+              }),
+          ),
     [simServerOnline, simServerUrl, simServerToken],
   );
 
