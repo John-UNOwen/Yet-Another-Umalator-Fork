@@ -4,7 +4,7 @@
  * Run via: npm run test:skill-zone
  */
 import test from 'tape';
-import { summarizeSpans, zoneText, medianText, firesText, ZONE_BINS } from './skill-zone';
+import { summarizeSpans, zoneText, medianText, ZONE_BINS } from './skill-zone';
 import type { Span } from './skill-zone';
 
 const D = 2400; // 30 m bins
@@ -76,11 +76,6 @@ test('wording', (t) => {
 	t.equal(medianText(heal), '1,623 m');
 	const many = summarizeSpans([0, 1, 2, 3, 4].map((i): Span => [100 + i * 300, 100 + i * 300]), D)!;
 	t.equal(zoneText(many), '5 places, 100 to 1,300 m');
-	t.equal(firesText(0.91, 200), 'Fires in 91% of 200 races');
-	t.equal(firesText(1, 1000), 'Fires in 100% of 1,000 races');
-	t.equal(firesText(0.999, 1000), 'Fires in over 99% of 1,000 races');
-	t.equal(firesText(0.004, 1000), 'Fires in under 1% of 1,000 races');
-	t.equal(firesText(0, 25), 'Never fired in 25 races');
 	t.equal(ZONE_BINS, 80);
 	t.end();
 });

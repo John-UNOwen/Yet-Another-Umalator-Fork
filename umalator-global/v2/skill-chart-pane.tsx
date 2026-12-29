@@ -16,7 +16,7 @@ import {
 } from '@tanstack/react-table';
 
 import type { SkillChartResult } from './skill-chart-types';
-import { calculateSkillCost, isPurpleSkill, umaForUniqueSkill } from './skill-chart-utils';
+import { calculateSkillCost, isInheritedSkill, isPurpleSkill, umaForUniqueSkill } from './skill-chart-utils';
 import { skillDisplayName } from './skill-name';
 import skillmeta from '../../skill_meta.json';
 import umas from '../../umas.json';
@@ -43,6 +43,7 @@ interface SkillChartPaneProps {
 	showUmaIcons: boolean;
 	hideOwned: boolean;
 	hidePurple: boolean;
+	inheritedOnly: boolean;
 	hideNotInGame: boolean;
 	/** GlobalSim mode: active skill table — rows outside it are hidden (decision D5). */
 	globalsimSkillIds?: ReadonlySet<string> | null;
@@ -217,6 +218,10 @@ export function SkillChartPane(props: SkillChartPaneProps) {
 			data = data.filter(row => !isPurpleSkill(row.id));
 		}
 
+		if (props.inheritedOnly) {
+			data = data.filter(row => isInheritedSkill(row.id));
+		}
+
 		if (props.hideNotInGame && notInGame.skills.length > 0) {
 			const notInGameSet = new Set(notInGame.skills);
 			data = data.filter(row => !notInGameSet.has(row.id));
@@ -233,7 +238,7 @@ export function SkillChartPane(props: SkillChartPaneProps) {
 		}
 
 		return data;
-	}, [props.data, props.hideOwned, props.hidePurple, props.hideNotInGame, props.globalsimSkillIds, props.hasSkills, props.hiddenSkills]);
+	}, [props.data, props.hideOwned, props.hidePurple, props.inheritedOnly, props.hideNotInGame, props.globalsimSkillIds, props.hasSkills, props.hiddenSkills]);
 
 	// GlobalSim rows present? (Phase 5) Gates the extra columns on/off; the
 	// classic table (v1/v2 engine data) never carries a globalsim block.
@@ -430,13 +435,16 @@ export function SkillChartPane(props: SkillChartPaneProps) {
 	return (
 		<div class={`v2-skill-chart-wrapper${props.dirty ? ' dirty' : ''}`} ref={root}>
 			<table class="v2-skill-chart-table">
-				<caption class="v2-skill-chart-note" style={{ captionSide: 'top', textAlign: 'left', fontSize: 12, opacity: 0.75, padding: '4px 8px' }}>
-					{gsActive && props.dirty && (
-						<div><strong>The build, course or conditions changed since this run: press RUN to measure them.</strong></div>
-					)}
-					{/* Double-click is the only add gesture on a row and touch screens rarely send it. */}
-					<div>Click a row to see where the skill fires on the track above. To add a skill to Uma 1, double-click its row or click its icon.</div>
-				</caption>
+				{gsActive && props.dirty && (
+					<caption
+						class="v2-skill-chart-note"
+						style={{ captionSide: 'top', textAlign: 'left', fontSize: 12, opacity: 0.75, padding: '4px 8px' }}
+					>
+						<div>
+							<strong>The build, course or conditions changed since this run: press RUN to measure them.</strong>
+						</div>
+					</caption>
+				)}
 				<thead>
 					{table.getHeaderGroups().map(headerGroup => (
 						<tr key={headerGroup.id}>

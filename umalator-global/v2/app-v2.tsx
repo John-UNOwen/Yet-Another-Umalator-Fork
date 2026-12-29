@@ -42,6 +42,9 @@ import {
   Dropdown,
   Button,
   Tooltip,
+  HelpTip,
+  NumberInput,
+  SegmentedControl,
   Settings,
   Play,
   GitCompare,
@@ -81,13 +84,56 @@ import { SimulationSettings, SimCommonControls, SimAdvancedControls } from "./si
 import { loadGlobalsimSkillTable } from "./engines/globalsim/skills";
 import { loadGlobalsimCourseIds } from "./engines/globalsim/courses";
 import { runGlobalsimCompare } from "./engines/globalsim/compare";
-import { runGlobalsimSkillChart, withSkillSwappedIn } from "./engines/globalsim/chart";
+import {
+  CHART_DEFAULT_SEEDS,
+  CHART_FAST_SEEDS,
+  CHART_MAX_SEEDS,
+  CHART_ROUND1_SEEDS,
+  chartSamplePlan,
+  resolveChartSeedCount,
+  runGlobalsimSkillChart,
+  withSkillSwappedIn,
+} from "./engines/globalsim/chart";
 import { isEvolvedSkill } from "./evolved-skills";
 import { useUpdateCheck, UpdateBanner } from "./update-check";
 
 // Races behind one skill row's track view: enough for stable min/max/mean
 // traces, few enough that a row click answers in about a second.
 const SKILL_TRACK_SAMPLES = 50;
+
+// Kept per browser, so a share link never carries a slow race count to whoever opens it.
+const CHART_RACES_KEY = "umalator_v2_chart_races";
+const CHART_RACE_PICKS: { value: number; label: string; title: string }[] = [
+  { value: CHART_FAST_SEEDS, label: `Fast ${CHART_FAST_SEEDS}`, title: "One round, every skill gets all its races" },
+  { value: CHART_DEFAULT_SEEDS, label: `Default ${CHART_DEFAULT_SEEDS}`, title: "The count the chart starts on" },
+  { value: 500, label: "Balanced 500", title: "Tighter numbers than Default, at more races" },
+  { value: CHART_MAX_SEEDS, label: "Precise 1,000", title: "More races: tighter numbers, slower run" },
+];
+function loadChartRaces(): number {
+  try {
+    const raw = localStorage.getItem(CHART_RACES_KEY);
+    if (raw === null || raw.trim() === "") return CHART_DEFAULT_SEEDS;
+    const n = Number(raw);
+    return Number.isFinite(n) ? resolveChartSeedCount(n) : CHART_DEFAULT_SEEDS;
+  } catch {
+    return CHART_DEFAULT_SEEDS;
+  }
+}
+function saveChartRaces(races: number) {
+  try {
+    localStorage.setItem(CHART_RACES_KEY, String(races));
+  } catch {
+    /* storage disabled: the choice lasts for this session */
+  }
+}
+function chartRacesHelp(races: number): string {
+  if (races <= CHART_FAST_SEEDS) {
+    return races === 1
+      ? "Every skill gets 1 race."
+      : `Every skill gets all ${races.toLocaleString("en-US")} races.`;
+  }
+  return `${CHART_ROUND1_SEEDS} races per skill, up to ${races.toLocaleString("en-US")} for promising ones.`;
+}
 
 // Full names for the position-keep labels drawn over the track.
 const POS_KEEP_TITLES: Record<string, string> = {
@@ -650,8 +696,14 @@ function App() {
   // Skill chart filters and state
   const [hideOwned, setHideOwned] = useState(false);
   const [hidePurple, setHidePurple] = useState(false);
+  const [inheritedOnly, setInheritedOnly] = useState(false);
   const [showUmaIcons, setShowUmaIcons] = useState(false);
-  const [chartFastMode, setChartFastMode] = useState(false); // 2x faster, lower accuracy
+  const [chartRaces, setChartRaces] = useState(() => loadChartRaces());
+  const chooseChartRaces = (value: number) => {
+    const next = resolveChartSeedCount(value);
+    setChartRaces(next);
+    saveChartRaces(next);
+  };
   const [skillHints, setSkillHints] = useState<Map<string, number>>(new Map());
   const [hiddenSkills, setHiddenSkills] = useState<Set<string>>(new Set());
   const [hideNotInGame, setHideNotInGame] = useState(() => {
@@ -1375,7 +1427,8 @@ function App() {
         if (lateOut.length) {
           setSkillChartLateOut(lateOut.map((id) => ({ id, kind: "engine" as const, reason: "not in the engine skill table" })));
         }
-        setSkillChartProgress({ 0: { round: 1, total: chartFastMode ? 1 : 2 } });
+        const chartPlan = chartSamplePlan(chartRaces);
+        setSkillChartProgress({ 0: { round: 1, total: chartPlan.fastMode ? 1 : 2 } });
         // What the per-row track view replays: the chart's own build, course,
         // conditions, field and seed, so a row's curves match its numbers.
         chartInputRef.current = {
@@ -1414,12 +1467,9 @@ function App() {
           fixedGate: globalsimGate === "auto" ? undefined : globalsimGate,
           // The seed shown in the box, 0 included, so a chart can be re-run.
           seedBase: runSeed,
-          // The chart ignores the Samples field, exactly like the classic
-          // engine (fixed 25+175, or 50 in fast mode). Samples belongs to
-          // compare; letting it inflate the chart made a full GlobalSim run
-          // ~2.5x longer than the classic equivalent for no screening benefit
-          // (the round-1 filter decides what matters; compare is the deep dive).
-          fastMode: chartFastMode,
+          // The chart's own race count, separate from Compare's Samples.
+          sampleCount: chartPlan.sampleCount,
+          fastMode: chartPlan.fastMode,
           threads: serverAwareThreadCount(globalsimThreads, simServerOnline),
           workerFactory: globalsimWorkerFactory,
           cpuFactory: globalsimWorkerFactory,
@@ -1456,11 +1506,10 @@ function App() {
     season,
     time,
     uma1,
-    chartFastMode,
+    chartRaces,
     globalsimSkillIds,
     globalsimSkillTable,
     globalsimTableFailed,
-    samples,
     activeMobPreset,
     globalsimGate,
     globalsimLayout,
@@ -2351,7 +2400,7 @@ function App() {
                     setAutoSeed={setAutoSeed}
                     hideNotInGame={hideNotInGame}
                     setHideNotInGame={setHideNotInGame}
-                    samplesIgnored={mode !== "compare"}
+                    showSamples={mode === "compare"}
                   />
                 </div>
                 <button
@@ -2460,7 +2509,6 @@ function App() {
                       zone={skillZone}
                       passive={(skilldata as Record<string, any>)[selectedSkillForChart]?.alternatives?.[0]?.baseDuration === -1}
                       rate={trackRow?.globalsim?.activationRate}
-                      races={trackRowRaces}
                       lineRun={skillChartSnapshot ? chartRunType : null}
                       lineRaces={SKILL_TRACK_SAMPLES}
                     />
@@ -2612,6 +2660,15 @@ function App() {
                     {/* Filter controls */}
                     <div class="v2-skill-chart-controls">
                       <div class="v2-skill-chart-filters">
+                        <span class="v2-skill-chart-help">
+                          <HelpTip ariaLabel="How to use the skill chart">
+                            <h4>Using the skill chart</h4>
+                            <ul>
+                              <li>Click a skill to preview it on the race track.</li>
+                              <li>Double-click a skill to add it to Uma 1, or click its icon and choose Add to Uma 1.</li>
+                            </ul>
+                          </HelpTip>
+                        </span>
                         <label class="v2-switch">
                           <input
                             type="checkbox"
@@ -2641,6 +2698,22 @@ function App() {
                           <span class="v2-switch-slider" />
                           <span class="v2-switch-label">Hide Purple</span>
                         </label>
+                        <label
+                          class="v2-switch"
+                          title="Show only unique skills inherited from other umas"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={inheritedOnly}
+                            onChange={(e) =>
+                              setInheritedOnly(
+                                (e.target as HTMLInputElement).checked,
+                              )
+                            }
+                          />
+                          <span class="v2-switch-slider" />
+                          <span class="v2-switch-label">Inherited Only</span>
+                        </label>
                         <label class="v2-switch">
                           <input
                             type="checkbox"
@@ -2654,22 +2727,41 @@ function App() {
                           <span class="v2-switch-slider" />
                           <span class="v2-switch-label">Uma Icons</span>
                         </label>
-                        <label
-                          class="v2-switch"
-                          title="2x faster simulation with lower accuracy (50 samples vs 200)"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={chartFastMode}
-                            onChange={(e) =>
-                              setChartFastMode(
-                                (e.target as HTMLInputElement).checked,
-                              )
+                        <div class="v2-skill-chart-races">
+                          <label
+                            class="v2-skill-chart-races-label"
+                            for="v2-skill-chart-races"
+                          >
+                            Races per skill
+                          </label>
+                          <NumberInput
+                            id="v2-skill-chart-races"
+                            className="v2-skill-chart-races-input"
+                            stepper
+                            value={chartRaces}
+                            min={1}
+                            max={CHART_MAX_SEEDS}
+                            step={50}
+                            disabled={chartRunning}
+                            onChange={(v) =>
+                              chooseChartRaces(v ?? CHART_DEFAULT_SEEDS)
                             }
                           />
-                          <span class="v2-switch-slider" />
-                          <span class="v2-switch-label">Fast ⚡</span>
-                        </label>
+                          <SegmentedControl<number>
+                            value={chartRaces}
+                            size="sm"
+                            className="v2-skill-chart-race-picks"
+                            ariaLabel="Races per skill quick picks"
+                            options={CHART_RACE_PICKS.map((p) => ({
+                              ...p,
+                              disabled: chartRunning,
+                            }))}
+                            onChange={chooseChartRaces}
+                          />
+                          <div class="v2-input-helper v2-skill-chart-races-help">
+                            {chartRacesHelp(chartRaces)}
+                          </div>
+                        </div>
                       </div>
                       <div class="v2-skill-chart-actions">
                         {skillHints.size > 0 && (
@@ -2756,6 +2848,7 @@ function App() {
                         showUmaIcons={showUmaIcons}
                         hideOwned={hideOwned}
                         hidePurple={hidePurple}
+                        inheritedOnly={inheritedOnly}
                         hideNotInGame={hideNotInGame}
                         globalsimSkillIds={globalsimSkillIds}
                         dirty={!chartRunning && chartRunKey !== null && chartRunKey !== chartSetupKey}
@@ -3255,7 +3348,7 @@ function App() {
                         setAutoSeed={setAutoSeed}
                         hideNotInGame={hideNotInGame}
                         setHideNotInGame={setHideNotInGame}
-                        samplesIgnored={mode !== "compare"}
+                        showSamples={mode === "compare"}
                         globalsimUncoveredCount={globalsimUncoveredCount}
                         threads={globalsimThreads}
                         setThreads={setGlobalsimThreads}

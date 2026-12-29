@@ -3,7 +3,7 @@
  * Compact inline controls for simulation parameters.
  *
  * Split into two pieces so the app can place them differently:
- *  - SimCommonControls  → always visible in the header (Samples, Seed, In-Game Only)
+ *  - SimCommonControls  → always visible in the header (Samples in Compare, Seed, In-Game Only)
  *  - SimAdvancedControls → the collapsible "Advanced" strip (threads, sim server, notices)
  * SimulationSettings keeps both stacked for the mobile settings drawer.
  *
@@ -28,8 +28,8 @@ interface SimCommonProps {
 	setSeed: (v: number) => void;
 	autoSeed: boolean;
 	setAutoSeed: (v: boolean) => void;
-	/** Set outside Compare: the chart and the optimizer size their own races, so Samples has no effect there. */
-	samplesIgnored?: boolean;
+	/** Samples applies to Compare only. The chart and optimizer size their own races. */
+	showSamples?: boolean;
 	hideNotInGame: boolean;
 	setHideNotInGame: (v: boolean) => void;
 }
@@ -64,7 +64,7 @@ interface SimAdvancedProps {
 
 type SimSettingsProps = SimCommonProps & SimAdvancedProps;
 
-/** Always-visible sim parameters: Samples, Seed (+ reroll/auto), In-Game Only. */
+/** Always-visible sim parameters: Samples (Compare only), Seed (+ reroll/auto), In-Game Only. */
 export function SimCommonControls({
 	samples,
 	setSamples,
@@ -74,7 +74,7 @@ export function SimCommonControls({
 	setAutoSeed,
 	hideNotInGame,
 	setHideNotInGame,
-	samplesIgnored = false,
+	showSamples = true,
 }: SimCommonProps) {
 	// An empty or half-typed box keeps the last value instead of jumping to a
 	// default: clearing Samples used to load 500, and clearing Seed loaded 0.
@@ -92,19 +92,19 @@ export function SimCommonControls({
 
 	return (
 		<div class="v2-sim-common">
-			<label class="v2-sim-label">
-				Samples
-				<input
-					type="number"
-					class="v2-sim-input"
-					value={samples}
-					onInput={handleSamplesChange}
-					disabled={samplesIgnored}
-					title={samplesIgnored ? 'Compare only. The Skill chart and Optimizer set their own race counts' : undefined}
-					min={1}
-					max={MAX_SAMPLES}
-				/>
-			</label>
+			{showSamples && (
+				<label class="v2-sim-label">
+					Samples
+					<input
+						type="number"
+						class="v2-sim-input"
+						value={samples}
+						onInput={handleSamplesChange}
+						min={1}
+						max={MAX_SAMPLES}
+					/>
+				</label>
+			)}
 			<label class="v2-sim-label">
 				Seed
 				<div class="v2-sim-seed-row">

@@ -20,6 +20,7 @@ import { levelScalingCoef } from '../../components/skillLevelScaling';
 // Import data - use Global versions
 import skilldata from '../skill_data.json';
 import { skillFitsOutfit } from './evolved-skills';
+import { isInheritedSkill } from './skill-chart-utils';
 import skillmeta from '../skill_meta.json';
 import skillnames from '../skillnames.json';
 import { skillDisplayName } from './skill-name';
@@ -135,7 +136,7 @@ function matchRarity(id: string, testRarity: string): boolean {
 		case 'unique':
 			return r > 2 && r < 6;
 		case 'inherit':
-			return id[0] === '9';
+			return isInheritedSkill(id);
 		default:
 			return true;
 	}

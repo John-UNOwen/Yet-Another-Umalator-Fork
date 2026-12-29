@@ -38,10 +38,11 @@ import { createGlobalsimWorkerCore, WasmApi } from './workerCore';
 import {
 	runGlobalsimSkillChart, createChartCollector, buildGlobalsimChartJobs, withSkillSwappedIn,
 	GlobalsimSkillChartInput, CHART_FILTER_MAX_L, CHART_FILTER_SPREAD_L,
-	CHART_DEFAULT_SEEDS, CHART_FAST_SEEDS, CHART_MAX_SEEDS, resolveChartSeedCount,
+	CHART_DEFAULT_SEEDS, CHART_FAST_SEEDS, CHART_MAX_SEEDS, resolveChartSeedCount, chartSamplePlan,
 } from './chart';
 import { newAggregate, addPair, pairMargin, summarizeAggregate, ci95, medianOf, SeedCompactRecord } from './metrics';
 import type { SkillChartResult } from '../../skill-chart-types';
+import { isInheritedSkill } from '../../skill-chart-utils';
 
 // ── engine fixtures (identical bridge pattern to compare.acceptance.test.ts) ──
 
@@ -436,24 +437,36 @@ test('stream mode: chart defaults to paired; retail mode gets different setupKey
 	t.end();
 });
 
-// ── seed-count cap: the Samples field (up to 10000) must not size the chart ──
-// The chart's per-skill seed count comes from the shared compare Samples field
-// (app-v2 sampleCount → chart.ts total). The classic chart ignores Samples
-// (fixed 25 + 175 = 200); a 10000-samples compare setting would otherwise
-// make the GlobalSim chart run 10000 seeds/skill (hours). CHART_MAX_SEEDS caps it.
+// ── seed-count cap and round mode for the chart's own race setting ──
+// chartSamplePlan clamps the app's Races per skill count to CHART_MAX_SEEDS
+// and runs one round with every skill's seeds up to CHART_FAST_SEEDS.
 
-test('seed cap: resolveChartSeedCount clamps the Samples field to ≤ CHART_MAX_SEEDS (unit)', t => {
+test('seed cap: resolveChartSeedCount clamps the chosen count to ≤ CHART_MAX_SEEDS (unit)', t => {
 	t.equal(CHART_MAX_SEEDS, 1000, 'the chart seed ceiling is 1000');
-	t.equal(CHART_MAX_SEEDS < 10000, true, 'the ceiling is well below the Samples max (10000)');
+	t.equal(CHART_MAX_SEEDS < 10000, true, 'the ceiling is well below a huge typed count (10000)');
 	t.equal(resolveChartSeedCount(undefined), CHART_DEFAULT_SEEDS, 'default (undefined) stays 200 — classic parity, byte-identical');
-	t.equal(resolveChartSeedCount(500), 500, 'below the cap: unchanged (app default 500 path)');
+	t.equal(resolveChartSeedCount(500), 500, 'below the cap: unchanged');
 	t.equal(resolveChartSeedCount(CHART_MAX_SEEDS), 1000, 'exactly at the cap: unchanged');
 	t.equal(resolveChartSeedCount(1001), 1000, 'just above the cap: clamped to 1000');
-	t.equal(resolveChartSeedCount(10000), 1000, 'the Samples max (10000) clamps to 1000');
+	t.equal(resolveChartSeedCount(10000), 1000, '10000 clamps to 1000');
 	t.ok(resolveChartSeedCount(10000) <= CHART_MAX_SEEDS, 'sampleCount 10000 ⇒ effective total ≤ 1000 (the checkup requirement)');
 	t.equal(resolveChartSeedCount(0), 1, 'floor of 1 preserved');
 	t.equal(resolveChartSeedCount(-25), 1, 'negative floors to 1');
 	t.equal(resolveChartSeedCount(199.4), 199, 'round-to-nearest preserved');
+	t.equal(resolveChartSeedCount(NaN), CHART_DEFAULT_SEEDS, 'NaN falls back to the default');
+	t.end();
+});
+
+test('chartSamplePlan maps the chosen race count to clamped seeds and fast mode', t => {
+	t.deepEqual(chartSamplePlan(1), { sampleCount: 1, fastMode: true }, '1 race runs one round of 1');
+	t.deepEqual(chartSamplePlan(25), { sampleCount: 25, fastMode: true }, '25 races run one round of 25');
+	t.deepEqual(chartSamplePlan(50), { sampleCount: 50, fastMode: true }, '50 races run one round of 50');
+	t.deepEqual(chartSamplePlan(51), { sampleCount: 51, fastMode: false }, '51 races use two rounds');
+	t.deepEqual(chartSamplePlan(200), { sampleCount: 200, fastMode: false }, 'default 200 uses two rounds');
+	t.deepEqual(chartSamplePlan(1000), { sampleCount: 1000, fastMode: false }, 'cap 1000 uses two rounds');
+	t.deepEqual(chartSamplePlan(1001), { sampleCount: 1000, fastMode: false }, 'over the cap clamps to 1000');
+	t.deepEqual(chartSamplePlan(NaN), { sampleCount: 200, fastMode: false }, 'NaN falls back to the default 200');
+	t.deepEqual(chartSamplePlan(Infinity), { sampleCount: 200, fastMode: false }, 'Infinity falls back to the default 200');
 	t.end();
 });
 
@@ -501,9 +514,17 @@ test('seed cap: sampleCount 10000 dispatches ≤ CHART_MAX_SEEDS baseline seeds 
 test('fast mode races the baseline only on the seeds its one round uses', async t => {
 	const workers: CountingChartWorker[] = [];
 	const factory: WorkerFactory = () => { const w = new CountingChartWorker(); workers.push(w); return w; };
-	await runGlobalsimSkillChart(chartInput({ skills: ['200011'], fastMode: true, threads: 2, workerFactory: factory }));
+	await runGlobalsimSkillChart(chartInput({ skills: ['200011'], sampleCount: CHART_FAST_SEEDS, fastMode: true, threads: 2, workerFactory: factory }));
 	let dispatched = 0;
 	for (const w of workers) dispatched += w.baselineSeeds.size;
 	t.equal(dispatched, CHART_FAST_SEEDS, `the baseline raced ${CHART_FAST_SEEDS} seeds, not the full ${CHART_DEFAULT_SEEDS}`);
+	t.end();
+});
+
+test('inherited filter: isInheritedSkill matches inherited ids only', t => {
+	t.equal(isInheritedSkill('900011'), true, '9-prefixed inherited skill');
+	t.equal(isInheritedSkill('92111091'), true, '8-digit inherited pink skill');
+	t.equal(isInheritedSkill('200011'), false, 'general white skill');
+	t.equal(isInheritedSkill('100011'), false, 'base unique of a 9-prefixed copy');
 	t.end();
 });

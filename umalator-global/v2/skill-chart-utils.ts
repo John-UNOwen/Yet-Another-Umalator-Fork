@@ -31,6 +31,11 @@ export function isPurpleSkill(id: string): boolean {
 	return iconId[iconId.length - 1] === '4';
 }
 
+/** Inherited copies of uniques keep the unique's digits under a leading 9. */
+export function isInheritedSkill(id: string): boolean {
+	return id[0] === '9';
+}
+
 /**
  * Skill groups sorted by rarity and upgraded/downgraded status
  * Used for SP cost calculation

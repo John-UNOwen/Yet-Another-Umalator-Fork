@@ -7,10 +7,8 @@
 
 import { h, Fragment } from 'preact';
 import type { SkillZone } from './skill-zone';
-import { firesText, medianText, zoneText } from './skill-zone';
+import { medianText, zoneText } from './skill-zone';
 import { skillDisplayName } from './skill-name';
-import { skillIconUrl } from './icon-urls';
-import skillmeta from '../../skill_meta.json';
 
 /** Narrowest box still easy to see, in the track's own units (960 wide). */
 const MIN_ZONE_WIDTH = 6;
@@ -100,13 +98,12 @@ interface SkillTrackKeyProps {
 	passive: boolean;
 	/** Share of the races the skill fired in, undefined when the engine did not count. */
 	rate?: number;
-	races: number;
 	/** Which race the lines come from, null until it has been raced. */
 	lineRun: string | null;
 	lineRaces: number;
 }
 
-export function SkillTrackKey({ skillId, otherCourse, zone, passive, rate, races, lineRun, lineRaces }: SkillTrackKeyProps) {
+export function SkillTrackKey({ skillId, otherCourse, zone, passive, rate, lineRun, lineRaces }: SkillTrackKeyProps) {
 	// The block keeps its height without a selection: a table that moved under
 	// the first click of a double-click would add another row's skill.
 	if (!skillId) {
@@ -118,22 +115,17 @@ export function SkillTrackKey({ skillId, otherCourse, zone, passive, rate, races
 			</div>
 		);
 	}
-	const icon = skillIconUrl((skillmeta as Record<string, { iconId?: string }>)[skillId]?.iconId);
 	return (
 		<div class="v2-track-key v2-track-key-skill" aria-live="polite">
-			<div class="v2-track-key-row">
-				<span class="v2-track-key-skill-name">
-					{icon && <img src={icon} alt="" />}
-					<strong>{skillDisplayName(skillId)}</strong>
-				</span>
-				{rate !== undefined && <span>{firesText(rate, races)}</span>}
-			</div>
+			<span class="v2-sr-only">{skillDisplayName(skillId)}</span>
 			{zone ? (
 				<div class="v2-track-key-row">
 					<Swatch kind="zone">Can fire: {zoneText(zone)}</Swatch>
 					<Swatch kind="median">Median: {medianText(zone, passive)}</Swatch>
 					<span class="v2-track-key-note">Where it fired in these races, not every place its condition allows</span>
 				</div>
+			) : rate === 0 ? (
+				<div class="v2-track-key-note">This skill didn't fire in these races.</div>
 			) : rate !== undefined && rate > 0 ? (
 				<div class="v2-track-key-note">This simulation server doesn't report where skills fire.</div>
 			) : null}

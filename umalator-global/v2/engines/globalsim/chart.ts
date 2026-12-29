@@ -25,10 +25,9 @@
  * metrics.ts's CompareAggregate unchanged — a skill's round-2 chunks simply
  * addPair more seeds onto the same aggregate (order-independent merge).
  *
- * Two-round sampling (plan §4.1, "keep today's two-round filter"): round 1
- * runs CHART_ROUND1_SEEDS seeds per skill; skills with max > 0.1 L and
- * spread > 0.1 L (classic filter, simulator.worker.ts:259-262) get the
- * remaining seeds added; fast mode = one CHART_FAST_SEEDS round, no filter.
+ * Two-round sampling (plan §4.1): round 1 runs CHART_ROUND1_SEEDS seeds per
+ * skill; classic filter (max > 0.1 L, spread > 0.1 L) survivors get the rest.
+ * fastMode runs one round with every skill's seeds.
  *
  * Preparation affinity: jobs are emitted grouped by skill (all chunks of one
  * skill's gate group adjacent), and a survivor's round-2 jobs share the
@@ -55,7 +54,7 @@ import { DEFAULT_CHUNK_SIZE, globalsimSeedList, hashString64, mergeCanonicalFiel
 import { ActivationSpan, SeedCompactRecord, CompareAggregate, newAggregate, addPair, summarizeAggregate } from './metrics';
 import type { SkillChartResult, SkillChartGlobalsim } from '../../skill-chart-types';
 
-/** Plan §4.1 round sizes (classic parity): 25 + 175 = 200 seeds, fast 50. */
+/** Plan §4.1 round sizes (classic parity): 25 + 175 = 200 seeds, one-round limit 50. */
 export const CHART_ROUND1_SEEDS = 25;
 export const CHART_FAST_SEEDS = 50;
 export const CHART_DEFAULT_SEEDS = 200;
@@ -63,24 +62,29 @@ export const CHART_DEFAULT_SEEDS = 200;
 export const CHART_FILTER_MAX_L = 0.1;
 export const CHART_FILTER_SPREAD_L = 0.1;
 /**
- * Hard ceiling on the chart's per-skill seed count. The classic chart ignores
- * the UI Samples field (fixed 25 + 175 = 200, or 50 fast), but app-v2 wires the
- * GlobalSim chart to the shared *compare* Samples setting, which clamps to
- * 1..MAX_SAMPLES (a million) — so an unguarded sampleCount lets a big compare
- * setting size the chart into an hours-long run (the baseline over every seed,
- * round 2 adding nearly as many per surviving skill). Cap the chart at 1000 seeds/skill;
- * the compare runner keeps its own (uncapped) sampleCount, unchanged.
+ * Hard ceiling on the chart's per-skill race count. Keeps a stored or typed
+ * setting from sizing the chart into an hours-long run (the baseline over every
+ * seed, round 2 adding nearly as many per surviving skill).
  */
 export const CHART_MAX_SEEDS = 1000;
 
 /**
- * Resolve the chart's per-skill seed count from the caller's sampleCount.
- * Mirrors the former inline resolution exactly (default CHART_DEFAULT_SEEDS,
- * round, floor 1) and adds the CHART_MAX_SEEDS ceiling. Pure and exported so
- * the ceiling is unit-testable without running wasm.
+ * The chart's per-skill race count: finite input rounded and clamped to
+ * [1, CHART_MAX_SEEDS], the default when missing or not a number. Pure so the
+ * clamp is unit-testable without running wasm.
  */
 export function resolveChartSeedCount(sampleCount?: number): number {
-	return Math.min(CHART_MAX_SEEDS, Math.max(1, Math.round(sampleCount ?? CHART_DEFAULT_SEEDS)));
+	const n = typeof sampleCount === 'number' && Number.isFinite(sampleCount) ? sampleCount : CHART_DEFAULT_SEEDS;
+	return Math.min(CHART_MAX_SEEDS, Math.max(1, Math.round(n)));
+}
+
+/**
+ * Race count and round mode for the skill chart. Counts up to CHART_FAST_SEEDS
+ * run one round with every skill's seeds, so the round-2 filter cannot save work.
+ */
+export function chartSamplePlan(races?: number): { sampleCount: number; fastMode: boolean } {
+	const sampleCount = resolveChartSeedCount(races);
+	return { sampleCount, fastMode: sampleCount <= CHART_FAST_SEEDS };
 }
 
 export interface ChartRaceConditions {
@@ -121,10 +125,10 @@ export interface GlobalsimSkillChartInput extends ChartRaceConditions {
 	skills: readonly string[];
 	/** User-visible base seed; the seed list is globalsimSeedList(seedBase, n). */
 	seedBase: number;
-	/** Total paired seeds per surviving skill (default 200 = 25 + 175;
-	 *  clamped to [1, CHART_MAX_SEEDS] — see resolveChartSeedCount). */
+	/** Total paired seeds per surviving skill (default 200 = 25 + 175,
+	 *  clamped to [1, CHART_MAX_SEEDS]). */
 	sampleCount?: number;
-	/** Fast mode: single CHART_FAST_SEEDS round, no round-2 filter. */
+	/** Single round with every skill getting all sampleCount seeds, no round-2 filter. */
 	fastMode?: boolean;
 	threads?: number;
 	workerFactory: WorkerFactory;

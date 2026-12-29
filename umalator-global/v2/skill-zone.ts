@@ -82,12 +82,3 @@ export function zoneText({ zones }: SkillZone): string {
 export function medianText({ median }: SkillZone, passive = false): string {
 	return rangeText(median[0], median[1]) + (passive ? ', lasts the whole race' : '');
 }
-
-/** "Fires in 91% of 200 races". Rounding never turns a rare skill into 0% or a miss into 100%. */
-export function firesText(rate: number, races: number): string {
-	const of = `${races.toLocaleString('en-US')} ${races === 1 ? 'race' : 'races'}`;
-	if (!(rate > 0)) return `Never fired in ${of}`;
-	const pct = Math.round(rate * 100);
-	const shown = pct === 0 ? 'under 1%' : pct === 100 && rate < 1 ? 'over 99%' : `${pct}%`;
-	return `Fires in ${shown} of ${of}`;
-}

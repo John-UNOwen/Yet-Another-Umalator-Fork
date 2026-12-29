@@ -512,7 +512,7 @@ unchanged. The GPU group lane builds its records inside `vendor/GlobalSim/gpu` a
 field, nor does a native addon built before it. The chart row keeps the raw spans of its paired
 error-free seeds (`globalsim.activationSpans`). `v2/skill-zone.ts` turns them into a histogram of the
 starts (80 bins), zones of filled bins (holes of up to 2 bins
-stay inside one zone, since most rows have 25 or 50 races), and the median activation, which is always a real
+stay inside one zone, since a row can have as few as 25 races), and the median activation, which is always a real
 one. `v2/skill-zone-view.tsx` draws the zone (violet) and the median (orange) over the track, plus the
 key under it, which also names the blue and red lines in Skill and Compare. The lines come from one
 race of the row's own 50-race run. The zone is hidden while the track shows another course than the
@@ -949,7 +949,7 @@ interface VelocityOverlayProps {
 
 ## Simulation Limitations
 
-The app runs a **full field**: the tested uma plus the field's mobs (eight in the built-in fields in `umalator-global/v2/engines/globalsim/mob-presets.json`, 1 to 17 in a custom one), so position, speed and HP traces and the finish margin come from a real race, not a solo run. Compare is paired-seed (both builds over the same seeds), and the skill chart measures each skill against the baseline build. Its Wins gained column is the share of races lost without the skill and won (1st place) with it, and the Mean cell's tooltip gives the ahead, behind and tied shares. A tie is a pair of bit-identical races: with paired random streams, a seed where the builds' difference never touches the race (a skill that does not fire, or two identical builds) finishes both races at exactly the same time. Compare shows its Ties tile only when a run has one. Compare takes up to `MAX_SAMPLES` (a million, in `v2/storage.ts`) samples; the skill chart stays capped at `CHART_MAX_SEEDS`.
+The app runs a **full field**: the tested uma plus the field's mobs (eight in the built-in fields in `umalator-global/v2/engines/globalsim/mob-presets.json`, 1 to 17 in a custom one), so position, speed and HP traces and the finish margin come from a real race, not a solo run. Compare is paired-seed (both builds over the same seeds), and the skill chart measures each skill against the baseline build. Its Wins gained column is the share of races lost without the skill and won (1st place) with it, and the Mean cell's tooltip gives the ahead, behind and tied shares. A tie is a pair of bit-identical races: with paired random streams, a seed where the builds' difference never touches the race (a skill that does not fire, or two identical builds) finishes both races at exactly the same time. Compare shows its Ties tile only when a run has one. Compare takes up to `MAX_SAMPLES` (a million, in `v2/storage.ts`) samples and is the only mode that shows the header's Samples box. The skill chart has its own Races per skill setting (`umalator_v2_chart_races` in localStorage, default 200, capped at `CHART_MAX_SEEDS`). Counts of 50 or fewer run one round with every skill getting all the races. Above 50, every skill gets 25 races first and only skills that look useful get the full count. The setting stays out of share links.
 
 The caveats below are inherited from the removed single-uma solver. They have **not** been re-validated against GlobalSim, so treat them as open questions rather than current facts:
 
