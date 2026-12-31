@@ -82,6 +82,13 @@ test('the number is taken from the line text, badge and all', (t) => {
 	t.deepEqual(numberFromText('U81230'), { value: 1230, candidates: [1230] }, 'the badge stuck its digit on the front');
 	t.deepEqual(numberFromText('u81249'), { value: 1249, candidates: [1249] });
 	t.deepEqual(numberFromText('22,753'), { value: 753, candidates: [753] }, 'a two digit fragment is not a stat');
+	t.deepEqual(numberFromText('081217'), { value: 1217, candidates: [1217] }, 'a two digit badge leaves the trailing 4 digits');
+	t.deepEqual(numberFromText('181266'), { value: 1266, candidates: [1266] });
+	t.deepEqual(numberFromText('08530'), { value: 530, candidates: [530] }, 'a two digit badge before a 3 digit stat keeps the 3 digit tail');
+	t.deepEqual(numberFromText('081217', ['00217']), { value: 217, candidates: [217] }, 'the masked reading that lost the leading digit picks the short tail');
+	t.deepEqual(numberFromText('081530', ['08530']), { value: 530, candidates: [530] }, 'the masked reading picks the 3 digit tail over the 4 digit one');
+	t.deepEqual(numberFromText('081217', ['1081217', '121812171', '1812171']), { value: 1217, candidates: [1217] }, 'the masked reading that saw 4 digits confirms the long tail');
+	t.deepEqual(numberFromText('672Ug 1201', ['06721081201']), { value: null, candidates: [672, 1201] }, 'two numbers on one line are still not an answer');
 	t.deepEqual(numberFromText('123 456'), { value: null, candidates: [123, 456] }, 'two plausible numbers is not an answer');
 	t.deepEqual(numberFromText('Speed 99'), { value: null, candidates: [] }, 'below what a stat can be');
 	t.deepEqual(numberFromText(''), { value: null, candidates: [] });

@@ -78,6 +78,56 @@ test('a digit reader that cannot read does not veto the number', async (t) => {
 	t.end();
 });
 
+test('stats behind a two digit badge are read and flagged unless the digit reader confirms them', async (t) => {
+	const rows = [
+		line('5 Speed', 288, 259), line('Stamina', 399, 259), line('F Power', 517, 259), line('Guts', 637, 259), line('Wit', 751, 259),
+		line('081217', 268, 285, 92, 40), line('473', 400, 286, 62, 38), line('Ue 1208', 490, 285, 130, 42), line('445', 637, 286, 60, 38), line('181266', 730, 285, 90, 40),
+	];
+	const answers = ['1081217', '121812171', '1812171', '473', '473', '473', '1208', '1208', '1208', '445', '445', '445', '18126', '18126', '18126'];
+	let at = 0;
+	const engine = fakeEngine(rows);
+	engine.readDigits = async () => answers[at++] ?? '';
+	const scan = await scanScreen(engine, image(), []);
+	t.deepEqual(scan.read.stats, { Speed: 1217, Stamina: 473, Power: 1208, Guts: 445, Wit: 1266 }, 'both two digit badge numbers are read');
+	t.equal(scan.statNotes.find((n) => n.stat === 'Speed')!.agreed, true, 'the masked readings saw 1217');
+	t.equal(scan.statNotes.find((n) => n.stat === 'Wit')!.agreed, false, '1266 came from cutting the badge and the masked readings did not confirm it');
+	t.end();
+});
+
+test('a line across two stat columns is re-read in each column region', async (t) => {
+	const rows = [
+		line('5 Speed', 288, 259), line('Stamina', 399, 259), line('F Power', 517, 259), line('Guts', 637, 259), line('Wit', 751, 259),
+		line('U 1321', 268, 285, 92, 40), line('473', 400, 286, 62, 38), line('Ue 1208', 490, 285, 130, 42),
+		line('672Ug 1201', 637, 285, 180, 40),
+	];
+	const asked: Box[][] = [];
+	const answers = ['1321', '1321', '1321', '473', '473', '473', '1208', '1208', '1208', '1672', '1672', '1672', '081', '081', '081'];
+	let at = 0;
+	const engine: OcrEngine = {
+		id: 'fake',
+		detect: async () => rows.map((l) => l.box),
+		read: async (_image, boxes) => {
+			asked.push([...boxes]);
+			if (boxes.length === 1) {
+				const box = boxes[0];
+				return [{ text: box.x < 700 ? '672' : 'Ug 1201', score: 1, box }];
+			}
+			return rows.filter((l) => boxes.some((b) => b.x === l.box.x && b.y === l.box.y && b.w === l.box.w && b.h === l.box.h));
+		},
+		readDigits: async () => answers[at++] ?? '',
+		scoreKeys: async () => [],
+		dispose: () => undefined,
+	};
+	const scan = await scanScreen(engine, image(), []);
+	t.deepEqual(scan.read.stats, { Speed: 1321, Stamina: 473, Power: 1208, Guts: 672, Wit: 1201 }, 'both columns recover from their own region');
+	const regionReads = asked.filter((boxes) => boxes.length === 1);
+	t.equal(regionReads.length, 2, 'only the two shared columns are re-read');
+	t.ok(regionReads.every((boxes) => boxes[0].w < 180), 'each re-read asks for its column slice of the line');
+	t.equal(scan.statNotes.find((n) => n.stat === 'Guts')!.agreed, true, 'the digit reader saw 672');
+	t.equal(scan.statNotes.find((n) => n.stat === 'Wit')!.agreed, false, '1201 was not confirmed by the digit reader and is flagged');
+	t.end();
+});
+
 test('skills, epithet, name and unique level come through', async (t) => {
 	const names = [{ id: '100111', name: 'Head On ○' }, { id: '900111', name: 'Head On ○' }, { id: '100061', name: 'Triumphant Pulse' }];
 	const lines = [

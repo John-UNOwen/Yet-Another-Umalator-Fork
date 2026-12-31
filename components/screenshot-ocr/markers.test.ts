@@ -141,6 +141,14 @@ test('a box that ends inside the marker still answers', (t) => {
 	t.end();
 });
 
+test('a speck further right than the ring is not the marker', (t) => {
+	// A detached speck of antialias sits past the ring's right edge and ends further right.
+	const speck = block(CX + 11, CY - 1, 2, 2);
+	t.equal(read([...NAME, ring(6, 9), speck]), '○', 'the single ring is still the glyph');
+	t.equal(read([...NAME, ring(2, 4), ring(6, 9), speck]), '◎', 'the double ring is still the glyph');
+	t.end();
+});
+
 test('a row drawn on a gradient still answers', (t) => {
 	t.equal(read([...NAME, ring(6, 9)], LINE, true), '○', 'the right half of the row is a second panel shade, not ink');
 	t.end();

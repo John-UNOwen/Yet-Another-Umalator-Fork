@@ -13,7 +13,6 @@ import { Modal, Button, CustomSelect } from './components';
 import { Upload, Loader2, Plus, Check, AlertTriangle } from 'lucide-react';
 
 import { BASE_PATH } from '../../components/base-path';
-import { mapCharacterNameToOutfitId, mapOutfitNameToId } from '../../components/GeminiOCR';
 import { GRADES } from '../../components/screenshot-ocr/aptitudes';
 import type { Grade } from '../../components/screenshot-ocr/aptitudes';
 import { DISTANCE_KEYS, SURFACE_KEYS, skillKey, styleAptitudeOf, umaFromRead } from '../../components/screenshot-ocr/build';
@@ -25,10 +24,12 @@ import type { AptitudeKey, StatKey } from '../../components/screenshot-ocr/layou
 import type { Box } from '../../components/screenshot-ocr/contract';
 import type { NameEntry } from '../../components/screenshot-ocr/matcher';
 import { manifestKey } from '../../components/screenshot-ocr/model-cache';
+import { resolveOutfit } from '../../components/screenshot-ocr/outfit';
 import type { ScanResult, StatNote } from '../../components/screenshot-ocr/scan';
 
 import skillnames from '../skillnames.json';
 import notInGame from '../not-in-game.json';
+import umas from '../umas.json';
 import { validateAndParseUmaJson } from './storage';
 import type { UmaState } from './uma-panel';
 
@@ -86,6 +87,15 @@ interface Progress {
 interface UiEdits extends Edits {
 	epithet: string;
 	outfitId: string;
+}
+
+interface OutfitView {
+	typed: string;
+	id: string;
+	recognised: boolean;
+	title: string | null;
+	character: string | null;
+	outfits: { id: string; title: string }[];
 }
 
 // Strategy stays absent so the read's aptitudes pick one until the user picks a style.
@@ -289,8 +299,18 @@ export function OCRModal({ isOpen, onClose, onConfirm }: OCRModalProps) {
 
 	const outfit = useMemo(() => {
 		const typed = edits.epithet || merged.epithet.value || '';
-		const id = edits.outfitId || mapOutfitNameToId(typed) || mapCharacterNameToOutfitId(merged.name.value ?? '');
-		return { typed, id };
+		// Only a title the user typed gets partial matching, so an OCR fragment stays a fallback.
+		const resolved = resolveOutfit(typed, merged.name.value ?? '', umas, { partial: !!edits.epithet });
+		const id = edits.outfitId || resolved.outfitId;
+		const chosen = resolved.outfits.find((o) => o.id === id);
+		return {
+			typed,
+			id,
+			recognised: resolved.outfitRecognised && resolved.outfitId === id,
+			title: chosen?.title ?? resolved.title,
+			character: resolved.character,
+			outfits: resolved.outfits,
+		};
 	}, [edits.epithet, edits.outfitId, merged]);
 
 	// The draft the fields show is the draft that gets validated, so the defaults live in one module.
@@ -356,7 +376,7 @@ export function OCRModal({ isOpen, onClose, onConfirm }: OCRModalProps) {
 					</div>
 				</div>
 			) : phase === 'review' ? (
-				<Review merged={merged} missing={missing} pairs={results.map((r, i) => ({ url: shots[i]?.url ?? '', read: r.read }))} notes={results.flatMap((r) => r.statNotes)} draft={draft} skills={edits.skills} edit={edit} setStat={setStat} setAptitude={setAptitude} setSurface={setSurface} setDistance={setDistance} setSkill={setSkill} outfit={outfit} onOutfit={(v) => { edit('epithet', v); edit('outfitId', ''); }} />
+				<Review merged={merged} missing={missing} pairs={results.map((r, i) => ({ url: shots[i]?.url ?? '', read: r.read }))} notes={results.flatMap((r) => r.statNotes)} draft={draft} skills={edits.skills} statEdits={edits.stats} edit={edit} setStat={setStat} setAptitude={setAptitude} setSurface={setSurface} setDistance={setDistance} setSkill={setSkill} outfit={outfit} onOutfit={(v) => { edit('epithet', v); edit('outfitId', ''); }} onPickOutfit={(id, title) => { edit('epithet', title); edit('outfitId', id); }} />
 			) : (
 				<div class="v2-ocr-upload">
 					<div class="v2-ocr-section">
@@ -391,21 +411,23 @@ export function OCRModal({ isOpen, onClose, onConfirm }: OCRModalProps) {
 
 const STAT_FIELD: Record<StatKey, keyof UmaDraft> = { Speed: 'speed', Stamina: 'stamina', Power: 'power', Guts: 'guts', Wit: 'wisdom' };
 
-function Review({ merged, missing, pairs, notes, draft, skills, edit, setStat, setAptitude, setSurface, setDistance, setSkill, outfit, onOutfit }: {
+function Review({ merged, missing, pairs, notes, draft, skills, statEdits, edit, setStat, setAptitude, setSurface, setDistance, setSkill, outfit, onOutfit, onPickOutfit }: {
 	merged: MergedRead;
 	missing: string[];
 	pairs: readonly { url: string; read: Read }[];
 	notes: readonly StatNote[];
 	draft: UmaDraft;
 	skills: UiEdits['skills'];
+	statEdits: UiEdits['stats'];
 	edit: <K extends keyof UiEdits>(field: K, value: UiEdits[K]) => void;
 	setStat: (label: StatKey, value: number) => void;
 	setAptitude: (key: AptitudeKey, value: Grade) => void;
 	setSurface: (value: Grade) => void;
 	setDistance: (value: Grade) => void;
 	setSkill: (key: string, value: { pick?: string; off?: boolean }) => void;
-	outfit: { typed: string; id: string };
+	outfit: OutfitView;
 	onOutfit: (value: string) => void;
+	onPickOutfit: (id: string, title: string) => void;
 }) {
 	const byStat = new Map(notes.map((n) => [n.stat, n]));
 	const skillOptions = (s: SkillRead) => s.match.ids.map((id) => ({ value: id, label: NAME_OF.get(id) ?? id }));
@@ -416,10 +438,28 @@ function Review({ merged, missing, pairs, notes, draft, skills, edit, setStat, s
 				<div class="v2-ocr-review-data-section">
 					<label class="v2-ocr-label">From {merged.screenshots} screenshot{merged.screenshots === 1 ? '' : 's'}</label>
 					<div class="v2-ocr-review-grid">
-						<div class="v2-ocr-review-item">
+						<div class="v2-ocr-review-item v2-ocr-review-outfit">
 							<span class="v2-ocr-review-key">Outfit:</span>
 							<input class="v2-ocr-input" value={outfit.typed} onInput={(e) => onOutfit((e.target as HTMLInputElement).value)} />
-							<span class="v2-ocr-review-value">{outfit.id ? `id ${outfit.id}` : 'not recognised'}</span>
+							{outfit.id ? (
+								<span class="v2-ocr-review-value">{outfit.title ?? outfit.id}{outfit.character ? ` ${outfit.character}` : ''}</span>
+							) : (
+								<span class="v2-ocr-review-value">not recognised</span>
+							)}
+							{outfit.id && !outfit.recognised && (
+								<span class="v2-ocr-review-value" style={{ color: 'var(--color-warning)' }}>Outfit not recognised, check it.</span>
+							)}
+							{outfit.outfits.length > 1 && (
+								<CustomSelect
+									value={outfit.id}
+									onChange={(v) => {
+										const picked = outfit.outfits.find((o) => o.id === String(v));
+										if (picked) onPickOutfit(picked.id, picked.title);
+									}}
+									options={outfit.outfits.map((o) => ({ value: o.id, label: o.title }))}
+									className="v2-ocr-select-outfit"
+								/>
+							)}
 						</div>
 						{STAT_LABELS.map((label) => {
 							const note = byStat.get(label);
@@ -432,6 +472,9 @@ function Review({ merged, missing, pairs, notes, draft, skills, edit, setStat, s
 										value={draft[STAT_FIELD[label]] as number}
 										onInput={(e) => setStat(label, Number((e.target as HTMLInputElement).value))}
 									/>
+									{merged.stats[label].value === null && statEdits?.[label] === undefined && (
+										<span class="v2-ocr-review-value" style={{ color: 'var(--color-warning)' }}>not read, default shown</span>
+									)}
 									{note && !note.agreed && <span title={`The digit reader saw ${note.masked.join(' ')} in the box for “${note.text}”`}><AlertTriangle size={14} /></span>}
 									{merged.stats[label].other.length > 0 && <span class="v2-ocr-review-value">other shot said {merged.stats[label].other.join(', ')}</span>}
 								</div>

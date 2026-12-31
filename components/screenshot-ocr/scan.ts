@@ -6,7 +6,7 @@ import type { Box, OcrEngine, OcrLine, Preprocessed } from './contract';
 import { GRADES, readLetter } from './aptitudes';
 import type { Grade } from './aptitudes';
 import { aptitudeCells, header, letterProbes, levelBeside, markerBeside, skillLines, statColumns, statNumberLine, uniqueLevel } from './layout';
-import type { AptitudeKey, StatKey } from './layout';
+import type { AptitudeKey, StatKey, StatColumn } from './layout';
 import { skillReads, markerOf } from './matcher';
 import type { NameEntry, ReadMarker } from './matcher';
 import { markerShape } from './markers';
@@ -133,14 +133,65 @@ export async function scanScreen(engine: OcrEngine, image: Preprocessed, names: 
 
 	const stats = {} as Partial<Record<StatKey, number>>;
 	const statNotes: StatNote[] = [];
-	for (const column of statColumns(lines)) {
+	const columns = statColumns(lines);
+	const spansColumns = (line: OcrLine) => {
+		let covered = 0;
+		for (const column of columns) {
+			if (column.centre >= line.box.x && column.centre <= line.box.x + line.box.w && ++covered > 1) return true;
+		}
+		return false;
+	};
+	const findLine = (column: StatColumn, chosen: OcrLine | null): OcrLine | null => {
+		if (chosen) return chosen;
+		return lines
+			.filter((l) => /\d{2,}/.test(l.text)
+				&& l.box.x <= column.centre && column.centre <= l.box.x + l.box.w
+				&& l.box.y > column.region.y - l.box.h * 0.5 && l.box.y < column.region.y + column.region.h)
+			.sort((a, b) => Math.abs(a.box.y + a.box.h / 2 - (column.region.y + column.region.h / 2)) - Math.abs(b.box.y + b.box.h / 2 - (column.region.y + column.region.h / 2)))[0] ?? null;
+	};
+	// Split a line across two columns at the midpoint between their labels, like wrappedParts cuts a tall box.
+	const columnSlice = (column: StatColumn, line: OcrLine) => {
+		const at = columns.indexOf(column);
+		const left = at > 0 ? (columns[at - 1].centre + column.centre) / 2 : line.box.x;
+		const right = at + 1 < columns.length ? (column.centre + columns[at + 1].centre) / 2 : line.box.x + line.box.w;
+		const x = Math.max(line.box.x, left);
+		const end = Math.min(line.box.x + line.box.w, right);
+		return { x, y: line.box.y, w: Math.max(1, end - x), h: line.box.h };
+	};
+	const addStat = (label: StatKey, text: string, seen: string[], value: number) => {
+		stats[label] = value;
+		statNotes.push({ stat: label, text, masked: seen, agreed: maskedAgrees(seen, value) });
+	};
+	for (const column of columns) {
 		const line = statNumberLine(lines, column);
-		if (!line) continue;
-		const value = numberFromText(line.text).value;
-		if (value === null) continue;
-		const masked = await readNumber(image, line.box, digits);
-		stats[column.label] = value;
-		statNotes.push({ stat: column.label, text: line.text, masked: masked.seen, agreed: maskedAgrees(masked.seen, value) });
+		const shared = line !== null && spansColumns(line);
+		if (line && !shared) {
+			// The masked readings can pick between a 4-digit and a 3-digit tail behind a two-digit badge.
+			const masked = await readNumber(image, line.box, digits);
+			const value = numberFromText(line.text, masked.seen).value;
+			if (value !== null) {
+				addStat(column.label, line.text, masked.seen, value);
+				continue;
+			}
+		}
+		// A line across two columns, or none at all, is read again in this column's own slice.
+		const found = findLine(column, line);
+		const box = found && spansColumns(found) ? columnSlice(column, found) : column.region;
+		const reread = (await engine.read(image, [box])).filter((l) => l.text.trim() !== '');
+		const text = reread.map((l) => l.text.trim()).join(' ');
+		if (text) {
+			const masked = await readNumber(image, box, digits);
+			const value = numberFromText(text, masked.seen).value;
+			if (value !== null) {
+				addStat(column.label, text, masked.seen, value);
+				continue;
+			}
+		}
+		if (line && shared) {
+			const masked = await readNumber(image, line.box, digits);
+			const value = numberFromText(line.text, masked.seen).value;
+			if (value !== null) addStat(column.label, line.text, masked.seen, value);
+		}
 	}
 
 	const aptitudes = {} as Partial<Record<AptitudeKey, Grade>>;

@@ -10,7 +10,6 @@
 // This is used by the Global v2 OCR feature and must use English outfit/skill names
 import skillnames from '../umalator-global/skillnames.json';
 import skills from '../umalator-global/skill_data.json';
-import umas from '../umalator-global/umas.json';
 import { GoogleGenAI, Type } from '@google/genai';
 
 // gemini-3.5-flash: current GA model with a free tier. Supports vision + structured
@@ -163,97 +162,6 @@ export function mapSkillNamesToIds(skillNames: string[]): string[] {
 	}
 
 	return mappedIds;
-}
-
-// Build a map from normalized epithet names to outfit IDs
-const epithetToOutfitMap: Map<string, string> = new Map();
-
-function normalizeEpithet(epithet: string): string {
-	return epithet.toLowerCase()
-		.replace(/[\[\]「」『』【】]/g, '') // Remove brackets
-		.replace(/[\s\-_・☆★♪]/g, '') // Remove spaces and special chars
-		.trim();
-}
-
-// Initialize the epithet map
-(function initEpithetMap() {
-	for (const umaData of Object.values(umas)) {
-		const outfits = (umaData as any).outfits;
-		if (!outfits) continue;
-
-		for (const [outfitId, outfitVal] of Object.entries(outfits)) {
-			const epithet = typeof outfitVal === 'string' ? outfitVal : (outfitVal as any)?.epithet;
-			if (epithet) {
-				epithetToOutfitMap.set(normalizeEpithet(epithet), outfitId);
-			}
-		}
-	}
-})();
-
-// Map outfit name from OCR to outfit ID
-export function mapOutfitNameToId(outfit: string): string {
-	if (!outfit) return '';
-
-	const normalized = normalizeEpithet(outfit);
-	const outfitId = epithetToOutfitMap.get(normalized);
-
-	if (outfitId) {
-		return outfitId;
-	}
-
-	// Try partial matching
-	for (const [mapEpithet, mapId] of epithetToOutfitMap.entries()) {
-		if (mapEpithet.includes(normalized) || normalized.includes(mapEpithet)) {
-			return mapId;
-		}
-	}
-
-	return '';
-}
-
-// Build a map from normalized character names to their default outfit IDs
-const characterNameToOutfitMap: Map<string, string> = new Map();
-
-function normalizeCharacterName(name: string): string {
-	return name.toLowerCase()
-		.replace(/[\s\-_・.]/g, '') // Remove spaces, dots, and special chars
-		.trim();
-}
-
-// Initialize the character name map
-(function initCharacterNameMap() {
-	for (const [umaId, umaData] of Object.entries(umas)) {
-		const name = (umaData as any).name?.[1]; // English name
-		const outfits = (umaData as any).outfits;
-		if (!name || !outfits) continue;
-
-		// Get the first outfit ID as the default for this character
-		const firstOutfitId = Object.keys(outfits)[0];
-		if (firstOutfitId) {
-			characterNameToOutfitMap.set(normalizeCharacterName(name), firstOutfitId);
-		}
-	}
-})();
-
-// Map character name from OCR to outfit ID (fallback when outfit name fails)
-export function mapCharacterNameToOutfitId(characterName: string): string {
-	if (!characterName) return '';
-
-	const normalized = normalizeCharacterName(characterName);
-	const outfitId = characterNameToOutfitMap.get(normalized);
-
-	if (outfitId) {
-		return outfitId;
-	}
-
-	// Try partial matching
-	for (const [mapName, mapId] of characterNameToOutfitMap.entries()) {
-		if (mapName.includes(normalized) || normalized.includes(mapName)) {
-			return mapId;
-		}
-	}
-
-	return '';
 }
 
 export interface OCRHorseData {

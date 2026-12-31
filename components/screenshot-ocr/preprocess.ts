@@ -107,7 +107,8 @@ export function toCHW(rgba: Uint8ClampedArray, width: number, height: number, me
 	return out;
 }
 
-/** Grow the screenshot toward `targetWidth` for the detection pass, capped so memory stays sane on a phone. */
+/** Grow the screenshot toward `targetWidth` for the detection pass, capped at 2x so memory stays sane on a phone
+ *  and the marker stays readable. At 3x the ring marker measurement confuses `○` and `◎`. */
 export function preprocess(image: Preprocessed, targetWidth = 1000, maxScale = 2): Preprocessed {
 	const wanted = targetWidth / image.width;
 	const scale = Math.min(Math.max(wanted, 1), maxScale);

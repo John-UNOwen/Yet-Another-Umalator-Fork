@@ -133,13 +133,12 @@ function piecesOf(ink: Uint8Array, w: number, h: number): Piece[] {
 	return pieces;
 }
 
-/**
- * The marker's glyph: the piece of ink that ends furthest right, together with any piece drawn inside it,
- * which is what the inner ring of `◎` is. Letters sit beside it, never inside it, so they stay out.
- */
-function markerPiece(pieces: readonly Piece[]): Piece | null {
+/** The marker's glyph: the rightmost piece tall enough to be the marker, plus any piece drawn inside it.
+ *  Letters sit beside it, never inside it, so only the inner ring of `◎` joins the glyph. */
+function markerPiece(pieces: readonly Piece[], minHeight: number): Piece | null {
 	let anchor: Piece | null = null;
-	for (const p of pieces) if (!anchor || p.left + p.w > anchor.left + anchor.w) anchor = p;
+	// Antialias can leave a speck further right than the ring, so only a piece tall enough can anchor.
+	for (const p of pieces) if (p.h >= minHeight && (!anchor || p.left + p.w > anchor.left + anchor.w)) anchor = p;
 	if (!anchor) return null;
 	const inside = (p: Piece) => p !== anchor
 		&& p.left >= anchor.left - 1 && p.top >= anchor.top - 1
@@ -288,7 +287,7 @@ export function markerShape(rgba: Uint8ClampedArray, width: number, box: Box, al
 	if (x1 <= x0 || y1 <= y0) return null;
 	const w = x1 - x0, h = y1 - y0;
 	const ink = inkOf(rgba, width, x0, y0, x1, y1);
-	const glyph = markerPiece(piecesOf(ink, w, h));
+	const glyph = markerPiece(piecesOf(ink, w, h), box.h * MIN_MARKER_HEIGHT);
 	if (!glyph) return null;
 	if (!alone && spaceBefore(ink, w, h, glyph.left) < Math.max(2, Math.round(glyph.h * MIN_SPACE_BEFORE_MARKER))) return null;
 	if (glyph.h < box.h * MIN_MARKER_HEIGHT || glyph.h > box.h * MAX_MARKER_HEIGHT) return null;

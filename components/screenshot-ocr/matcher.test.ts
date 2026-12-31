@@ -181,3 +181,76 @@ test('a name wrapped onto a second line is one skill', (t) => {
 	t.deepEqual(stacked.map((r) => r.text), ['Standard Distance ©', 'Corner Recovery O'], 'a row that is already a name keeps it instead of being swallowed by the row above');
 	t.end();
 });
+
+test('a wrapped name beats a half that is itself a skill', (t) => {
+	const lines = (upper: string, lower: string) => [
+		{ text: upper, score: 1, box: { x: 65, y: 100, w: 120, h: 20 } },
+		{ text: lower, score: 1, box: { x: 65, y: 118, w: 120, h: 20 } },
+	];
+	for (const [upper, lower] of [
+		['Straightaway', 'Acceleration'],
+		['Straightawoy', 'Acceleration'],
+		['Straightaway', 'Accelerotion'],
+	] as [string, string][]) {
+		const reads = skillReads(lines(upper, lower) as any, OFFERED);
+		t.equal(reads.length, 1, `${upper} / ${lower} is one read`);
+		t.equal(reads[0].name, 'Straightaway Acceleration', `${upper} / ${lower} joins`);
+		t.equal(reads[0].match.id, '200372', `${upper} / ${lower} resolves the longer name`);
+	}
+	t.end();
+});
+
+test('a wrapped name beats an upper half that is itself a skill', (t) => {
+	const reads = skillReads([
+		{ text: 'Unyielding', score: 1, box: { x: 65, y: 100, w: 100, h: 20 } },
+		{ text: 'Spirit', score: 1, box: { x: 65, y: 118, w: 60, h: 20 } },
+	], OFFERED);
+	t.equal(reads.length, 1);
+	t.equal(reads[0].name, 'Unyielding Spirit');
+	t.equal(reads[0].match.id, '201072');
+	t.end();
+});
+
+test('two stacked real skills stay separate', (t) => {
+	const tight = skillReads([
+		{ text: 'Focus', score: 1, box: { x: 60, y: 100, w: 80, h: 20 } },
+		{ text: 'Superb Gait', score: 1, box: { x: 60, y: 118, w: 120, h: 20 } },
+	], OFFERED);
+	t.deepEqual(tight.map((r) => r.name), ['Focus', 'Superb Gait'], 'a tight stack is not joined');
+	const rows = skillReads([
+		{ text: 'Focus', score: 1, box: { x: 60, y: 100, w: 80, h: 20 } },
+		{ text: 'Superb Gait', score: 1, box: { x: 60, y: 162, w: 120, h: 20 } },
+	], OFFERED);
+	t.deepEqual(rows.map((r) => r.name), ['Focus', 'Superb Gait'], 'row spacing is not joined');
+	t.end();
+});
+
+test('a junk line above a skill does not change it', (t) => {
+	for (const junk of ['G', '3', '快']) {
+		const reads = skillReads([
+			{ text: junk, score: 1, box: { x: 60, y: 100, w: 20, h: 20 } },
+			{ text: 'Superb Gait', score: 1, box: { x: 60, y: 118, w: 120, h: 20 } },
+		], OFFERED);
+		t.deepEqual(reads.map((r) => r.name), ['Superb Gait'], `${junk} above a skill is ignored`);
+	}
+	t.end();
+});
+
+test('a wrapped unique skill keeps its level and marker', (t) => {
+	const reads = skillReads([
+		{ text: 'Triumphant', score: 1, box: { x: 60, y: 100, w: 120, h: 20 } },
+		{ text: 'Pulse', score: 1, box: { x: 60, y: 118, w: 60, h: 20 } },
+	], OFFERED, {}, (line) => line.text === 'Triumphant' ? 4 : null);
+	t.equal(reads.length, 1);
+	t.equal(reads[0].name, 'Triumphant Pulse');
+	t.equal(reads[0].level, 4);
+	t.equal(reads[0].match.id, idOf('Triumphant Pulse').find((id) => id.startsWith('1')));
+
+	const marked = skillReads([
+		{ text: 'Mile', score: 1, box: { x: 60, y: 100, w: 60, h: 20 } },
+		{ text: 'Straightaways O', score: 1, box: { x: 60, y: 118, w: 120, h: 20 } },
+	], OFFERED, {}, undefined, (line) => line.text.includes('Straightaways') ? { glyph: '○', uncertain: false } : null);
+	t.equal(marked.length, 1);
+	t.equal(marked[0].match.id, '201032');
+	t.end();
+});

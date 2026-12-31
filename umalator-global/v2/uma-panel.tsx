@@ -573,6 +573,8 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 	const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
 	const [deleteSlotName, setDeleteSlotName] = useState('');
 	const [pickerCandidates, setPickerCandidates] = useState<ImportCandidate[] | null>(null);
+	const [ocrPortalHost, setOcrPortalHost] = useState<HTMLElement | null>(null);
+	const panelRef = useRef<HTMLDivElement>(null);
 
 	// Refresh saved slots list
 	const refreshSlots = useCallback(() => {
@@ -746,6 +748,13 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 		return items;
 	}, [savedSlots, handleSaveNew, handleDownloadJson, handleCopyToClipboard, handleSaveOverwrite]);
 
+	const openOCR = useCallback(() => {
+		// A dialog portaled to body already sits above the page, so a nested one stays inside it.
+		const inDialog = panelRef.current?.closest('.v2-modal-overlay');
+		setOcrPortalHost(inDialog ? null : document.getElementById('app-v2'));
+		setIsOCRModalOpen(true);
+	}, []);
+
 	// Build load menu items
 	const loadMenuItems = useMemo(() => {
 		const items: any[] = [
@@ -765,7 +774,7 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 				id: 'ocr',
 				label: 'Import from screenshot (OCR)',
 				icon: <Camera size={14} />,
-				onClick: () => setIsOCRModalOpen(true),
+				onClick: openOCR,
 			},
 		];
 
@@ -800,10 +809,20 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 		}
 
 		return items;
-	}, [savedSlots, handleImportJson, handlePasteFromClipboard, handleLoadSlot, handleDeleteSlot]);
+	}, [savedSlots, handleImportJson, handlePasteFromClipboard, handleLoadSlot, handleDeleteSlot, openOCR]);
+
+	// The theme root keeps light and glass variables. Inside the fixed drawer the overlay is
+	// trapped under the sticky header and mobile nav, so move it out of that stacking context.
+	const ocrModal = (
+		<OCRModal
+			isOpen={isOCRModalOpen}
+			onClose={() => setIsOCRModalOpen(false)}
+			onConfirm={handleOCRConfirm}
+		/>
+	);
 
 	return (
-		<div class="v2-uma-panel">
+		<div class="v2-uma-panel" ref={panelRef}>
 			{/* Header with actions */}
 			<div class="v2-uma-panel-header">
 				<h3>{title}</h3>
@@ -930,11 +949,7 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 			</CollapsibleSection>
 
 			{/* OCR Modal */}
-			<OCRModal
-				isOpen={isOCRModalOpen}
-				onClose={() => setIsOCRModalOpen(false)}
-				onConfirm={handleOCRConfirm}
-			/>
+			{ocrPortalHost ? createPortal(ocrModal, ocrPortalHost) : ocrModal}
 
 			{/* Import picker (multi-file) */}
 			{pickerCandidates && (

@@ -260,18 +260,25 @@ export function skillReads(lines: readonly OcrLine[], entries: readonly NameEntr
 	const rowLevel = (line: OcrLine) => levelOf(line.text) ?? levelOnRow?.(line, lines) ?? null;
 	const markerOn = (line: OcrLine) => markerOnRow?.(line) ?? null;
 	const tried = (text: string, level: number | null, marker: ReadMarker | null) => matchName(text, entries, options, { level: level !== null || undefined, marker: marker ?? undefined });
+	const triedJoined = (text: string, level: number | null, marker: ReadMarker | null) => matchName(text, entries, { ...options, maxTrims: 0 }, { level: level !== null || undefined, marker: marker ?? undefined });
 	const alone = new Map<OcrLine, Match | null>();
 	for (const line of lines) alone.set(line, tried(line.text, rowLevel(line), markerOn(line)));
 
-	// A name wrapped over two lines only reads as a name once joined: each half alone is nothing, or the
-	// line above is already a confident name of its own and keeps it rather than being swallowed.
+	// A wrapped name absorbs a half that already matches a shorter skill when the join explains both lines.
+	// Junk lines and separate stacked skills never join because the joined read must be trim free and longer.
 	const tailOf = new Map<OcrLine, OcrLine>();
+	const extendsHalf = (half: Match | null | undefined, joined: Match) => {
+		if (!half) return true;
+		const longer = normalizeName(joined.name);
+		const shorter = normalizeName(half.name);
+		return longer.length > shorter.length && longer !== shorter;
+	};
 	for (const line of lines) {
 		const upper = aboveInColumn(line, lines);
 		if (!upper) continue;
-		const joined = tried(`${upper.text} ${line.text}`, rowLevel(upper), markerOn(line) ?? markerOn(upper));
-		if (!joined || joined.score < o.minScore) continue;
-		if (joined.score <= (alone.get(line)?.score ?? 0) || joined.score <= (alone.get(upper)?.score ?? 0)) continue;
+		const joined = triedJoined(`${upper.text} ${line.text}`, rowLevel(upper), markerOn(line) ?? markerOn(upper));
+		if (!joined || joined.score < o.minScore || joined.trims > 0) continue;
+		if (!extendsHalf(alone.get(line), joined) || !extendsHalf(alone.get(upper), joined)) continue;
 		tailOf.set(line, upper);
 	}
 
@@ -284,7 +291,7 @@ export function skillReads(lines: readonly OcrLine[], entries: readonly NameEntr
 			? { x: Math.min(line.box.x, tail.box.x), y: line.box.y, w: Math.max(boxRight(line.box), boxRight(tail.box)) - Math.min(line.box.x, tail.box.x), h: boxBottom(tail.box) - line.box.y }
 			: line.box;
 		const level = rowLevel(line) ?? (tail ? rowLevel(tail) : null);
-		const match = tail ? tried(text, level, markerOn(tail) ?? markerOn(line)) : alone.get(line) ?? null;
+		const match = tail ? triedJoined(text, level, markerOn(tail) ?? markerOn(line)) : alone.get(line) ?? null;
 		if (!match) continue;
 		reads.push({ text, name: match.name, match, level, box });
 	}

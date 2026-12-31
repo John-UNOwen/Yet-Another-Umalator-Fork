@@ -1,6 +1,6 @@
 // Stat numbers are read from a crop the layout chose, with the CTC output masked to digits, over a
-// ladder of preprocessing variants whose values are voted on. A value of an unexpected length cannot
-// win, which is what keeps a rank badge out of the answer.
+// ladder of preprocessing variants whose values are voted on. The rank badge sits in front of the
+// number, so a run too long for a stat keeps its trailing digits.
 
 import { binarize, crop, maskToRgba, resize } from './preprocess';
 import type { Box, Preprocessed } from './contract';
@@ -62,18 +62,38 @@ export const MAX_STAT = 3000;
 
 /**
  * The number inside the text of a line the reader produced, where a rank badge may sit in front of it.
- * The badge is drawn as a letter, so an unmasked reading keeps it apart from the digits, and a run too
- * long to be a stat says which side of a glued pair the extra digit came from.
+ * A run too long for a stat keeps its trailing 4 or 3 digits, and the digit-masked readings pick between
+ * those tails when only one was seen. Without a masked reading the longer tail wins.
  */
-export function numberFromText(text: string): { value: number | null; candidates: number[] } {
+export function numberFromText(text: string, masked: readonly string[] = []): { value: number | null; candidates: number[] } {
 	const candidates: number[] = [];
-	const inRange = (digits: string) => (digits.length >= 2 && +digits >= MIN_STAT && +digits <= MAX_STAT ? +digits : null);
+	const add = (value: number | null) => {
+		if (value !== null && !candidates.includes(value)) candidates.push(value);
+	};
+	const inRange = (digits: string) => (digits.length >= MIN_DIGITS && +digits >= MIN_STAT && +digits <= MAX_STAT ? +digits : null);
+	const tail = (run: string, length: number): number | null => {
+		if (run.length <= length) return null;
+		const digits = run.slice(-length);
+		// A stat never prints a leading zero, so 0530 is the three-digit 530.
+		if (digits[0] === '0') return null;
+		const value = +digits;
+		return value >= MIN_STAT && value <= MAX_STAT ? value : null;
+	};
 	for (const run of text.match(/\d+/g) ?? []) {
 		const direct = inRange(run);
-		if (direct !== null) { if (!candidates.includes(direct)) candidates.push(direct); continue; }
-		// One digit too many: drop the leading one first, since that is where the badge sits.
-		const dropped = inRange(run.slice(1)) ?? inRange(run.slice(0, -1));
-		if (dropped !== null && !candidates.includes(dropped)) candidates.push(dropped);
+		if (direct !== null) { add(direct); continue; }
+		// One extra digit is the badge glued to the number in front of it.
+		const dropped = inRange(run.slice(1));
+		if (dropped !== null) { add(dropped); continue; }
+		const four = tail(run, MAX_DIGITS);
+		const three = tail(run, MAX_DIGITS - 1);
+		if (four !== null && three !== null) {
+			const fourSeen = maskedAgrees(masked, four);
+			const threeSeen = maskedAgrees(masked, three);
+			add(threeSeen && !fourSeen ? three : four);
+		} else {
+			add(four ?? three);
+		}
 	}
 	return { value: candidates.length === 1 ? candidates[0] : null, candidates };
 }

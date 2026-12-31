@@ -300,6 +300,8 @@ v2/
 - Several screenshots of one Details dialog are combined, so a skill list taller than the screen imports whole
 - Supports drag & drop, paste, or file upload
 - The review screen allows editing before loading, and the merged build goes through `validateAndParseUmaJson`
+- `components/screenshot-ocr/outfit.ts` resolves the bracket title and trained name to an outfit: an exact normalized title wins, else the character name picks the closest title among that character's outfits.
+  A character-only match keeps the first outfit as an unrecognised fallback, and the review screen shows the matched title, character and that warning with the character's outfit select.
 - Google Gemini stays behind the "Use cloud OCR" button, which needs the user's own API key
 - The OCR binaries are not in git: `tools/fetch-ocr-assets.mjs` fetches them from pinned revisions and
   checks each SHA-256 against `ocr/MANIFEST.json`, and `pages.yml` does the same before deploying

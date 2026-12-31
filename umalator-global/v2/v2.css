@@ -3017,6 +3017,7 @@ body {
   justify-content: center;
   background: rgba(0, 0, 0, 0.7);
   backdrop-filter: blur(4px);
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
   /* Above the phone nav bar (1000) and settings sheet (1100), below select
      dropdowns (1200) so a select inside a dialog still opens over it. */
   z-index: 1150;
@@ -3039,6 +3040,7 @@ body {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
   max-height: 90vh;
+  max-height: min(90vh, calc(100vh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
   /* Never wider than the screen: a fixed size class (800px) would otherwise
      fall back to its content's width and push Close off a phone. */
   max-width: calc(100vw - 2 * var(--space-md));
@@ -3123,11 +3125,17 @@ body {
   display: flex;
   align-items: center;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: var(--space-sm);
   padding: var(--space-md) var(--space-lg);
   border-top: 1px solid var(--color-border);
   background: var(--color-surface-elevated);
   border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+
+.v2-modal-footer .v2-button {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .v2-modal-actions {
@@ -5689,6 +5697,7 @@ body {
 
 .v2-ocr-input {
   flex: 1;
+  min-width: 0;
   padding: var(--space-sm) var(--space-md);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
@@ -5906,6 +5915,19 @@ body {
   width: 140px;
 }
 
+.v2-ocr-select-outfit {
+  width: 200px;
+}
+
+.v2-ocr-review-outfit {
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.v2-ocr-review-outfit .v2-ocr-input {
+  flex: 1 1 140px;
+}
+
 /* Skills list in review */
 .v2-ocr-review-skills {
   flex-direction: column;
@@ -5917,6 +5939,8 @@ body {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-xs);
+  width: 100%;
+  min-width: 0;
   max-height: 150px;
   overflow-y: auto;
 }
@@ -5932,6 +5956,10 @@ body {
 
 /* Responsive */
 @media (max-width: 700px) {
+  .v2-modal-footer {
+    padding: var(--space-md);
+  }
+
   .v2-ocr-modal {
     width: 95%;
     max-width: 95%;
