@@ -18,7 +18,7 @@ This fork deploys **one** application. `.github/workflows/pages.yml` builds the 
 
 | Application | Where | Description |
 |------------|-----|-------------|
-| **Simulator (the whole site)** | <https://john-unowen.github.io/Yet-Another-Umalator-Fork/> | The v2 app: GlobalSim (wasm) engine, Compare / Skill / Optimizer modes, served at the Pages project root. |
+| **Simulator (the whole site)** | <https://john-unowen.github.io/Yet-Another-Umalator-Fork/> | The v2 app: GlobalSim (wasm) engine, Compare / Skill / Optimizer / Team modes, served at the Pages project root. |
 | Events, skill visualizers, mechanics explorer, team trials, release timeline | source tree only | Not deployed: `pages.yml` copies none of them into `_site`. Building one locally works (`cd events && node build.mjs`), but a link to `/events/` on Pages 404s. Upstream hosts its own set at `umalator.app`. |
 
 GitHub Pages has no server components: `_redirects` and `functions/` are Cloudflare Pages artifacts that never execute here, the OCR proxy and Turnstile build empty (screenshot OCR needs the user's own Gemini key), and the feedback drawer is switched off (`VITE_ENABLE_FEEDBACK=false` in `umalator-global/v2/.env`, plus no webhook).
@@ -212,7 +212,7 @@ offers one, since a career evolves the base skill and nobody buys the evolution.
 The classic TypeScript engine has been removed: the JP v1 app, the classic Global v1 app,
 the v2 classic worker (`v2/simulator.worker.ts`) and the HP/stamina calculator all went with
 it. There is no v1 left to compare against: `umalator-global/v2/` is the app, served at the
-site root, with three modes (Compare, Skill, Optimizer), all on GlobalSim.
+site root, with four modes (Compare, Skill, Optimizer, Team), all on GlobalSim.
 
 `uma-skill-tools/` is still imported (enums in `RaceParameters.ts`, course data,
 `ConditionParser`, skill cost building via `RaceSolverBuilder`), but it no longer runs the
@@ -431,13 +431,14 @@ different capture door), `scenarioId`/`routeId`/`entryProgramId` (career context
 verified mapping onto an app course), and in a snapshot the race history, the support-card and
 fan-club state, the training levels and `live_data_set`.
 
-### Team presets and race import
+### Fields, Team mode and race import
 
 The **Edit field** button in front of the Field select opens `v2/team-modal.tsx`: make, duplicate,
 rename and delete fields, set how many racers a field has, and lay out its gates in rows of 3 (one
 cell is the tested uma).
-The modal also holds the Gate (Fixed / Random) and Layout (Team / Mob field / Head-to-head) switches,
-which are the same settings as the header's.
+The modal also holds the Gate (Fixed / Random) and Layout (Mob field / Head-to-head) switches,
+which are the same settings as the header's. Layout applies to Compare only. The skill chart and the
+optimizer race the mob field.
 
 There are two built-in fields in `mob-presets.json`: `bare` (the default runners with no skills) and
 `default` (their uniques as the inherited `9xxxxx` versions, Front Runner Savvy ◎ on the Nige
@@ -453,58 +454,75 @@ Both fields run 1600 speed, 2000 stamina, 1200 power, 1200 guts and 1200 wisdom.
   uma: the unique skill at its level, every other skill at `MEASURED_SKILL_LEVEL`, and skills the
   engine table lacks are left out and counted. Built-in presets keep their own data (skill ids as bare
   strings, which the engine reads as level 1), so a duplicated built-in races its skills at the
-  measured level.
+  measured level. `buildMobField` keeps the converted runners' fans and career wins only when the
+  field carries them, so a custom field and the tested uma reach the engine with the same scaling
+  inputs, while built-in fields keep their old request bytes.
 - **Field size**: a field races 2 to 18 racers with the tested uma (`MIN_FIELD_SIZE` and
   `MAX_FIELD_SIZE` in `engines/globalsim/mobs.ts`, 18 is the game's own limit). The size is the
   field's runner count plus one (`fieldSizeOf`), never a setting of its own. The Racers select
   (`resizeField`) fills new slots from the default runners, and on a built-in field it makes a copy.
-  `FIELD_SIZE` (9) is only the built-in and 3v3v3 size: the Team layout and the Team league need
-  exactly 9. A gate past the field's last one is clamped to it. An 18-racer race takes about twice
-  as long as a 9-racer one.
+  `FIELD_SIZE` (9) is only the built-in field size. Team mode has its own S umas per team and K
+  teams per race, with S × K at most 18. A gate past the field's last one is clamped to it. An
+  18-racer race takes about twice as long as a 9-racer one.
 - **Grid vs engine**: mobs fill the free gates in preset order (`buildMobField`); head-to-head puts
   Uma 2 in the gate after yours, and runner 8 sits out. `gridCells` draws exactly that, and
   `swapCells` reorders the runners so a swap moves only the two cells. `npm run test:team` checks
   both against the field builders. A swap is a tap on a cell, then Swap, then a tap on the other,
   or a drag from one cell onto the other (a mouse drags after 6px, a finger after a 280ms press, and
   the dialog body scrolls near its edges). Both go through `canSwap`/`swapCellsAB` in
-  `team-modal.tsx`, and a runner's team tag moves with it.
-- **Share links** carry a team's runners (`FieldSettings.team`), since the field exists only in the
-  sender's browser. On load, a saved team with the same runners is reused, else one is added.
-- **Team layout (3v3v3, Compare only)**: the field races as three teams of three, sent to the engine
-  as `teamId` (debuffs skip teammates, target type 11 hits them). With a random gate the grid rows
-  are the teams (`rowTeams`); with a fixed gate a saved field's own `teams` tags are used and can be
-  set per runner in the modal (`activeTeamTags`, `teamTagsProblem` needs 3 per team). Uma 1 and Uma 2
-  each race their own race with the same teammates and rivals; it replaces head-to-head. The skill
-  chart and the optimizer always race the mob field. Duplicate copies a field's picks, and a share
-  link reuses a saved field only when its runners and its picks both match (`sameField`).
+  `team-modal.tsx`.
+- **Share links** carry a field's runners (`FieldSettings.team`), since the field exists only in the
+  sender's browser. On load, a saved field with the same runners is reused, else one is added.
 
-**Team league** (`v2/league-modal.tsx`, the Team league button next to Edit field) ranks many teams of 3.
-Its teams are their own saved list (`v2/league-teams.ts`, localStorage `umalator_v2_league_teams`), not
-fields; "Add from field" copies a field's Rival A and Rival B rows in as two teams. Every combination of
-3 ticked teams (3 to 12 teams, so up to 220 lineups) races the given number of 3v3v3 races on the current
-course and conditions, with seed-derived gates. `engines/globalsim/league-run.ts` builds each race with
-Compare's own team-layout job builder (`buildCompareJobs`, variant 0 only, so no Uma 2 is raced) and runs
-all lineups in one pool batch. The tested-uma slot rotates evenly between a lineup's three teams, and every
-place is read from the field record, so holding that slot gives no edge. `engines/globalsim/league.ts` is
-the pure maths: lineups, the slot rotation, per-race tallies, win rate with a Wilson 95% interval, average
-place of each team's best runner and of all three, and a head-to-head table (how often X's best runner
-finished ahead of Y's in the races both ran). Each team meets every other team equally often, so the win
-rate ranks them fairly. Tests: `npm run test:league` (maths, storage, job builder) and
-`npm run test:league-acceptance` (real wasm races).
+**Team mode** (`v2/team-pane.tsx`, the fourth mode) races saved teams against each other. Its teams are
+their own saved list (`v2/league-teams.ts`, localStorage `umalator_v2_league_teams`), not fields. "Add
+from field" copies a field's Rival A and Rival B rows in as two teams. A team holds 1 to 9 umas, and the
+list survives reloads and other tabs. Format: S umas per team (1 to 9) and K teams per race (2 to 18),
+with S × K at most 18 racers. Changing one lowers the other when needed and says so. Teams can hold more
+umas than S (the extras sit out) or fewer (the card says what is missing and offers to add umas). New
+and duplicated teams tick themselves while fewer than K teams are ticked. Tick at least K teams to run.
+Every group of K ticked teams is a lineup, up to 1,000 lineups and 2,200,000
+races. Each lineup races the chosen races per lineup (default 500) on the current course and conditions,
+with seed-derived gates. `engines/globalsim/league-run.ts` builds each race through the adapter with
+`teamId` per team and `fieldRecord: true`, so every runner's place and skill activations are counted.
+Each lineup plans up to 50 gate arrangements and splits its races round-robin across them. The job
+list visits each arrangement across every lineup before the next arrangement, keeping a lineup's
+chunks together, so an early stop still covers all ticked teams. Each
+seed-derived shuffle supplies up to three rotations before a fresh shuffle starts, so a lineup samples
+many independent orders while each shuffle still rotates gates. Team order rotates by lineup and the
+player slot by arrangement, so holding that slot gives no edge.
+`engines/globalsim/league.ts` is the pure maths: lineups, gate shuffle, arrangements, team rotation,
+per-race tallies, win rate with a Wilson 95% interval, average place of each team's best runner and of
+all runners, head-to-head shares between teams, and the last-run comparison. A team with no races shows
+a dash for its win rate. Until the next run, the results carry the same outdated notice as Compare when
+a ticked team, course, conditions, format, races or ticks change. Renaming a team or auto-rerolling the
+seed leaves them current. Results show standings and
+each team opens to its umas with `RunnerRow` and `RunnerDetails` (`v2/compare-details.tsx`). The drawer
+in Team mode edits a team's name, each uma, or fills an uma from Umas. Team share links use `u2` and
+carry the format, races per lineup and ticked teams. Old Compare Team-layout sessions and links open as
+three teams, reuse saved teams with the same umas, tick them, set 3 and 3 and fall back to the mob
+layout. Tests: `npm run test:league` (maths, storage, job builder) and `npm run test:league-acceptance`
+(real wasm races, deterministic gates, player-slot parity and identical teams within the 99% interval).
 
-**Field records and runner details.** A compare request with `fieldRecord: true` (stripped by the
-worker before preparing) makes each seed's compact record carry `field: [{finishOrder,
-skillActivations}]` per horse, built in Rust by `run_compact_field` (wasm and the native addon) or by
-the JS `extractCompact(..., true)` fallback; `compact-parity.test.ts` checks they agree. The
-GPU group entry (`run_compact_groups`) has no field block, so the pool never packs such jobs
-across setup keys, and the worker runs any packed part that asks for it on its own. The native
-addon must be rebuilt to have it, else the sim-server lane uses the fallback. `engines/globalsim/field-stats.ts`
-tallies placings and skill activations; `compare.ts` keeps the two umas' own tallies in every layout
-and the whole field's in team mode. `v2/compare-details.tsx` shows them: in Compare, a card with each
-uma's Win / Podium / Top 5, exact placings and skill activation rates; in team mode, the three teams'
-win rates and each runner's share, each with a details view.
+**Field records and runner details.** A request with `fieldRecord: true` (stripped by the worker
+before preparing) makes each seed's compact record carry `field: [{finishOrder, skillActivations}]`
+per horse, built in Rust by `run_compact_field` (wasm and the native addon) or by the JS
+`extractCompact(..., true)` fallback. `compact-parity.test.ts` checks they agree. The GPU group entry
+(`run_compact_groups`) has no field block, so the pool never packs such jobs across setup keys, and
+the worker runs any packed part that asks for it on its own. The native addon must be rebuilt to have
+it, else the sim-server lane uses the fallback. `engines/globalsim/field-stats.ts` tallies placings
+and skill activations. Compare keeps the two umas' own tallies in every layout. Only compact Compare
+jobs ask for field records (`fieldRecords: true`, part of the setupKey), and they keep one tally per
+field runner in field order. The representative full runs, the skill chart and the optimizer never
+ask. Field records cover the first 20,000 samples (`FIELD_RECORD_SEED_LIMIT`), and later samples run
+ordinary jobs.
+Team mode keeps one tally per team runner across every lineup the team raced, sized to the real field.
+`v2/compare-details.tsx` shows Compare's two builds with Win / Podium / Top 5, exact placings and
+skill activation rates, then a by-style table and the other umas with win rate, average place and
+Details, and says which races and how many the numbers cover. It supplies `RunnerRow` and
+`RunnerDetails` to Team mode.
 
-**Full-field race stats card** (`results-pane.tsx` `GlobalSimStatsBlock`): ahead rates, ties (only when there are any), mean margin with its CI, full spurt rate, HP survival and rushing. Every compact record carries `hpEmptyPos`, the player's position on the first frame with no HP left, when HP ran out. `hp_empty_point` in `globalsim-wasm` builds it for the wasm, native and GPU lanes (all go through `compact_record`), and `hpEmptyPoint` in `metrics.ts` is its JS twin, which `compact-parity.test.ts` pins. The aggregate keeps a histogram of the whole metres still to run when HP ran out (`hpEmptyLeft1/2`), so the tile's "HP lasted to N m from the finish" (default 50, kept in localStorage `umalator_v2_hp_survival_m`) recounts with `hpSurvivalRate` without re-running. A record that says HP ran out but has no position (a native addon built before the field) is left out of that rate. In team mode, "With Uma 2 instead" sits at the bottom of Your team.
+**Full-field race stats card** (`results-pane.tsx` `GlobalSimStatsBlock`): ahead rates, ties (only when there are any), mean margin with its CI, full spurt rate, HP survival and rushing. Every compact record carries `hpEmptyPos`, the player's position on the first frame with no HP left, when HP ran out. `hp_empty_point` in `globalsim-wasm` builds it for the wasm, native and GPU lanes (all go through `compact_record`), and `hpEmptyPoint` in `metrics.ts` is its JS twin, which `compact-parity.test.ts` pins. The aggregate keeps a histogram of the whole metres still to run when HP ran out (`hpEmptyLeft1/2`), so the tile's "HP lasted to N m from the finish" (default 50, kept in localStorage `umalator_v2_hp_survival_m`) recounts with `hpSurvivalRate` without re-running. A record that says HP ran out but has no position (a native addon built before the field) is left out of that rate. Team mode reports its own standings and runner rows instead of this card.
 
 **Where a skill fires (Skill mode).** A compact record made with a `trackSkillId` also carries
 `activationSpans`: `[start, end]` in metres for each activation of that skill, in order (an instant or
@@ -538,10 +556,11 @@ horses can be saved to a Saved folder named after the race, or **Use as team** m
 field in gate order, switches Compare to the mob layout, and can load your horse into Uma 1, fix your
 gate and apply the race's course and conditions, which rebuilds the race's lineup. When the race is
 three trainers with three horses each (a Champions Meeting), `raceTeams` tags the horses by trainer
-(yours, then the other two in gate order), the field keeps those tags and Compare switches to the
-Team layout instead; with a random gate the runners are put in team order, since the grid rows are
-the teams then. A checkbox turns this off. Any race of up
-to 18 horses makes a field of its own size, and every horse can keep its gate.
+(yours, then the other two in gate order). The default "Make the three teams (Team mode, 3v3v3)"
+checkbox makes three Team mode teams, ticks them, sets 3 umas per team and 3 teams per race, switches
+to Team mode, and can load your horse into Uma 1 and apply the race's course and conditions. With it
+off, the other 8 become a field in gate order and Compare uses the mob layout. Any race of up to 18
+horses makes a field of its own size, and every horse can keep its gate.
 
 Field ids are checked with `isBuiltinField` (own keys of `mob-presets.json` only), never `id in
 mobPresets`, since a link or session could otherwise name `__proto__`. Tabs share the field list
@@ -552,19 +571,25 @@ through the `storage` event, so one tab's write doesn't drop a field another tab
 **Hash-based State Serialization:**
 - Copy Link button generates shareable URLs
 - Serializes: course, conditions, samples, mode, uma1, uma2, skill hints, and the field settings with
-  the runners of a custom field
-- Format: `v2/share-link-codec.ts`, a bit stream with a CRC-16, written as `u1` plus base64url. The last
-  character is always a letter or digit, because chat apps drop trailing punctuation from links
-- Example: `https://john-unowen.github.io/Yet-Another-Umalator-Fork/#u1...`
+  the runners of a custom field. Team links also carry the format, races per lineup and ticked teams
+- Format: `v2/share-link-codec.ts`, a bit stream with a CRC-16, written as `u1` plus base64url for
+  every mode except Team, and as `u2` plus base64url for Team links. The last character is always a
+  letter or digit, because chat apps drop trailing punctuation from links
+- Example: `https://john-unowen.github.io/Yet-Another-Umalator-Fork/#u1...` for other modes and
+  `#u2...` for Team
 - **Append-only**: links store positions in the codec's lists (strategies, aptitudes, layouts, modes,
   built-in fields), so new entries go at the end. Skill ids are stored as numbers, never as positions in
-  a data file. Any other format change needs a new version digit, with the `u1` reader kept
+  a data file. Any other format change needs a new version digit, with the `u1` reader kept and `u2`
+  added for Team
 - `serializeStateToHash` reads its own link back and compares it with the state. If the format can't hold
-  the state, it writes the older form, so a link never loses anything
+  the state, it writes gzip JSON (or plain base64 when CompressionStream is missing), so a link never
+  loses anything
 - Two older formats must stay readable: `H4sI...` (gzip JSON as base64, percent-encoded or not) and
   `~...` (base64 JSON, from browsers without CompressionStream)
-- Every format goes through the same validation in `deserializeStateFromHash`
-- Tests: `npm run test:share-link`, with links of all three formats pinned as literals
+- Every format goes through the same validation in `deserializeStateFromHash`. Old Compare Team-layout
+  links in all three formats open as three Team mode teams
+- Tests: `npm run test:share-link`, with links of all three formats pinned as literals, plus a u2
+  Team link
 
 **Preset Parameter:**
 - `?preset=X` parameter for quick race loading
@@ -1016,7 +1041,7 @@ The old v1 scheme (hand-edited `?v=YYYYMMDD[x]` version queries on `bundle.js`,
 
 `ci.yml` runs on push and pull request: the engine's own `cargo test`, the wasm-vs-native byte
 parity check on the PGO wasm build, the GlobalSim suites (compact-record parity and the full-spurt judge included),
-`test:optimizer`, and the career import, skill hints, team presets, share link, skill zone, lane plan, skill drift, mechanics, base-path,
+`test:optimizer`, and the career import, skill hints, team presets, league, league acceptance, share link, skill zone, lane plan, skill drift, mechanics, base-path,
 data sync and `uma-skill-tools` suites. It does not run `test:optimizer:slow` or `test:roster`.
 
 `sync-upstream-data.yml` runs daily and pulls the upstream game data. It pushes the result to the

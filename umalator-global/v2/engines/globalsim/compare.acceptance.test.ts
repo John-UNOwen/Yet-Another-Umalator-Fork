@@ -34,10 +34,13 @@ import { pathToFileURL } from 'url';
 
 import { HorseState, SkillSet } from '../../../../components/HorseDefTypes';
 import { GroundCondition, Weather, Season, Time } from '../../../../uma-skill-tools/RaceParameters';
-import { parseMobPresets } from './mobs';
+import { parseMobPresets, type MobPreset } from './mobs';
 import type { WorkerFactory, WorkerLike } from './pool';
 import { createGlobalsimWorkerCore, WasmApi } from './workerCore';
-import { runGlobalsimCompare, buildCompareJobs, GlobalsimCompareInput, GlobalsimCompareResults } from './compare';
+import {
+	runGlobalsimCompare, buildCompareJobs, buildCompareSamplingJobs, fieldRecordPlan, fieldRunnerOfHorse,
+	FIELD_RECORD_SEED_LIMIT, globalsimSeedList, GlobalsimCompareInput, GlobalsimCompareResults,
+} from './compare';
 import { runGlobalsimSkillChart } from './chart';
 import { browserWorkerFactory } from './simLink';
 import { pairMarginFromFull, FullRunData } from './metrics';
@@ -383,47 +386,6 @@ test('(h) own tallies: one per build, matching the placing histograms', async t 
 	t.ok(own2.activated['200011'] > 0 && own2.activated['200011'] <= own2.races, 'Uma 2 activates the skill it has');
 	t.equal(own1.activated['200011'], undefined, 'Uma 1 never activates a skill it lacks');
 	t.deepEqual([...gs.skills[1]].sort(), ['100011', '100031', '100051', '200011'], "Uma 2's skill list is its build");
-	t.equal(gs.team, undefined, 'no team block outside team mode');
-	t.end();
-});
-
-// ── (i) team layout (3v3v3): team ids in the requests, team wins counted ─────
-
-const ROW_TEAMS = [0, 0, 1, 1, 1, 2, 2, 2];
-
-test('(i) team layout: every runner carries its team, records carry the field', t => {
-	const h = horseWithSkills(['100011', '100031', '100051']);
-	const built = buildCompareJobs(compareInput(h, h, { fieldLayout: 'team', teams: ROW_TEAMS, fixedGate: 4 }), [BASE_SEED], 'compact');
-	t.equal(built.errors.length, 0, 'jobs build');
-	const req = built.jobs[0].request as any;
-	t.equal(req.fieldRecord, true, 'the request asks for field records');
-	const ids = req.horses.map((x: any) => x.teamId).sort();
-	t.deepEqual(ids, [1, 1, 1, 2, 2, 2, 3, 3, 3], 'three teams of three');
-	t.equal(req.horses[req.playerHorseIndex].teamId, 1, 'the tested uma is on team 1');
-	const slotOf = (built.jobs[0] as any).slotOf as number[];
-	t.deepEqual([...slotOf].sort(), [0, 1, 2, 3, 4, 5, 6, 7, 8], 'every slot appears once');
-	t.equal(slotOf[req.playerHorseIndex], 0, 'the player is slot 0');
-	t.ok(req.horses.every((x: any, hi: number) => hi === req.playerHorseIndex || x.teamId === ROW_TEAMS[slotOf[hi] - 1] + 1), "each runner's teamId is its slot's team");
-	const bad = buildCompareJobs(compareInput(h, h, { fieldLayout: 'team' }), [BASE_SEED], 'compact');
-	t.ok(bad.errors.length > 0, 'team layout without teams is refused');
-	t.end();
-});
-
-test('(j) team layout run: team wins and every runner tallied', async t => {
-	const h = horseWithSkills(['100011', '100031', '100051']);
-	const res = await compare(h, h, { fieldLayout: 'team', teams: ROW_TEAMS, sampleCount: 60 } as any);
-	const gs = res.globalsim;
-	t.ok(gs.team, 'team block present');
-	const [a, b] = gs.team!.tallies;
-	t.equal(a.races, gs.doneSeeds, "Uma 1's field tally counts every paired race");
-	t.equal(a.teamWins.reduce((x, y) => x + y, 0), a.races, 'exactly one team wins each race');
-	t.ok(a.runners.every(r => r.races === a.races && r.placing.reduce((x, y) => x + y, 0) === a.races), 'every runner has one place per race');
-	for (let k = 0; k < 9; k++) t.equal(a.runners.reduce((n, r) => n + r.placing[k], 0), a.races, `place ${k + 1} taken once per race`);
-	t.deepEqual(a.runners[0].placing, gs.own[0].placing, "slot 0 is Uma 1's own record");
-	t.deepEqual(a, b, 'identical builds: identical field tallies');
-	t.deepEqual(gs.team!.teamOfSlot, [0, ...ROW_TEAMS], 'team of each slot');
-	t.equal(gs.team!.runnerSkills.length, 8, 'skill lists for the 8 field runners');
-	t.ok(a.runners.slice(1).some(r => Object.keys(r.activated).length > 0), 'field runners activate skills');
 	t.end();
 });
 
@@ -459,5 +421,232 @@ test('(k) reused browser workers: two compares and a chart match fresh workers',
 	t.deepEqual(digit(warm1), digit(await compareFor(bridgeFactory(), hB)), 'first compare matches fresh workers');
 	t.deepEqual(digit(warm2), digit(await compareFor(bridgeFactory(), hA)), 'second compare matches fresh workers');
 	t.deepEqual(warmChart, await chartFor(bridgeFactory()), 'chart rows match fresh workers');
+	t.end();
+});
+
+// ── (i) field runner mapping from the built request, opt-in, and the seed cap ──
+
+/** Field runners with distinct speeds, so a horse's runner is readable from the request. */
+function distinctPreset(size: number): MobPreset {
+	return {
+		name: `distinct-${size}`,
+		runners: Array.from({ length: size - 1 }, (_, i) => ({
+			...JSON.parse(JSON.stringify(mobPreset.runners[i % mobPreset.runners.length])),
+			speed: 1000 + i,
+			skills: [],
+		})),
+	};
+}
+
+test('(i) fieldRunnerOfHorse reads the built request order at sizes 2, 9 and 18, both layouts, several gates', t => {
+	const uma1 = baseHorse().set('speed', 900);
+	const uma2 = baseHorse().set('speed', 910);
+	for (const size of [2, 9, 18]) {
+		const preset = distinctPreset(size);
+		const gates = size === 2 ? [0, 1] : [0, 1, Math.floor(size / 2), size - 1];
+		for (const layout of ['mob', 'h2h'] as const) {
+			for (const gate of gates) {
+				const input = compareInput(uma1, uma2, {
+					mobPreset: preset, fieldLayout: layout, fixedGate: gate, fieldRecords: true,
+				});
+				const { jobs, errors } = buildCompareJobs(input, [101], 'compact');
+				t.equal(errors.length, 0, `${layout} size ${size} gate ${gate}: no build errors`);
+				for (const job of jobs) {
+					const req = job.request as any;
+					const variant = job.id.startsWith('0|') ? 0 : 1;
+					const map = fieldRunnerOfHorse({ ...req, secondPlayerIndex: job.secondPlayerIndex });
+					const label = `${layout} size ${size} gate ${gate} v${variant}`;
+					t.equal(map.length, size, `${label}: one map entry per horse`);
+					t.equal(map[req.playerHorseIndex], -1, `${label}: primary player is not a field runner`);
+					if (layout === 'h2h') t.equal(map[job.secondPlayerIndex!], -1, `${label}: second player is not a field runner`);
+					else t.equal(map.filter((x) => x === -1).length, 1, `${label}: mob layout has one player`);
+					const expected = layout === 'mob' ? size - 1 : size - 2;
+					t.deepEqual(map.filter((x) => x >= 0), Array.from({ length: expected }, (_, i) => i), `${label}: field runners in preset order`);
+					if (layout === 'h2h') t.ok(!map.includes(size - 2), `${label}: last field runner sits out`);
+					for (let h = 0; h < req.horses.length; h++) {
+						if (map[h] >= 0) t.equal(req.horses[h].speed, 1000 + map[h], `${label}: horse ${h} is runner ${map[h] + 1}`);
+					}
+					t.equal(req.horses[req.playerHorseIndex].speed, variant === 0 ? 900 : 910, `${label}: primary is the tested uma`);
+					if (layout === 'h2h') {
+						t.equal(req.horses[job.secondPlayerIndex!].speed, variant === 0 ? 910 : 900, `${label}: second player is the other build`);
+					}
+					t.equal(req.fieldRecord, true, `${label}: compact opt-in reaches the request`);
+				}
+			}
+		}
+	}
+	t.end();
+});
+
+test('(i2) field records are an explicit compact opt-in and part of the setupKey', t => {
+	const input = compareInput(baseHorse(), baseHorse(), { fixedGate: 3 });
+	const seeds = [111, 222];
+	for (const layout of ['mob', 'h2h'] as const) {
+		const plainCompact = buildCompareJobs({ ...input, fieldLayout: layout }, seeds, 'compact');
+		const fieldCompact = buildCompareJobs({ ...input, fieldLayout: layout, fieldRecords: true }, seeds, 'compact');
+		const plainFull = buildCompareJobs({ ...input, fieldLayout: layout }, seeds, 'full');
+		const fieldFull = buildCompareJobs({ ...input, fieldLayout: layout, fieldRecords: true }, seeds, 'full');
+		t.equal(fieldCompact.errors.length, 0, `${layout}: field build has no errors`);
+		t.ok(plainCompact.jobs.every((j) => !('fieldRecord' in (j.request as any))), `${layout}: default compact asks no field records`);
+		t.ok(fieldCompact.jobs.every((j) => (j.request as any).fieldRecord === true), `${layout}: opt-in compact asks for field records`);
+		t.ok(fieldCompact.jobs.every((j) => j.setupKey.includes('|field')), `${layout}: field setupKey carries the flag`);
+		t.ok(plainCompact.jobs.every((j) => !j.setupKey.includes('|field')), `${layout}: plain setupKey has no field flag`);
+		const plainKeys = new Set(plainCompact.jobs.map((j) => j.setupKey));
+		t.ok(fieldCompact.jobs.every((j) => !plainKeys.has(j.setupKey)), `${layout}: no setupKey is shared between field and plain jobs`);
+		t.ok(plainFull.jobs.every((j) => !('fieldRecord' in (j.request as any))), `${layout}: full asks no field records`);
+		t.ok(fieldFull.jobs.every((j) => !('fieldRecord' in (j.request as any))), `${layout}: full ignores the opt-in`);
+		t.deepEqual(fieldFull.jobs.map((j) => j.setupKey), plainFull.jobs.map((j) => j.setupKey), `${layout}: full keys are unchanged`);
+	}
+	t.end();
+});
+
+test('(i3) fieldRecordPlan caps at 20,000 seeds and buildCompareSamplingJobs splits by seed position', t => {
+	t.deepEqual(fieldRecordPlan({ fieldRecords: false }, 25000), { count: 0, limit: null }, 'no opt-in: no field seeds');
+	t.deepEqual(fieldRecordPlan({ fieldRecords: true }, 25000),
+		{ count: FIELD_RECORD_SEED_LIMIT, limit: FIELD_RECORD_SEED_LIMIT }, 'over the cap nothing beyond the constant asks for field records');
+	t.deepEqual(fieldRecordPlan({ fieldRecords: true }, 12000), { count: 12000, limit: null }, 'below the cap nothing is cut');
+
+	const seeds = globalsimSeedList(BASE_SEED, 5);
+	const input = compareInput(baseHorse(), baseHorse(), { fixedGate: 3 });
+	const built = buildCompareSamplingJobs(input, seeds, 2);
+	t.equal(built.errors.length, 0, 'split build has no errors');
+	const fieldJobs = built.jobs.filter((j) => (j.request as any).fieldRecord === true);
+	const plainJobs = built.jobs.filter((j) => !(j.request as any).fieldRecord);
+	t.ok(fieldJobs.length > 0 && plainJobs.length > 0, 'both kinds of job are built');
+	t.ok(fieldJobs.every((j) => j.seeds.every((s) => seeds.slice(0, 2).includes(s))), 'field jobs carry only the leading seeds by list position');
+	t.ok(plainJobs.every((j) => j.seeds.every((s) => seeds.slice(2).includes(s))), 'plain jobs carry the rest');
+	t.equal(new Set(built.jobs.map((j) => j.id)).size, built.jobs.length, 'job ids stay unique across the split');
+	for (const variant of [0, 1]) {
+		const all = built.jobs.filter((j) => j.id.startsWith(`${variant}|`)).flatMap((j) => j.seeds);
+		t.deepEqual(all.slice().sort((a, b) => a - b), seeds.slice().sort((a, b) => a - b), `variant ${variant} covers every seed once`);
+	}
+	t.end();
+});
+
+// ── (j) field tallies in the real engine ────────────────────────────────────
+
+test('(j) mob layout field tallies: both races counted per runner, sums agree with own', async t => {
+	t.timeoutAfter(300000);
+	const plain = horseWithSkills(['100011', '100031', '100051']);
+	const boosted = horseWithSkills(['100011', '100031', '100051', '200011']);
+	const res = await compare(plain, boosted, { sampleCount: 40, fieldRecords: true });
+	const gs = res.globalsim;
+	t.equal(gs.field.length, 8, 'one tally per field runner');
+	t.equal(gs.fieldSeeds, gs.doneSeeds, 'every paired seed counted its field');
+	t.equal(gs.fieldSeedLimit, null, 'no seed cap on this run');
+	for (let i = 0; i < gs.field.length; i++) {
+		const tally = gs.field[i];
+		t.equal(tally.races, 2 * gs.doneSeeds, `runner ${i + 1}: two races per paired seed`);
+		t.equal(tally.placing.reduce((a, b) => a + b, 0), tally.races, `runner ${i + 1}: placings sum to its races`);
+		t.ok(Object.values(tally.activated).some((n) => n > 0), `runner ${i + 1}: skills were recorded`);
+	}
+	for (let k = 0; k < 9; k++) {
+		const total = gs.own[0].placing[k] + gs.own[1].placing[k] + gs.field.reduce((n, tally) => n + tally.placing[k], 0);
+		t.equal(total, 2 * gs.doneSeeds, `place ${k + 1}: tested umas and field runners fill both races`);
+	}
+	const withoutField = await compare(plain, boosted, { sampleCount: 40 });
+	t.deepEqual(withoutField.results, res.results, 'margins identical with field records on and off');
+	t.deepEqual(withoutField.globalsim.own, gs.own, 'own tallies identical with field records on and off');
+	t.equal(withoutField.globalsim.field.length, 0, 'no opt-in leaves the field empty');
+	t.equal(withoutField.globalsim.fieldSeeds, 0, 'no opt-in counts no field seeds');
+	t.equal(withoutField.globalsim.fieldSeedLimit, null, 'no opt-in has no seed cap');
+	t.end();
+});
+
+test('(j2) field tallies are snapshots in progress paints, skip failed pairs, and survive Stop', async t => {
+	t.timeoutAfter(120000);
+	const h = horseWithSkills(['100011', '100031']);
+	const size = 9;
+	const seeds = globalsimSeedList(BASE_SEED, 8);
+	const fieldFactory = (failSeed: number | null, delayMs: number): WorkerFactory => () => {
+		const msgCbs: ((e: { data: any }) => void)[] = [];
+		const byKey = new Map<string, { request: any; secondPlayerIndex?: number }>();
+		return {
+			postMessage: (m: any) => {
+				if (m.type === 'skillData') return;
+				if (m.type === 'prepare') {
+					byKey.set(m.setupKey, { request: m.request, secondPlayerIndex: m.secondPlayerIndex });
+					queueMicrotask(() => { for (const cb of msgCbs) cb({ data: { type: 'prepared', id: m.id, ok: true } }); });
+					return;
+				}
+				if (m.type !== 'run') return;
+				const prep = byKey.get(m.setupKey);
+				const pi = prep?.request?.playerHorseIndex as number;
+				const variant = String(m.jobId).startsWith('1|') ? 1 : 0;
+				const records = (m.seeds as number[]).map((seed: number) => {
+					if (variant === 1 && seed === failSeed) return { seed, error: 'scripted failure' };
+					const order = Array.from({ length: size }, (_, horse) => (horse + (seed >>> 0) + variant * 3) % size);
+					return {
+						seed,
+						finishTimeRaw: 100 + order[pi] * 0.1 + variant * 0.05,
+						finishOrder: order[pi],
+						hpEmptyOnRace: false,
+						tail: null,
+						field: order.map((finishOrder, horse) => ({
+							finishOrder,
+							skillActivations: horse === pi ? {} : { fieldSkill: 1 },
+						})),
+					};
+				});
+				// Different job ids from the two variants land together so a seed pairs.
+				setTimeout(() => { for (const cb of msgCbs) cb({ data: { type: 'chunk', jobId: m.jobId, mode: m.mode, ok: true, records } }); }, delayMs);
+			},
+			addEventListener: (type: string, cb: any) => { if (type === 'message') msgCbs.push(cb); },
+			terminate: () => { /* scripted: nothing to tear down */ },
+		};
+	};
+
+	const partials: GlobalsimCompareResults[] = [];
+	const firstFieldRefs: any[] = [];
+	const failed = seeds[2];
+	const res = await runGlobalsimCompare(compareInput(h, h, {
+		skillData: { __fixture_table__: {} }, workerFactory: fieldFactory(failed, 120), sampleCount: seeds.length,
+		threads: 1, fieldRecords: true, chunkSize: 2,
+		onProgress: (p) => {
+			partials.push(p);
+			if (firstFieldRefs.length === 0 && p.globalsim.field.length > 0) {
+				firstFieldRefs.push(JSON.stringify(p.globalsim.field));
+				firstFieldRefs.push(p.globalsim.field);
+				firstFieldRefs.push(p.globalsim.field[0]);
+			}
+		},
+	}));
+	const gs = res.globalsim;
+	t.equal(gs.doneSeeds, seeds.length - 1, 'the failed pair is left out');
+	t.equal(gs.fieldSeeds, gs.doneSeeds, 'field counts only paired seeds');
+	for (const tally of gs.field) {
+		t.equal(tally.races, 2 * gs.doneSeeds, 'both races of every paired seed counted');
+		t.equal(tally.activated.fieldSkill, tally.races, 'field skill activation counted in every race');
+	}
+	t.ok(partials.length >= 2, `progress streamed ${partials.length} paints`);
+	const first = partials[0];
+	t.ok(first.globalsim.field.length === 8, 'early paint already carries the field tallies');
+	t.equal(JSON.stringify(firstFieldRefs[1]), firstFieldRefs[0], 'an earlier field snapshot does not change after later paints');
+	t.equal(JSON.stringify(firstFieldRefs[2]), JSON.stringify(JSON.parse(firstFieldRefs[0])[0]), 'earlier runner tally is a snapshot too');
+	t.notEqual(gs.field, first.globalsim.field, 'the final result has its own field array');
+
+	// Stop midway: the last streamed paint keeps what was counted.
+	const controller = new AbortController();
+	const stopped: GlobalsimCompareResults[] = [];
+	let aborted = false;
+	try {
+		await runGlobalsimCompare(compareInput(h, h, {
+			skillData: { __fixture_table__: {} }, workerFactory: fieldFactory(null, 15), sampleCount: 40,
+			threads: 1, fieldRecords: true, chunkSize: 2, signal: controller.signal,
+			onProgress: (p) => {
+				stopped.push(p);
+				if (!aborted && p.results.length >= 2) { aborted = true; controller.abort(); }
+			},
+		}));
+		t.fail('the stopped run should reject');
+	} catch (e) {
+		t.equal((e as any)?.name, 'AbortError', 'Stop rejects with AbortError');
+	}
+	const last = stopped[stopped.length - 1];
+	t.ok(last && last.results.length > 0 && last.results.length < 40, `Stop keeps a partial result (${last?.results.length} seeds)`);
+	t.equal(last.globalsim.fieldSeeds, last.globalsim.doneSeeds, 'partial field seeds match its paired seeds');
+	for (const tally of last.globalsim.field) {
+		t.equal(tally.races, 2 * last.globalsim.doneSeeds, 'partial runner races match the partial paired seeds');
+	}
 	t.end();
 });

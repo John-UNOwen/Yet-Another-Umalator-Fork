@@ -41,7 +41,7 @@ export interface UmasTabProps {
 	onStateChange: (next: UmasTabState) => void;
 	onLoadToUma1: (state: UmaState) => void;
 	onLoadToUma2: (state: UmaState) => void;
-	currentMode: 'compare' | 'skill' | 'optimizer';
+	currentMode: 'compare' | 'skill' | 'optimizer' | 'team';
 	course: RosterCourse;
 	/** Pick mode (the Team editor): one button per card with this label, calling onLoadToUma1. */
 	pickLabel?: string;

@@ -11,8 +11,8 @@ import { h, Fragment, ComponentChildren } from 'preact';
 import { useMemo, useState } from 'preact/hooks';
 import { Clock, Zap, Heart, Shield, Swords, Flag, TrendingUp } from 'lucide-react';
 import { skillDisplayName } from './skill-name';
-import { CompareRoster, RunnerDetailsCard, TeamResults } from './compare-details';
-import type { RunnerTally, FieldTally } from './engines/globalsim/field-stats';
+import { CompareRoster, RunnerDetailsCard } from './compare-details';
+import type { RunnerTally } from './engines/globalsim/field-stats';
 import { hpSurvivalRate } from './engines/globalsim/metrics';
 
 // ============================================
@@ -112,7 +112,7 @@ export interface CompareResults {
 export interface GlobalSimStats {
 	engineLine: string;
 	/** Compare field layout that produced this run (older partials may omit it). */
-	fieldLayout?: 'team' | 'mob' | 'h2h';
+	fieldLayout?: 'mob' | 'h2h';
 	ci95: [number, number];
 	winRateUma1: number; winRateUma2: number; tieRate: number;
 	placing1: number[]; placing2: number[];
@@ -132,7 +132,6 @@ export interface GlobalSimStats {
 	doneSeeds: number;
 	own?: [RunnerTally, RunnerTally];
 	skills?: [string[], string[]];
-	team?: { tallies: [FieldTally, FieldTally]; teamOfSlot: number[]; runnerSkills: string[][] };
 }
 
 // ============================================
@@ -505,9 +504,7 @@ function GlobalSimStatsBlock({ gs, isRunning }: { gs: GlobalSimStats; isRunning:
 	const racers = gs.placing1.length;
 	const layoutNote = gs.fieldLayout === 'h2h'
 		? `Head-to-head: both umas in every race + ${racers - 2} mob${racers === 3 ? '' : 's'}, mirrored gate pairs; margin = averaged finish difference.`
-		: gs.fieldLayout === 'team'
-			? 'Team (3v3v3): each uma races its own race with the same teammates and rivals; margin = full-field finish difference.'
-			: `${racers}-racer field; margin = full-field finish difference.`;
+		: `${racers}-racer field; margin = full-field finish difference.`;
 	return (
 		<div className="v2-gs-card">
 			<div className="v2-gs-card-header">
@@ -665,11 +662,9 @@ export function V2ResultsPane({ results, isRunning, progress, onRunSimulation, d
 			{/* GlobalSim full-field stats (engine extension; absent for v1/v2) */}
 			{results.globalsim && <GlobalSimStatsBlock gs={results.globalsim} isRunning={isRunning} />}
 
-			{/* Team mode: the three teams; otherwise the two builds' places and skills */}
+			{/* The two builds' places and skills */}
 			{results.globalsim?.own && results.globalsim.skills && (
-				results.globalsim.team
-					? <TeamResults tallies={results.globalsim as any} roster={roster ?? null} />
-					: <RunnerDetailsCard tallies={results.globalsim as any} roster={roster ?? null} />
+				<RunnerDetailsCard tallies={results.globalsim as any} roster={roster ?? null} />
 			)}
 
 			{/* Run selector */}

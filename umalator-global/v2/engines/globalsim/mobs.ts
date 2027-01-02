@@ -24,6 +24,9 @@ export interface MobRunnerSpec {
 	strategyAptitude: string;
 	mood: number;
 	skills: { skillId: string; level: number; isUnique: boolean }[];
+	/** Fan and career-win scaling inputs converted from an uma, else 0. */
+	fans?: number;
+	careerWins?: number;
 }
 
 export interface MobPreset {
@@ -114,14 +117,22 @@ export function deriveGatePair(seed: number, fieldSize: number = FIELD_SIZE): [n
 function placeMobs(preset: MobPreset, playerGates: number[], mobCount: number): GlobalSimRunner[] {
 	const openGates = [];
 	for (let g = 0; g < fieldSizeOf(preset); g++) if (!playerGates.includes(g)) openGates.push(g);
-	return preset.runners.slice(0, mobCount).map((r, i) => ({
-		speed: r.speed, stamina: r.stamina, power: r.power, guts: r.guts, wisdom: r.wisdom,
-		strategy: r.strategy,
-		distanceAptitude: r.distanceAptitude, surfaceAptitude: r.surfaceAptitude, strategyAptitude: r.strategyAptitude,
-		mood: r.mood,
-		gateIndex: openGates[i],
-		skills: r.skills,
-	}));
+	return preset.runners.slice(0, mobCount).map((r, i) => {
+		const runner: GlobalSimRunner = {
+			speed: r.speed, stamina: r.stamina, power: r.power, guts: r.guts, wisdom: r.wisdom,
+			strategy: r.strategy,
+			distanceAptitude: r.distanceAptitude, surfaceAptitude: r.surfaceAptitude, strategyAptitude: r.strategyAptitude,
+			mood: r.mood,
+			gateIndex: openGates[i],
+			skills: r.skills,
+			fans: r.fans ?? 0,
+			careerWins: r.careerWins ?? 0,
+		};
+		// Built-in fields never carried these, and their absence is still 0 in the engine.
+		if (r.fans === undefined) delete (runner as Partial<GlobalSimRunner>).fans;
+		if (r.careerWins === undefined) delete (runner as Partial<GlobalSimRunner>).careerWins;
+		return runner;
+	});
 }
 
 /**

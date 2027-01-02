@@ -11,7 +11,7 @@
 import test from 'tape';
 import mobPresets from './engines/globalsim/mob-presets.json';
 import { buildMobField, buildH2hMobField, FIELD_SIZE, MobPreset } from './engines/globalsim/mobs';
-import { MEASURED_SKILL_LEVEL } from './engines/globalsim/adapter';
+import { CAREER_FANS, CAREER_WINS, MEASURED_SKILL_LEVEL } from './engines/globalsim/adapter';
 import { parseRaceImport, hakurakuShareId, raceTeams } from './race-import';
 import {
 	TEAM_SIZE, parseTeamData, loadTeamPresets, saveTeamPresets, teamToMobPreset, mobRunnerToUma,
@@ -196,6 +196,15 @@ test('teamToMobPreset maps runners like the tested uma', (t) => {
 	const limited = teamToMobPreset(team, known);
 	t.equal(limited.dropped, 1, 'Helios\'s unique is not in the engine table here');
 	t.ok(limited.preset.runners.every((r) => r.skills.every((s) => s.skillId === '200331')));
+	t.end();
+});
+
+test('a converted field keeps fan and career win scaling', (t) => {
+	const conv = teamToMobPreset({ name: 'Race', runners: runners() });
+	const { mobs, errors } = buildMobField(conv.preset, 0, { fixedGate: 0 });
+	t.same(errors, []);
+	t.equal(mobs.length, TEAM_SIZE);
+	t.ok(mobs.every((m) => m.fans === CAREER_FANS && m.careerWins === CAREER_WINS));
 	t.end();
 });
 

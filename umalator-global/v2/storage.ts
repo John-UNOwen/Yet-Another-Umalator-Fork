@@ -15,6 +15,10 @@ import skilldata from '../skill_data.json'; // Use Global version
 import courseData from '../course_data.json';
 import { tryParseImportText } from '../../components/gameExportParser';
 import { MAX_FIELD_SIZE } from './engines/globalsim/mobs';
+import {
+	MAX_RUNNERS_PER_TEAM, MIN_RUNNERS_PER_TEAM, MIN_TEAMS_PER_RACE, MAX_TEAMS_PER_RACE, MAX_TICKED_TEAMS,
+	RACES_PER_LINEUP_MAX, RACES_PER_LINEUP_MIN,
+} from './engines/globalsim/league';
 import { encodeShareText, decodeShareText, isShareText } from './share-link-codec';
 
 // LocalStorage keys
@@ -489,6 +493,23 @@ export async function pasteHorseFromClipboard(): Promise<UmaState | null> {
 // SESSION STATE PERSISTENCE
 // ============================================
 
+/** Team mode format and race count, shared by sessions and links. */
+export interface TeamModeFormat {
+	runnersPerTeam: number;
+	teamsPerRace: number;
+	racesPerLineup: number;
+}
+
+/** Team mode state a saved session carries: the format and the ticked team ids. */
+export interface TeamSessionSettings extends TeamModeFormat {
+	ticked: string[];
+}
+
+/** Team mode state a share link carries: the format and the ticked teams themselves. */
+export interface TeamLinkSettings extends TeamModeFormat {
+	teams: { name: string; runners: UmaState[] }[];
+}
+
 /**
  * Full session state that gets auto-saved
  */
@@ -502,12 +523,14 @@ export interface SessionState {
 	time: number;
 	// Simulation settings
 	samples: number;
-	mode: 'compare' | 'skill' | 'optimizer';
+	mode: 'compare' | 'skill' | 'optimizer' | 'team';
 	// Uma states
 	uma1: UmaState;
 	uma2: UmaState;
 	// The race seed and the GlobalSim field, so a reload repeats the same races
 	field?: FieldSettings;
+	/** Team mode format, races per lineup and ticked teams. */
+	team?: TeamSessionSettings;
 }
 
 /** The settings beside the builds that decide which races run. */
@@ -536,6 +559,65 @@ export function parseFieldSettings(json: unknown): FieldSettings {
 	if (typeof j.preset === 'string' && j.preset.length <= 64) out.preset = j.preset;
 	if (j.team && typeof j.team === 'object' && Array.isArray((j.team as any).runners)) out.team = j.team as FieldSettings['team'];
 	return out;
+}
+
+/** The Team format fields, or null when any is missing or out of range. */
+export function parseTeamModeFormat(json: unknown): TeamModeFormat | null {
+	if (!json || typeof json !== 'object') return null;
+	const j = json as Record<string, unknown>;
+	const runnersPerTeam = j.runnersPerTeam;
+	const teamsPerRace = j.teamsPerRace;
+	const racesPerLineup = j.racesPerLineup;
+	if (typeof runnersPerTeam !== 'number' || !Number.isInteger(runnersPerTeam)
+		|| runnersPerTeam < MIN_RUNNERS_PER_TEAM || runnersPerTeam > MAX_RUNNERS_PER_TEAM) return null;
+	if (typeof teamsPerRace !== 'number' || !Number.isInteger(teamsPerRace)
+		|| teamsPerRace < MIN_TEAMS_PER_RACE || teamsPerRace > MAX_TEAMS_PER_RACE
+		|| runnersPerTeam * teamsPerRace > MAX_FIELD_SIZE) return null;
+	if (typeof racesPerLineup !== 'number' || !Number.isInteger(racesPerLineup)
+		|| racesPerLineup < RACES_PER_LINEUP_MIN || racesPerLineup > RACES_PER_LINEUP_MAX) return null;
+	return { runnersPerTeam, teamsPerRace, racesPerLineup };
+}
+
+/** A session's Team settings: invalid values fall back to none, bad ticked ids are dropped. */
+export function parseTeamSession(json: unknown): TeamSessionSettings | undefined {
+	const format = parseTeamModeFormat(json);
+	if (!format) return undefined;
+	const raw = (json as Record<string, unknown>).ticked;
+	const ticked: string[] = [];
+	if (Array.isArray(raw)) {
+		for (const id of raw) {
+			if (ticked.length >= MAX_TICKED_TEAMS) break;
+			if (typeof id === 'string' && /^[a-z0-9]{1,32}$/.test(id) && !ticked.includes(id)) ticked.push(id);
+		}
+	}
+	return { ...format, ticked };
+}
+
+function cleanTeamLinkName(name: unknown): string {
+	const s = typeof name === 'string' ? name.trim().slice(0, 60) : '';
+	return s || 'Team';
+}
+
+/** A Team link's ticked teams: 0 to 18 valid teams of 1 to 9 valid runners, else null. */
+export function parseTeamLinkSettings(json: unknown): TeamLinkSettings | null {
+	const format = parseTeamModeFormat(json);
+	if (!format) return null;
+	const rawTeams = (json as Record<string, unknown>).teams;
+	if (!Array.isArray(rawTeams) || rawTeams.length > MAX_TICKED_TEAMS) return null;
+	const teams: { name: string; runners: UmaState[] }[] = [];
+	for (const entry of rawTeams) {
+		if (!entry || typeof entry !== 'object') return null;
+		const raw = (entry as Record<string, unknown>).runners;
+		if (!Array.isArray(raw) || raw.length < MIN_RUNNERS_PER_TEAM || raw.length > MAX_RUNNERS_PER_TEAM) return null;
+		const runners: UmaState[] = [];
+		for (const r of raw) {
+			const uma = validateAndParseUmaJson(r);
+			if (!uma) return null;
+			runners.push(uma);
+		}
+		teams.push({ name: cleanTeamLinkName((entry as Record<string, unknown>).name), runners });
+	}
+	return { ...format, teams };
 }
 
 /** A race condition read from a session or a link: the value when it is a
@@ -588,11 +670,12 @@ export function loadSession(): SessionState | null {
 			season: seasonOf(json.season),
 			time: timeOf(json.time),
 			samples: typeof json.samples === 'number' ? Math.max(1, Math.min(MAX_SAMPLES, json.samples)) : 500,
-			// All three modes come back as saved (Optimizer used to load as Compare).
-			mode: json.mode === 'skill' || json.mode === 'optimizer' ? json.mode : 'compare',
+			// All four modes come back as saved (Optimizer used to load as Compare).
+			mode: json.mode === 'skill' || json.mode === 'optimizer' || json.mode === 'team' ? json.mode : 'compare',
 			uma1: validateAndParseUmaJson(json.uma1) || defaultUmaState,
 			uma2: validateAndParseUmaJson(json.uma2) || defaultUmaState,
 			field: parseFieldSettings(json.field),
+			team: parseTeamSession(json.team),
 		};
 	} catch (e) {
 		console.error('Failed to load session:', e);
@@ -708,8 +791,10 @@ export interface ShareableState {
 	skillHints?: Record<string, number>;  // skill id → hint level; only non-zero saved. Optional for backward compat with older links.
 	// Optional so older links still load: the mode and the settings that decide
 	// which races run, so the receiver measures the same experiment.
-	mode?: 'compare' | 'skill' | 'optimizer';
+	mode?: 'compare' | 'skill' | 'optimizer' | 'team';
 	field?: FieldSettings;
+	/** Team mode links carry the format, races per lineup and the ticked teams. */
+	team?: TeamLinkSettings;
 }
 
 // Links are written in the share-link-codec.ts format. Older links, and states
@@ -794,6 +879,10 @@ export async function deserializeStateFromHash(hash: string): Promise<ShareableS
 		const uma2 = validateAndParseUmaJson(parsed.uma2);
 		if (!uma1 || !uma2) return null;
 
+		const mode = parsed.mode === 'compare' || parsed.mode === 'skill' || parsed.mode === 'optimizer' || parsed.mode === 'team' ? parsed.mode : undefined;
+		const team = mode === 'team' ? parseTeamLinkSettings(parsed.team) : undefined;
+		if (mode === 'team' && !team) return null;
+
 		return {
 			courseId: knownCourseId(parsed.courseId),
 			ground: groundOf(parsed.ground),
@@ -806,8 +895,9 @@ export async function deserializeStateFromHash(hash: string): Promise<ShareableS
 			uma1,
 			uma2,
 			skillHints: (parsed.skillHints && typeof parsed.skillHints === 'object') ? parsed.skillHints : {},
-			mode: parsed.mode === 'compare' || parsed.mode === 'skill' || parsed.mode === 'optimizer' ? parsed.mode : undefined,
+			mode,
 			field: parseFieldSettings(parsed.field),
+			...(team ? { team } : {}),
 		};
 	} catch (e) {
 		console.error('Failed to deserialize state from hash:', e);

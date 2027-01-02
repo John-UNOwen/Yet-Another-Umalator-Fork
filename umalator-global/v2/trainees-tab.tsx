@@ -402,7 +402,7 @@ type ViewMode = 'sections' | 'drilldown';
 interface TraineesTabProps {
 	onLoadToUma1: (state: UmaState) => void;
 	onLoadToUma2: (state: UmaState) => void;
-	currentMode: 'compare' | 'skill' | 'optimizer';
+	currentMode: 'compare' | 'skill' | 'optimizer' | 'team';
 	currentUma1: UmaState;
 	currentUma2: UmaState;
 	/** Pick mode (the Team editor): each card offers one button with this label,

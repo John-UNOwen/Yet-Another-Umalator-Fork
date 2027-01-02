@@ -8,10 +8,9 @@
 
 import { h, Fragment } from 'preact';
 import { CustomSelect, Tooltip, Button } from './components';
-import { Users, Trophy } from 'lucide-react';
+import { Users } from 'lucide-react';
 import { BASE_PATH } from '../../components/base-path';
 import { GroundCondition } from '../../uma-skill-tools/RaceParameters';
-import { FIELD_SIZE } from './engines/globalsim/mobs';
 
 // Ground condition options for CustomSelect
 const GROUND_OPTIONS = [
@@ -44,11 +43,11 @@ interface CompactConditionsProps {
 		presets: { value: string; label: string }[];
 		/** Racers in the selected field, the tested uma included. */
 		fieldSize: number;
-		/** Opens the team editor (make, edit and delete fields). */
+		/** Opens the field editor (make, edit and delete fields). */
 		onConfigureTeam?: () => void;
-		/** Opens the team league (every 3-team combination raced 3v3v3). */
-		onTeamLeague?: () => void;
-		/** Compare field layout (team 3v3v3, mob field or head-to-head); shown only in Compare mode. */
+		/** Team mode does not use the field controls, so they are hidden there. */
+		hidden?: boolean;
+		/** Compare field layout (mob field or head-to-head), shown only in Compare mode. */
 		layout?: FieldLayout;
 		setLayout?: (v: FieldLayout) => void;
 		showLayout?: boolean;
@@ -60,19 +59,13 @@ interface CompactConditionsProps {
 	};
 }
 
-/** Compare's field layouts: 3 teams of 3, each build alone against the field, or both builds in one race. */
-export type FieldLayout = 'team' | 'mob' | 'h2h';
+/** Compare's field layouts: each build alone against the field, or both builds in one race. */
+export type FieldLayout = 'mob' | 'h2h';
 
 export const LAYOUT_OPTIONS: { value: FieldLayout; label: string; title: string }[] = [
-	{ value: 'team', label: 'Team', title: '3 teams of 3: you and 2 teammates against 2 rival teams' },
 	{ value: 'mob', label: 'Mob field', title: 'Each build races alone against the field' },
 	{ value: 'h2h', label: 'Head-to-head', title: 'Both umas in one race with the field, so they can block and debuff each other' },
 ];
-
-/** Why a layout can't race a field of this many racers, or null. */
-export function layoutProblem(layout: FieldLayout, fieldSize: number): string | null {
-	return layout === 'team' && fieldSize !== FIELD_SIZE ? `Team races 3 teams of 3, so it needs a field of ${FIELD_SIZE} racers` : null;
-}
 
 const gateOptions = (fieldSize: number) => [
 	{ value: 'auto', label: 'Gate: Auto (per seed)' },
@@ -171,6 +164,7 @@ export function GlobalsimFieldControls({
 }: {
 	globalsimField: CompactConditionsProps['globalsimField'];
 }) {
+	if (globalsimField.hidden) return null;
 	return (
 		<div class="v2-globalsim-field">
 			{globalsimField.onConfigureTeam && (
@@ -183,19 +177,6 @@ export function GlobalsimFieldControls({
 						icon={<Users size={15} />}
 					>
 						Edit field
-					</Button>
-				</Tooltip>
-			)}
-			{globalsimField.onTeamLeague && (
-				<Tooltip content="Race many teams of 3 against each other and rank them" position="bottom">
-					<Button
-						variant="secondary"
-						size="sm"
-						className="v2-field-team-btn"
-						onClick={globalsimField.onTeamLeague}
-						icon={<Trophy size={15} />}
-					>
-						Team league
 					</Button>
 				</Tooltip>
 			)}
@@ -217,8 +198,7 @@ export function GlobalsimFieldControls({
 						<button
 							type="button"
 							key={o.value}
-							title={layoutProblem(o.value, globalsimField.fieldSize) ?? o.title}
-							disabled={layoutProblem(o.value, globalsimField.fieldSize) !== null}
+							title={o.title}
 							class={globalsimField.layout === o.value ? 'active' : ''}
 							onClick={() => globalsimField.setLayout!(o.value)}
 						>

@@ -28,7 +28,7 @@ import { GroundCondition, Weather, Season, Time } from '../../../../uma-skill-to
 import { parseMobPresets, buildH2hMobField, FIELD_SIZE } from './mobs';
 import type { WorkerFactory, WorkerLike } from './pool';
 import { createGlobalsimWorkerCore, WasmApi } from './workerCore';
-import { runGlobalsimCompare, buildCompareJobs, mergeH2hField, GlobalsimCompareInput, GlobalsimCompareResults } from './compare';
+import { runGlobalsimCompare, buildCompareJobs, mergeH2hField, globalsimSeedList, GlobalsimCompareInput, GlobalsimCompareResults } from './compare';
 import { newAggregate, addPairH2H, summarizeAggregate, SeedCompactRecord } from './metrics';
 
 // ── engine fixtures (mirrors compare.acceptance.test.ts) ────────────────────
@@ -258,5 +258,96 @@ test('(3d) representative snapshot carries both players from the shared race', t
 	t.equal(anySnap.t.length, 2, 'two runner arrays (UMA 1 primary, UMA 2 opp)');
 	t.ok(anySnap.t[0].length > 10 && anySnap.t[1].length > 10, 'both halves have real frames');
 	t.ok(anySnap.sk[0] instanceof Map && anySnap.sk[1] instanceof Map, 'skill maps for both players');
+	t.end();
+});
+
+// ── (4) field records in the head-to-head layout ────────────────────────────
+
+/** Run one built compact job through a bridge worker and collect its records. */
+async function runCompactJob(job: any, seeds: number[]): Promise<any[]> {
+	const worker = bridgeFactory()();
+	return new Promise((resolve, reject) => {
+		const timer = setTimeout(() => reject(new Error('runCompactJob timeout')), 120_000);
+		worker.postMessage({ type: 'skillData', skillData: mergedTable });
+		worker.addEventListener('message', (e: { data: any }) => {
+			const d = e.data;
+			if (d.type === 'prepared') {
+				if (!d.ok) { clearTimeout(timer); reject(new Error(`prepare failed: ${d.error}`)); return; }
+				worker.postMessage({
+					type: 'run', jobId: job.id, setupKey: job.setupKey, seeds, mode: 'compact',
+				});
+			} else if (d.type === 'chunk') {
+				clearTimeout(timer);
+				worker.terminate();
+				if (!d.ok) reject(new Error(`chunk failed: ${d.error}`));
+				else resolve(d.records);
+			}
+		});
+		worker.postMessage({
+			type: 'prepare', id: job.id, setupKey: job.setupKey, request: job.request,
+			secondPlayerIndex: job.secondPlayerIndex, distance: job.distance,
+		});
+	});
+}
+
+test('(4a) h2h field blocks are full permutations and their umas agree with own records', async t => {
+	t.timeoutAfter(300000);
+	const h1 = horseWithSkills(['100011', '100031', '200011', '100051']);
+	const h2 = horseWithSkills(['100011', '100031', '100051']);
+	const input = compareInput(h1, h2, { fixedGate: 2, sampleCount: 4, fieldRecords: true });
+	const seeds = globalsimSeedList(BASE_SEED, 4);
+	const built = buildCompareJobs(input, seeds, 'compact');
+	t.equal(built.errors.length, 0, 'field jobs built');
+	for (const job of built.jobs) {
+		const req = job.request as any;
+		const records = await runCompactJob(job, job.seeds);
+		t.equal(records.length, job.seeds.length, `${job.id}: one record per seed`);
+		for (const rec of records) {
+			const orders = rec.field.map((f: any) => f.finishOrder).sort((a: number, b: number) => a - b);
+			t.deepEqual(orders, Array.from({ length: 9 }, (_, i) => i), `${job.id}: finish orders are a permutation of 1..9`);
+			t.equal(rec.field[req.playerHorseIndex].finishOrder, rec.finishOrder, 'primary player entry matches its own place');
+			t.equal(rec.field[job.secondPlayerIndex!].finishOrder, rec.opp.finishOrder, 'second player entry matches its opp place');
+			t.deepEqual(rec.field[req.playerHorseIndex].skillActivations, rec.skillActivations, 'primary player activations match');
+		}
+	}
+	t.end();
+});
+
+test('(4b) h2h field tallies: both mirrored races counted, last runner sits out', async t => {
+	t.timeoutAfter(300000);
+	const h1 = horseWithSkills(['100011', '100031', '200011', '100051']);
+	const h2 = horseWithSkills(['100011', '100031', '100051']);
+	const res = await runGlobalsimCompare(compareInput(h1, h2, { sampleCount: 20, fieldRecords: true }));
+	const gs = res.globalsim;
+	t.equal(gs.fieldLayout, 'h2h', 'head-to-head layout');
+	t.equal(gs.field.length, 8, 'one tally per field runner');
+	t.equal(gs.fieldSeeds, gs.doneSeeds, 'every paired seed counted its field');
+	for (let i = 0; i < gs.field.length - 1; i++) {
+		const tally = gs.field[i];
+		t.equal(tally.races, 2 * gs.doneSeeds, `runner ${i + 1}: both mirrored races per seed`);
+		t.equal(tally.placing.reduce((a, b) => a + b, 0), tally.races, `runner ${i + 1}: placings sum to its races`);
+	}
+	const last = gs.field[gs.field.length - 1];
+	t.equal(last.races, 0, 'the last field runner never races');
+	t.deepEqual(last.placing, Array(9).fill(0), 'and has no places');
+	t.equal(gs.own[0].races, gs.doneSeeds, 'Uma 1 own tally counts its race A per seed');
+	t.equal(gs.own[1].races, gs.doneSeeds, 'Uma 2 own tally counts its race B per seed');
+	const fieldRaces = gs.field.reduce((n, tally) => n + tally.races, 0);
+	const ownRaces = gs.own[0].races + gs.own[1].races;
+	t.equal(fieldRaces + ownRaces, 2 * gs.doneSeeds * (9 - 1), 'field runners plus own fill both races minus one uma row');
+	t.end();
+});
+
+test('(4c) 2-racer head-to-head has no field runner races', async t => {
+	t.timeoutAfter(300000);
+	const h = horseWithSkills(['100011']);
+	const preset2 = { name: 'two', runners: [mobPreset.runners[0]] };
+	const res = await runGlobalsimCompare(compareInput(h, h, { mobPreset: preset2, sampleCount: 6, fieldRecords: true }));
+	const gs = res.globalsim;
+	t.equal(gs.doneSeeds, 6, 'all 6 pairs ran');
+	t.equal(gs.field.length, 1, 'one field runner slot');
+	t.equal(gs.field[0].races, 0, 'the only field runner sits out every race');
+	t.deepEqual(gs.field[0].placing, [0, 0], 'no places recorded');
+	t.ok(gs.own[0].races === 6 && gs.own[1].races === 6, 'both builds still have their own tallies');
 	t.end();
 });

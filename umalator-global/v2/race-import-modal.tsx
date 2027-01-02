@@ -38,7 +38,7 @@ export interface RaceTeamChoice {
 	loadMe: boolean;
 	useGates: boolean;
 	useConditions: boolean;
-	/** The team carries the race's teams: race it in the Team layout. */
+	/** The team carries the race's teams: open them as three Team mode teams. */
 	asTeams: boolean;
 }
 
@@ -281,9 +281,11 @@ export function RaceImportModal({ isOpen, onClose, fallbackCourseId, onSaved, on
 					<div class="v2-race-import-options">
 						<span class="v2-race-import-options-title">Use as team</span>
 						<Checkbox checked={loadMe} onChange={setLoadMe} label="Load my horse into Uma 1" />
-						{tags && <Checkbox checked={asTeams} onChange={setAsTeams} label="Race the three teams (Team layout, 3v3v3)" />}
+						{tags && <Checkbox checked={asTeams} onChange={setAsTeams} label="Make the three teams (Team mode, 3v3v3)" />}
 						{tags && asTeams && <span class="v2-race-import-hint">{teamText}</span>}
-						<Checkbox checked={useGates && (gatesFit || !me)} onChange={setUseGates} label="Keep the race's gates (fixed gate)" disabled={!!me && !gatesFit} />
+						{!(tags && asTeams) && (
+							<Checkbox checked={useGates && (gatesFit || !me)} onChange={setUseGates} label="Keep the race's gates (fixed gate)" disabled={!!me && !gatesFit} />
+						)}
 						{me && !gatesFit && (
 							<span class="v2-race-import-hint">Your horse started in gate {me.gate + 1}, past the field's {fieldRunners.length + 1} gates, so the runners keep their order but not their gates.</span>
 						)}

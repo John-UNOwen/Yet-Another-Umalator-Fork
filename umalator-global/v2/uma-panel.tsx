@@ -563,9 +563,10 @@ interface V2UmaPanelProps {
 	/** GlobalSim mode: active skill table (keys of globalsim/skills.json). Null/undefined
 	 *  = classic behavior. Gates the outfit list and the skill picker (decision D5). */
 	globalsimSkillIds?: ReadonlySet<string> | null;
+	headerActions?: preact.ComponentChildren;
 }
 
-export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title = 'Umamusume', courseDistance, hideNotInGame = false, wideSkills = false, setWideSkills, globalsimSkillIds }: V2UmaPanelProps) {
+export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title = 'Umamusume', courseDistance, hideNotInGame = false, wideSkills = false, setWideSkills, globalsimSkillIds, headerActions }: V2UmaPanelProps) {
 	const [savedSlots, setSavedSlots] = useState<string[]>([]);
 	const [isOCRModalOpen, setIsOCRModalOpen] = useState(false);
 	const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
@@ -827,6 +828,7 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 			<div class="v2-uma-panel-header">
 				<h3>{title}</h3>
 				<div class="v2-uma-panel-actions">
+					{headerActions}
 					<Tooltip content="Save" position="bottom">
 						<Dropdown
 							trigger={

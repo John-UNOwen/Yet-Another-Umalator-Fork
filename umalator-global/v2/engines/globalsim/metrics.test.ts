@@ -11,7 +11,11 @@
  * against live engine frames in compare.acceptance.test.ts (d).
  */
 
+// field-stats pulls mobs and adapter, whose defaults read this build constant.
+(globalThis as any).CC_GLOBAL = true;
+
 import test from 'tape';
+import { addCompareFieldSeed, newRunnerTally, summarizeFieldByStyle } from './field-stats';
 import {
 	LENGTH_M, TAIL_STEP, TAIL_SAMPLES, TAIL_WINDOW,
 	samplePlayerTail, pairMargin, pairMarginFromFull, newAggregate, addPair, mergeAggregates,
@@ -402,5 +406,98 @@ test('hpEmptyPoint: the first frame with no HP left', t => {
 	const frames = [1000, 400, 0, -5].map((hp, i) => ({ horses: [{ pos: 100 * i, hp }] }));
 	t.equal(hpEmptyPoint(frames, 0), 200);
 	t.equal(hpEmptyPoint(frames.slice(0, 2), 0), null, 'HP left at the finish');
+	t.end();
+});
+
+test('addCompareFieldSeed: counts both races for each field runner, drops the tested umas', t => {
+	const tallies = Array.from({ length: 3 }, () => newRunnerTally(5));
+	const fieldA = [
+		{ finishOrder: 0, skillActivations: { s1: 1 } },
+		{ finishOrder: 1, skillActivations: { s2: 1 } },
+		{ finishOrder: 3, skillActivations: {} },
+		{ finishOrder: 4, skillActivations: {} },
+		{ finishOrder: 2, skillActivations: { s1: 2, s3: 1 } },
+	];
+	const fieldB = [
+		{ finishOrder: 1, skillActivations: {} },
+		{ finishOrder: 3, skillActivations: { s1: 1 } },
+		{ finishOrder: 0, skillActivations: { s2: 1 } },
+		{ finishOrder: 4, skillActivations: {} },
+		{ finishOrder: 2, skillActivations: {} },
+	];
+	// Two tested umas at horse 0 and 3. Horse 1/2/4 are field runners 0/1/2.
+	const mapA = [-1, 0, 1, -1, 2];
+	const mapB = [-1, 2, 0, -1, 1];
+	t.ok(addCompareFieldSeed(tallies, { seed: 7, field: fieldA }, { seed: 7, field: fieldB }, mapA, mapB), 'seed counted');
+	t.deepEqual(tallies.map(t => t.races), [2, 2, 2], 'each field runner raced both races');
+	t.deepEqual(tallies[0].placing, [1, 1, 0, 0, 0], 'runner 0 took places 1 and 2');
+	t.deepEqual(tallies[1].placing, [0, 0, 1, 1, 0], 'runner 1 took places 3 and 4');
+	t.deepEqual(tallies[2].placing, [0, 0, 1, 1, 0], 'runner 2 took places 3 and 4');
+	t.deepEqual(tallies[0].activated, { s2: 2 }, 'runner 0 activation counted in each race');
+	t.deepEqual(tallies[1].activated, {}, 'runner 1 had no activation');
+	t.deepEqual(tallies[2].activated, { s1: 2, s3: 1 }, 'runner 2 activation counts each race once');
+	t.end();
+});
+
+test('addCompareFieldSeed: a malformed record leaves every tally untouched', t => {
+	const tallies = Array.from({ length: 2 }, () => newRunnerTally(4));
+	const good = { seed: 1, field: [{ finishOrder: 0, skillActivations: {} }, { finishOrder: 1, skillActivations: {} }, { finishOrder: 2, skillActivations: {} }, { finishOrder: 3, skillActivations: {} }] };
+	const map = [-1, 0, 1, -1];
+	const before = JSON.stringify(tallies);
+	t.equal(addCompareFieldSeed(tallies, good, { seed: 1, error: 'failed' }, map, map), false, 'error record skipped');
+	t.equal(addCompareFieldSeed(tallies, good, { seed: 1, field: good.field!.slice(1) }, map, map), false, 'field length mismatch skipped');
+	t.equal(addCompareFieldSeed(tallies, good, good, map, [-1, 0, 9, -1]), false, 'out-of-range runner index skipped');
+	t.equal(addCompareFieldSeed(tallies, good, { seed: 1, field: good.field!.slice() }, map, [-1, 0, 1, 0]), false, 'duplicate runner index skipped');
+	t.equal(JSON.stringify(tallies), before, 'nothing was counted');
+	t.end();
+});
+
+test('addCompareFieldSeed: no field runners (2-racer head-to-head) counts no races', t => {
+	const tallies = [newRunnerTally(2)];
+	const rec = { seed: 1, field: [{ finishOrder: 1, skillActivations: {} }, { finishOrder: 0, skillActivations: {} }] };
+	t.ok(addCompareFieldSeed(tallies, rec, rec, [-1, -1], [-1, -1]), 'seed fits');
+	t.equal(tallies[0].races, 0, 'the only runner sits out');
+	t.end();
+});
+
+test('summarizeFieldByStyle: per uma of each style, best win rate first', t => {
+	const tally = (placing: number[], activated: Record<string, number> = {}) => ({ races: placing.reduce((a, b) => a + b, 0), placing, activated });
+	const rows = summarizeFieldByStyle([
+		{ strategy: 'Nige', tally: tally([2, 1, 1, 0]) },
+		{ strategy: 'Nige', tally: tally([2, 1, 1, 0]) },
+		{ strategy: 'Oonige', tally: tally([4, 0, 0, 0]) },
+		{ strategy: 'Senkou', tally: tally([0, 0, 2, 2]) },
+		{ strategy: 'Oikomi', tally: tally([0, 0, 0, 0]) },
+	]);
+	t.deepEqual(rows.map(r => r.strategy), ['Oonige', 'Nige', 'Senkou'], 'sorted by win rate, empty style left out');
+	const oonige = rows[0], nige = rows[1], senkou = rows[2];
+	t.equal(oonige.umas, 1, 'Oonige has one runner');
+	t.equal(oonige.winRate, 1, 'Oonige wins 4 of 4');
+	t.equal(oonige.podiumRate, 1);
+	t.equal(oonige.avgPlace, 1);
+	t.equal(nige.umas, 2, 'Nige has two runners');
+	t.equal(nige.races, 8, 'both Nige runners raced 4 times');
+	t.equal(nige.wins, 4, 'total wins of the style');
+	t.equal(nige.winRate, 0.5, 'wins per race of all its runners, not per runner');
+	t.equal(nige.podiumRate, 1, 'all 8 finishes were podium');
+	t.equal(nige.avgPlace, (2 * 1 + 1 * 2 + 1 * 3) / 4, 'average place over the style races');
+	t.equal(senkou.umas, 1, 'Senkou has one runner');
+	t.equal(senkou.winRate, 0);
+	t.equal(senkou.podiumRate, 0.5);
+	t.equal(senkou.avgPlace, 3.5);
+	t.end();
+});
+
+test('summarizeFieldByStyle: ties on win rate sort by average place', t => {
+	const tally = (placing: number[]) => ({ races: placing.reduce((a, b) => a + b, 0), placing, activated: {} });
+	const rows = summarizeFieldByStyle([
+		{ strategy: 'Senkou', tally: tally([2, 0, 0, 2]) },
+		{ strategy: 'Sasi', tally: tally([1, 1]) },
+	]);
+	t.deepEqual(rows.map(r => r.strategy), ['Sasi', 'Senkou'], 'same win rate, better average place first');
+	t.equal(rows[0].winRate, 0.5);
+	t.equal(rows[1].winRate, 0.5);
+	t.equal(rows[0].avgPlace, 1.5);
+	t.equal(rows[1].avgPlace, 2.5);
 	t.end();
 });

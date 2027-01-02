@@ -1,37 +1,39 @@
 /**
- * Team league runner: the round robin as GlobalSim team-layout races.
+ * Team mode runner: every lineup of K teams of S umas as GlobalSim races.
  *
- * Each lineup and tested team builds its jobs with compare.ts's own
- * team-layout job builder (buildCompareJobs), so the requests, the team tags,
- * the field record and the worker pool path are the ones Compare already uses.
- * The league only changes the orchestration: one race per sample (variant 0 of
- * the builder, so no second tested uma is raced), all lineups' jobs queued in
- * one pool batch, and its own tally from the field records.
+ * Each race's gates come from seed-derived shuffles of the whole field. A
+ * lineup plans many independent shuffles, uses a few rotations of each, and
+ * splits its seeds round-robin across arrangements, so a worker prepares each
+ * arrangement once and no team keeps one random order for a whole lineup. Team
+ * order rotates by lineup and the player flag rotates across slots, so no
+ * runner is treated differently. Jobs carry the full converted runners (the
+ * same mapping as the player path), so fans and career wins reach the engine
+ * for every runner.
  *
  * Licensed under GPL-3.0-or-later
  */
 
 import type { GroundCondition, Weather, Season, Time, Grade } from '../../../../uma-skill-tools/RaceParameters';
-import {
-	buildCompareJobs, globalsimSeedList, underSignal, CompareJobInput,
-} from './compare';
+import { globalsimSeedList, hashString64, streamModeTag, underSignal } from './compare';
+import { buildGlobalSimRequest, GlobalSimRunner } from './adapter';
 import { createGlobalsimPool, PoolJob, WorkerFactory, resolveThreadCount } from './pool';
-import type { MobPreset, MobRunnerSpec } from './mobs';
 import type { SeedCompactRecord } from './metrics';
-import { rowTeams, teamToMobPreset, toHorseState } from '../../team-presets';
+import { teamToMobPreset, toHorseState } from '../../team-presets';
 import type { UmaState } from '../../uma-state';
 import type { LeagueTeam } from '../../league-teams';
 import {
-	LEAGUE_MAX_TEAMS, LEAGUE_MIN_TEAMS, LEAGUE_TEAM_SIZE, LEAGUE_TEAMS_PER_RACE,
-	planLeague, lineupCount, clampSamplesPerLineup, lineupSlots,
-	teamOfHorseFromSlots, newLeagueTally, addLeagueRace, summarizeLeague,
-	LeagueLineupPlan, TeamStanding, LeagueHeadToHead,
+	clampRacesPerLineup, clampTeamFormat, plannedRaceCount, runProblem, planLeague,
+	lineupSlots, newLeagueTally, addLeagueRace, summarizeLeague, teamSizeProblem,
+	TeamLineupPlan, TeamStanding, LeagueHeadToHead, TeamFormat,
 } from './league';
+import type { RunnerTally } from './field-stats';
 
 /** The race setup the job builder reads. */
 export interface LeaguePlanInput {
 	teams: LeagueTeam[];
-	samplesPerLineup: number;
+	runnersPerTeam: number;
+	teamsPerRace: number;
+	racesPerLineup: number;
 	seedBase: number;
 	courseId: string | number;
 	distance: number;
@@ -44,6 +46,9 @@ export interface LeaguePlanInput {
 	skillData?: Record<string, unknown>;
 	courseIds: ReadonlySet<string> | readonly string[];
 	paired?: boolean;
+	chunkSize?: number;
+	/** Plan override for tests and cost measurements. */
+	arrangementCap?: number;
 }
 
 export interface LeagueRunInput extends LeaguePlanInput {
@@ -56,26 +61,21 @@ export interface LeagueRunInput extends LeaguePlanInput {
 	onStats?: (stats: { races: number; ms: number; threads: number }) => void;
 }
 
-/** What the league dialog hands the app to start a run. The app fills the course, seed, table and workers. */
-export interface LeagueRunRequest {
-	teams: LeagueTeam[];
-	samplesPerLineup: number;
-	signal: AbortSignal;
-	onProgress?: (partial: LeagueResults) => void;
-}
-
 export interface LeagueJobMeta {
 	/** Index into the planned lineups. */
 	lineup: number;
-	/** Position in the lineup whose team holds the tested-uma slot. */
-	testedPosition: number;
-	/** Global team of each horse in the field record, horse (field) order. */
+	/** Arrangement index within the lineup. */
+	arrangement: number;
+	/** Global team of each horse in the field record, horse (gate) order. */
 	teamOfHorse: number[];
+	/** Runner index within its team of each horse, horse (gate) order. */
+	runnerOfHorse: number[];
 }
 
 export interface LeagueRunPlan {
-	lineups: LeagueLineupPlan[];
-	samplesPerLineup: number;
+	format: TeamFormat;
+	lineups: TeamLineupPlan[];
+	racesPerLineup: number;
 	plannedRaces: number;
 	/** One seed per planned race, lineup by lineup. */
 	seeds: number[];
@@ -84,10 +84,13 @@ export interface LeagueRunPlan {
 	droppedSkills: number;
 }
 
-/** Progress or final state of a league run. Standings are ranked by win rate. */
+/** Progress or final state of a Team run. Standings are ranked by win rate. */
 export interface LeagueResults {
 	teamCount: number;
-	samplesPerLineup: number;
+	teamNames: string[];
+	runnersPerTeam: number;
+	teamsPerRace: number;
+	racesPerLineup: number;
 	lineups: number;
 	plannedRaces: number;
 	/** Races that produced a valid field record and were counted. */
@@ -102,142 +105,159 @@ export interface LeagueResults {
 	droppedSkills: number;
 	standings: TeamStanding[];
 	headToHead: LeagueHeadToHead;
+	/** One tally per team runner across every lineup the team raced. */
+	runners: RunnerTally[][];
 	jobErrors: Array<{ jobId: string; error: string }>;
 }
 
 interface TeamSpecs {
-	/** Runners with unknown skills filtered out, for the tested-uma conversion. */
+	/** Racing runners with unknown skills filtered out. */
 	filtered: UmaState[];
-	/** Engine runner specs for the field preset. */
-	specs: MobRunnerSpec[];
+	/** Engine runner specs, keeping fans and career wins. */
+	specs: Omit<GlobalSimRunner, 'gateIndex'>[];
 }
 
-/** Convert every selected team once: filter unknown skills, validate, build specs. */
-function convertTeams(teams: LeagueTeam[], knownSkillIds?: ReadonlySet<string>): { teamSpecs: TeamSpecs[]; dropped: number } {
+/** Convert the first S runners of every team once: filter unknown skills, validate, build specs. */
+function convertTeams(teams: LeagueTeam[], runnersPerTeam: number, knownSkillIds?: ReadonlySet<string>): { teamSpecs: TeamSpecs[]; dropped: number } {
 	const problems: string[] = [];
 	let droppedTotal = 0;
 	const teamSpecs = teams.map((team) => {
-		if (team.runners.length !== LEAGUE_TEAM_SIZE) {
-			problems.push(`${team.name}: needs exactly ${LEAGUE_TEAM_SIZE} runners (has ${team.runners.length})`);
+		const sizeProblem = teamSizeProblem(team.runners.length, runnersPerTeam);
+		if (sizeProblem) {
+			problems.push(`${team.name}: ${sizeProblem}`);
 			return { filtered: [], specs: [] };
 		}
 		let dropped = 0;
-		const filtered = team.runners.map((u) => {
+		const racing = team.runners.slice(0, runnersPerTeam);
+		const filtered = racing.map((u) => {
 			const kept = knownSkillIds ? u.skills.filter((id) => knownSkillIds.has(id)) : u.skills;
 			dropped += u.skills.length - kept.length;
 			return { ...u, skills: kept, forcedSkillPositions: {} };
 		});
-		// teamToMobPreset is compare's mapping for field runners: the unique at
-		// its level, every other skill at the measured level, unknown ones left out.
-		const conv = teamToMobPreset({ name: team.name, runners: filtered }, knownSkillIds);
-		if (conv.errors.length) problems.push(`${team.name}: ${conv.errors.join('; ')}`);
+		// teamToMobPreset is the same conversion as the player path, but it is
+		// called here on the already filtered runner and keeps every spec field.
+		const conv = teamToMobPreset({ name: team.name, runners: filtered });
+		if (conv.errors.length) problems.push(`${team.name}: ${conv.errors.join(' | ')}`);
 		droppedTotal += dropped;
-		return { filtered, specs: conv.preset.runners };
+		return { filtered, specs: conv.preset.runners as unknown as Omit<GlobalSimRunner, 'gateIndex'>[] };
 	});
 	if (problems.length) throw new Error(`These teams can't run: ${problems.join(' | ')}`);
 	return { teamSpecs, dropped: droppedTotal };
 }
 
 /**
- * Build every lineup's team-layout jobs. Each test-plan part (a lineup and the
- * team holding the tested-uma slot for that part's samples) becomes one
- * buildCompareJobs call, from which only the first variant's jobs are kept.
- * All jobs carry their field-record team map in `meta`, keyed by job id.
+ * Build every lineup's jobs: each arrangement gets its gate shuffle and player
+ * slot, seeds split round-robin across arrangements, one job per 25-seed chunk.
  */
 export function buildLeagueRunPlan(input: LeaguePlanInput): LeagueRunPlan {
 	const teamCount = input.teams.length;
-	if (teamCount < LEAGUE_MIN_TEAMS) {
-		throw new Error(`A team league needs at least ${LEAGUE_MIN_TEAMS} teams (${teamCount} selected).`);
-	}
-	if (teamCount > LEAGUE_MAX_TEAMS) {
-		throw new Error(`A team league takes at most ${LEAGUE_MAX_TEAMS} teams: ${LEAGUE_MAX_TEAMS} teams make ${lineupCount(LEAGUE_MAX_TEAMS)} lineups (${teamCount} selected).`);
-	}
-	const samples = clampSamplesPerLineup(input.samplesPerLineup);
-	const planning = planLeague(teamCount, samples);
-	const plannedRaces = planning.length * samples;
-	if (plannedRaces === 0) throw new Error('The team league has no races to run.');
+	const format = clampTeamFormat({ runnersPerTeam: input.runnersPerTeam, teamsPerRace: input.teamsPerRace });
+	const races = clampRacesPerLineup(input.racesPerLineup);
+	const problem = runProblem(teamCount, format, races);
+	if (problem) throw new Error(problem);
+	const lineupsPlanned = planLeague(teamCount, races, format, input.seedBase, input.arrangementCap);
+	const plannedRaces = plannedRaceCount(teamCount, format, races);
+	if (plannedRaces === 0 || lineupsPlanned.length === 0) throw new Error('The team run has no races to run.');
 	const allSeeds = globalsimSeedList(input.seedBase, plannedRaces);
-	const { teamSpecs, dropped } = convertTeams(input.teams, input.knownSkillIds);
-	const tags = rowTeams();
+	const { teamSpecs, dropped } = convertTeams(input.teams, format.runnersPerTeam, input.knownSkillIds);
+	const fieldSize = format.runnersPerTeam * format.teamsPerRace;
+	const chunkSize = Math.max(1, Math.floor(input.chunkSize ?? 25));
+
+	// One validated request base for the course, conditions and profile.
+	const firstRunner = teamSpecs[0].filtered[0];
+	if (!firstRunner) throw new Error(`Team ${input.teams[0].name} has no runner.`);
+	const base = buildGlobalSimRequest({
+		courseId: input.courseId,
+		groundCondition: input.ground,
+		weather: input.weather,
+		season: input.season,
+		time: input.time,
+		...(input.grade !== undefined ? { grade: input.grade } : {}),
+		seed: allSeeds[0] ?? 0,
+		runners: [{ horse: toHorseState(firstRunner), gateIndex: 0, isPlayer: true }],
+	}, {
+		courseIds: input.courseIds,
+		...(input.knownSkillIds ? { knownSkillIds: input.knownSkillIds } : {}),
+		...(input.skillData ? { skillData: input.skillData } : {}),
+		paired: input.paired === true,
+	});
+	if (base.ok === false) {
+		throw new Error(`Team run setup: ${base.errors.map((e) => `${e.field}: ${e.message}`).join(' | ')}`);
+	}
+	const modeTag = streamModeTag(input.paired === true);
 	const jobs: PoolJob[] = [];
 	const meta = new Map<string, LeagueJobMeta>();
+	let builtSeeds = 0;
 
-	for (let li = 0; li < planning.length; li++) {
-		const plan = planning[li];
-		const lineupSeeds = allSeeds.slice(li * samples, (li + 1) * samples);
+	const prepared = lineupsPlanned.map((plan, li) => {
+		const lineupSeeds = allSeeds.slice(li * races, (li + 1) * races);
 		const lineupNames = plan.teams.map((t) => input.teams[t].name).join(' / ');
-		for (let p = 0; p < LEAGUE_TEAMS_PER_RACE; p++) {
-			if (plan.counts[p] === 0) continue;
-			const partSeeds = lineupSeeds.filter((_, s) => plan.testedPositions[s] === p);
-			const teamOrder = plan.orders[p];
-			const slots = lineupSlots(teamOrder);
-			const testedUma = teamSpecs[teamOrder[0]].filtered[0];
-			if (!testedUma) throw new Error(`Lineup ${li + 1} (${lineupNames}): the tested team has no runner.`);
-			const fieldSlots = slots.slice(1);
-			const mobPreset: MobPreset = {
-				name: `League lineup ${li + 1}`,
-				runners: fieldSlots.map((s) => teamSpecs[s.team].specs[s.runner]),
+		const slots = lineupSlots(plan.order, format.runnersPerTeam);
+		if (slots.length !== fieldSize) throw new Error(`Lineup ${li + 1} (${lineupNames}): bad field size.`);
+		return { plan, li, lineupSeeds, lineupNames, slots };
+	});
+	// Arrangement first, then lineup, so an early prefix reaches every ticked team.
+	const arrangementCount = Math.max(0, ...prepared.map((p) => p.plan.arrangements.length));
+	for (let a = 0; a < arrangementCount; a++) {
+		for (const { plan, li, lineupSeeds, lineupNames, slots } of prepared) {
+			const arrangement = plan.arrangements[a];
+			if (!arrangement) continue;
+			const arrangementSeeds = arrangement.samples.map((s) => lineupSeeds[s]);
+			if (arrangementSeeds.length === 0) continue;
+			const gates = arrangement.gateOfSlot;
+			const horses = slots.map((slot, slotIndex) => {
+				const spec = teamSpecs[slot.team].specs[slot.runner];
+				if (!spec) throw new Error(`Lineup ${li + 1} (${lineupNames}): team ${input.teams[slot.team].name} has no runner ${slot.runner + 1}.`);
+				return {
+					slotIndex,
+					horse: {
+						...spec,
+						gateIndex: gates[slotIndex],
+						teamId: Math.floor(slotIndex / format.runnersPerTeam) + 1,
+					},
+				};
+			}).sort((x, y) => x.horse.gateIndex - y.horse.gateIndex || x.slotIndex - y.slotIndex);
+			const playerHorseIndex = horses.findIndex((h) => h.slotIndex === arrangement.playerSlot);
+			if (playerHorseIndex < 0) throw new Error(`Lineup ${li + 1} (${lineupNames}): no player slot.`);
+			const request = {
+				...base.value,
+				seed: arrangementSeeds[0],
+				playerHorseIndex,
+				horses: horses.map((h) => h.horse),
+				fieldRecord: true,
 			};
-			const testedHorse = toHorseState(testedUma);
-			const compareInput: CompareJobInput = {
-				uma1: testedHorse,
-				// The builder always emits two variants. Only variant 0 is kept
-				// below, so the second uma never reaches a job or a race.
-				uma2: testedHorse,
-				courseId: input.courseId,
-				distance: input.distance,
-				ground: input.ground,
-				weather: input.weather,
-				season: input.season,
-				time: input.time,
-				...(input.grade !== undefined ? { grade: input.grade } : {}),
-				knownSkillIds: input.knownSkillIds,
-				skillData: input.skillData,
-				paired: input.paired === true,
-				courseIds: input.courseIds,
-				mobPreset,
-				fieldLayout: 'team',
-				teams: tags,
-			};
-			const built = buildCompareJobs(compareInput, partSeeds, 'compact');
-			// Both variants are built from the same tested runner, so variant 2
-			// only repeats variant 1's errors. The league races the first variant.
-			const errors = Array.from(new Set(built.errors.filter((e) => !e.includes('variant 2'))));
-			if (errors.length) throw new Error(`Lineup ${li + 1} (${lineupNames}): ${errors.join('; ')}`);
-			let covered = 0;
-			for (const job of built.jobs) {
-				if (!job.id.startsWith('0|')) continue;
-				covered += job.seeds.length;
-				const slotOf = (job as PoolJob & { slotOf?: number[] }).slotOf;
-				const teamOfHorse = teamOfHorseFromSlots(slotOf ?? [], slots.map((s) => s.team));
-				if (!teamOfHorse) throw new Error(`Lineup ${li + 1} (${lineupNames}): team-layout job has no 9-runner slot map.`);
-				if ((job.request as { fieldRecord?: unknown }).fieldRecord !== true) {
-					throw new Error(`Lineup ${li + 1} (${lineupNames}): team-layout job does not ask for field records.`);
-				}
-				const id = `L${li}T${p}|${job.id}`;
-				jobs.push({ ...job, id });
-				meta.set(id, { lineup: li, testedPosition: p, teamOfHorse });
-			}
-			if (covered !== partSeeds.length) {
-				throw new Error(`Lineup ${li + 1} (${lineupNames}): built ${covered} of ${partSeeds.length} races.`);
+			const setupKey = `gs|team|t1|c${input.courseId}|${modeTag}|${hashString64(JSON.stringify({
+				g: input.ground, w: input.weather, s: input.season, t: input.time, gr: input.grade ?? null,
+				h: request.horses, p: request.playerHorseIndex,
+			}))}`;
+			const teamOfHorse = horses.map((h) => slots[h.slotIndex].team);
+			const runnerOfHorse = horses.map((h) => slots[h.slotIndex].runner);
+			for (let at = 0; at < arrangementSeeds.length; at += chunkSize) {
+				const seeds = arrangementSeeds.slice(at, at + chunkSize);
+				const id = `L${li}A${a}|${at / chunkSize}`;
+				jobs.push({ id, setupKey, request, seeds, mode: 'compact', distance: input.distance });
+				meta.set(id, { lineup: li, arrangement: a, teamOfHorse, runnerOfHorse });
+				builtSeeds += seeds.length;
 			}
 		}
 	}
-	const builtSeeds = jobs.reduce((n, job) => n + job.seeds.length, 0);
-	if (builtSeeds !== plannedRaces) throw new Error(`The team league built ${builtSeeds} of ${plannedRaces} planned races.`);
-	return { lineups: planning, samplesPerLineup: samples, plannedRaces, seeds: allSeeds, jobs, meta, droppedSkills: dropped };
+	if (builtSeeds !== plannedRaces) throw new Error(`The team run built ${builtSeeds} of ${plannedRaces} planned races.`);
+	return {
+		format, lineups: lineupsPlanned, racesPerLineup: races, plannedRaces,
+		seeds: allSeeds, jobs, meta, droppedSkills: dropped,
+	};
 }
 
 /**
- * Run the whole league in one pool batch. Records stream in through onProgress
- * (throttled, like Compare) and Stop aborts the pool and keeps the tallies of
- * the races that already landed.
+ * Run the whole team schedule in one pool batch. Records stream in through
+ * onProgress (throttled, like Compare) and Stop aborts the pool and keeps the
+ * tallies of the races that already landed.
  */
 export async function runGlobalsimLeague(input: LeagueRunInput): Promise<LeagueResults> {
 	const startedAt = Date.now();
 	const threads = input.threads ?? resolveThreadCount();
 	const built = buildLeagueRunPlan(input);
-	const tally = newLeagueTally(input.teams.length);
+	const tally = newLeagueTally(input.teams.length, built.format.runnersPerTeam, built.format.teamsPerRace);
 	const jobSeeds = new Map<string, number>();
 	for (const job of built.jobs) jobSeeds.set(job.id, job.seeds.length);
 	let counted = 0;
@@ -251,7 +271,10 @@ export async function runGlobalsimLeague(input: LeagueRunInput): Promise<LeagueR
 		const summary = summarizeLeague(tally);
 		return {
 			teamCount: input.teams.length,
-			samplesPerLineup: built.samplesPerLineup,
+			teamNames: input.teams.map((t) => t.name),
+			runnersPerTeam: built.format.runnersPerTeam,
+			teamsPerRace: built.format.teamsPerRace,
+			racesPerLineup: built.racesPerLineup,
 			lineups: built.lineups.length,
 			plannedRaces: built.plannedRaces,
 			countedRaces: counted,
@@ -263,6 +286,7 @@ export async function runGlobalsimLeague(input: LeagueRunInput): Promise<LeagueR
 			droppedSkills: built.droppedSkills,
 			standings: summary.standings,
 			headToHead: summary.headToHead,
+			runners: summary.runners,
 			jobErrors: jobErrors.slice(),
 		};
 	};
@@ -281,9 +305,9 @@ export async function runGlobalsimLeague(input: LeagueRunInput): Promise<LeagueR
 				skipped++;
 				continue;
 			}
-			// Every runner's place, the tested runner's included, is read from
-			// the race's field record. The player's own record is never used.
-			if (addLeagueRace(tally, rec?.field, meta.teamOfHorse)) counted++;
+			// Every runner's place and activations come from the field record,
+			// so the player flag cannot flatter the runner that holds it.
+			if (addLeagueRace(tally, rec?.field, meta.teamOfHorse, meta.runnerOfHorse)) counted++;
 			else skipped++;
 		}
 		const missing = job.seeds.length - records.length;
@@ -317,7 +341,7 @@ export async function runGlobalsimLeague(input: LeagueRunInput): Promise<LeagueR
 	for (const err of jobErrors) skipped += jobSeeds.get(err.jobId) ?? 0;
 	if (counted === 0) {
 		const detail = jobErrors.slice(0, 3).map((e) => `${e.jobId}: ${e.error}`).join(' | ');
-		throw new Error(`Team league produced no results (${skipped} races failed${detail ? `; ${detail}` : ''})`);
+		throw new Error(`Team mode produced no results (${skipped} races failed${detail ? ` (${detail})` : ''})`);
 	}
 	paint(true);
 	const ms = elapsed();

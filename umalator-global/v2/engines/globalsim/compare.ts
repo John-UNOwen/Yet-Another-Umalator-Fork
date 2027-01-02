@@ -54,7 +54,7 @@ import {
 	summarizeAggregate, CompareSummary, representativeSeeds, buildSnapshotHalf,
 } from './metrics';
 import { fullSpurtJudge, FullSpurtJudge, SpurtCourse } from './spurt';
-import { addFieldRecord, addOwnRecord, FieldTally, newFieldTally, newRunnerTally, RunnerTally } from './field-stats';
+import { addOwnRecord, addCompareFieldSeed, newRunnerTally, RunnerTally } from './field-stats';
 import courseData from '../../../course_data.json';
 import profileV77 from './profile-v77.json';
 
@@ -63,6 +63,11 @@ export const GLOBALSIM_ENGINE_VERSION = 'v77';
 export const V70_SKILL_TABLE_SIZE = 730;
 /** §4.1: jobs split into ~25-seed chunks. */
 export const DEFAULT_CHUNK_SIZE = 25;
+/**
+ * Samples that ask for field records. Later samples run ordinary jobs, so
+ * the UI shows the real race count.
+ */
+export const FIELD_RECORD_SEED_LIMIT = 20000;
 
 /** "GlobalSim v77 · skill table v70 + 21 supplement" (N = coverage set − 730). */
 export function globalsimEngineLine(coverageSetSize?: number): string {
@@ -139,6 +144,11 @@ export interface GlobalsimCompareInput {
 	 * toggle opts into paired draws for lower-noise deltas.
 	 */
 	paired?: boolean;
+	/**
+	 * Ask compact sampling jobs for per-runner field records, so Compare can
+	 * tally the field's runners. Ignored for full runs. Default false.
+	 */
+	fieldRecords?: boolean;
 	/** Valid engine course ids (courses.ts loader). */
 	courseIds: ReadonlySet<string> | readonly string[];
 	mobPreset: MobPreset;
@@ -150,14 +160,8 @@ export interface GlobalsimCompareInput {
 	 *   'h2h'          — UMA 1 and UMA 2 share every race against 7 mobs, on
 	 *     mirrored adjacent-gate pairs (2 races per seed, averaged margin) so
 	 *     they can genuinely interfere (debuffs, blocking, duels).
-	 *   'team'         — the mob field as 3 teams of 3 (3v3v3): each uma races
-	 *     its own race with the same teammates and rivals. Every runner carries
-	 *     its teamId (the engine keeps debuffs off teammates), and the records
-	 *     carry the whole field so team wins and each runner's places count.
 	 */
 	fieldLayout?: GlobalsimFieldLayout;
-	/** Team layout: field runner i's team (0 = the tested uma's team, 1 and 2 the rivals). */
-	teams?: number[];
 	seedBase: number;
 	sampleCount: number;
 	threads?: number;
@@ -223,16 +227,14 @@ export interface GlobalsimStatsBlock {
 	doneSeeds: number;     // paired so far
 	/** Uma 1's and Uma 2's own places and skill activations, every layout. */
 	own: [RunnerTally, RunnerTally];
+	/** One tally per field runner in field order, or empty when field records were not asked. */
+	field: RunnerTally[];
+	/** Seeds whose field was counted. At most doneSeeds and below it under the seed limit. */
+	fieldSeeds: number;
+	/** Seed cap that cut this run's field records short, or null. */
+	fieldSeedLimit: number | null;
 	/** Each build's skill ids, so a skill that never fired still shows at 0%. */
 	skills: [string[], string[]];
-	/** Team layout: the whole field of Uma 1's races and of Uma 2's. */
-	team?: {
-		tallies: [FieldTally, FieldTally];
-		/** Team of each slot: slot 0 is the tested uma, slot i + 1 is field runner i. */
-		teamOfSlot: number[];
-		/** Skill ids of each field runner (slot i + 1). */
-		runnerSkills: string[][];
-	};
 }
 
 /** One uma's stamina figures for the results-pane cards, in percent. NaN shows
@@ -278,7 +280,27 @@ export interface GlobalsimCompareResults {
 
 export interface BuiltJobs { jobs: PoolJob[]; errors: string[] }
 
-export type GlobalsimFieldLayout = 'mob' | 'h2h' | 'team';
+export type GlobalsimFieldLayout = 'mob' | 'h2h';
+
+/** Leading seeds that ask for field records, and the cap that cut them short. */
+export function fieldRecordPlan(input: Pick<GlobalsimCompareInput, 'fieldRecords'>, seedCount: number): { count: number; limit: number | null } {
+	if (input.fieldRecords !== true) return { count: 0, limit: null };
+	const count = Math.min(seedCount, FIELD_RECORD_SEED_LIMIT);
+	return { count, limit: count < seedCount ? FIELD_RECORD_SEED_LIMIT : null };
+}
+
+/**
+ * Compare sampling jobs with field records for the first `fieldCount` seeds
+ * (in seed-list order, not gate order). The rest run ordinary jobs.
+ */
+export function buildCompareSamplingJobs(input: CompareJobInput, seeds: number[], fieldCount: number): BuiltJobs {
+	if (fieldCount <= 0 || fieldCount >= seeds.length) {
+		return buildCompareJobs({ ...input, fieldRecords: fieldCount > 0 }, seeds, 'compact');
+	}
+	const withField = buildCompareJobs({ ...input, fieldRecords: true }, seeds.slice(0, fieldCount), 'compact');
+	const plain = buildCompareJobs({ ...input, fieldRecords: false }, seeds.slice(fieldCount), 'compact');
+	return { jobs: [...withField.jobs, ...plain.jobs], errors: [...withField.errors, ...plain.errors] };
+}
 
 /**
  * Stream-mode tag segment for setupKeys. pool.ts reuses a worker's live
@@ -319,13 +341,27 @@ export function mergeH2hField(
 }
 
 /**
+ * Field runner index (0-based, preset order) of each horse in a built compare
+ * request, or -1 for a tested uma. The field's runners sit among the
+ * non-player horses in preset order, whatever gates the seed drew.
+ */
+export function fieldRunnerOfHorse(request: { horses?: unknown; playerHorseIndex?: unknown; secondPlayerIndex?: unknown }): number[] {
+	const horses = Array.isArray(request?.horses) ? request.horses : [];
+	const players = new Set<number>();
+	if (typeof request?.playerHorseIndex === 'number') players.add(request.playerHorseIndex);
+	if (typeof request?.secondPlayerIndex === 'number' && request.secondPlayerIndex >= 0) players.add(request.secondPlayerIndex);
+	let next = 0;
+	return horses.map((_, h) => (players.has(h) ? -1 : next++));
+}
+
+/**
  * The compare input fields the job builder reads. Narrower than
- * GlobalsimCompareInput so the team league can build its jobs on the same
- * team-layout path without a worker factory or the representative-run keys.
+ * GlobalsimCompareInput so tests can build jobs without a worker factory or
+ * the representative-run keys.
  */
 export type CompareJobInput = Pick<GlobalsimCompareInput,
 	'uma1' | 'uma2' | 'courseId' | 'distance' | 'ground' | 'weather' | 'season' | 'time' | 'grade' |
-	'knownSkillIds' | 'skillData' | 'paired' | 'courseIds' | 'mobPreset' | 'fixedGate' | 'fieldLayout' | 'teams' | 'chunkSize'
+	'knownSkillIds' | 'skillData' | 'paired' | 'fieldRecords' | 'courseIds' | 'mobPreset' | 'fixedGate' | 'fieldLayout' | 'chunkSize'
 >;
 
 /**
@@ -354,6 +390,10 @@ export function buildCompareJobs(
 	const errors: string[] = [];
 	const paired = input.paired === true;
 	const modeTag = streamModeTag(paired);
+	// Full runs keep their request bytes unchanged and never ask for field records.
+	const askField = mode === 'compact' && input.fieldRecords === true;
+	const fieldTag = askField ? '|field' : '';
+	const jobTag = askField ? '|field' : '';
 	const config: AdapterConfig = { courseIds: input.courseIds, knownSkillIds: input.knownSkillIds, skillData: input.skillData ? null : undefined, paired };
 	for (const variant of [0, 1] as const) {
 		for (const [gate, groupSeeds] of groups) {
@@ -392,11 +432,12 @@ export function buildCompareJobs(
 					...(res.value as any),
 					horses: merged.horses,
 					playerHorseIndex: merged.playerIndex,
+					...(askField ? { fieldRecord: true } : {}),
 				};
-				const setupKey = `gs|${mode}|h2h|v${variant}|c${input.courseId}|g${gA}+${gB}|${modeTag}|${hashString64(JSON.stringify({ g: input.ground, w: input.weather, s: input.season, t: input.time, gr: input.grade ?? null, h: request.horses }))}`;
+				const setupKey = `gs|${mode}|h2h|v${variant}|c${input.courseId}|g${gA}+${gB}|${modeTag}${fieldTag}|${hashString64(JSON.stringify({ g: input.ground, w: input.weather, s: input.season, t: input.time, gr: input.grade ?? null, h: request.horses }))}`;
 				for (let c = 0; c < groupSeeds.length; c += chunkSize) {
 					jobs.push({
-						id: `${variant}|${gate}|${c}`,
+						id: `${variant}|${gate}|${c}${jobTag}`,
 						setupKey,
 						request,
 						seeds: groupSeeds.slice(c, c + chunkSize),
@@ -410,14 +451,6 @@ export function buildCompareJobs(
 			const horse = variant === 0 ? input.uma1 : input.uma2;
 			const built = buildMobField(input.mobPreset, 0, { fixedGate: gate });
 			const mobErrors = built.errors;
-			const team = layout === 'team';
-			const teamTags = team ? input.teams : undefined;
-			if (team && (!teamTags || teamTags.length !== input.mobPreset.runners.length)) {
-				errors.push(`team layout needs a team for each of the ${input.mobPreset.runners.length} field runners`);
-				continue;
-			}
-			// Team layout: every runner carries its team (1 = yours, 2/3 the rivals).
-			const mobs = teamTags ? built.mobs.map((m, i) => ({ ...m, teamId: teamTags[i] + 1 })) : built.mobs;
 			if (mobErrors.length) {
 				errors.push(...mobErrors.map((e: MobError) => `mob field gate ${gate}: ${e.field} ${e.message}`));
 				continue;
@@ -442,24 +475,23 @@ export function buildCompareJobs(
 				errors.push(`gate ${gate} variant ${variant + 1}: ${res.errors.map(e => `${e.field}: ${e.message}`).join('; ')}`);
 				continue;
 			}
-			const player = team ? { ...(res.value as any).horses[0], teamId: 1 } : (res.value as any).horses[0];
-			const merged = mergeCanonicalField(player, gate, mobs);
-			// fieldRecord (a worker-side key, stripped before the engine): compact
-			// records then carry every runner's place and activations.
-			const request = { ...(res.value as any), horses: merged.horses, playerHorseIndex: merged.playerIndex, ...(team ? { fieldRecord: true } : {}) };
-			// Horse index -> slot (0 = the tested uma, i + 1 = field runner i).
-			const slotOf = team ? merged.horses.map((h: any, hi: number) => (hi === merged.playerIndex ? 0 : mobs.indexOf(h) + 1)) : undefined;
-			const setupKey = `gs|${mode}|${team ? 'team|' : ''}v${variant}|c${input.courseId}|g${gate}|${modeTag}|${hashString64(JSON.stringify({ g: input.ground, w: input.weather, s: input.season, t: input.time, gr: input.grade ?? null, h: request.horses }))}`;
+			const merged = mergeCanonicalField((res.value as any).horses[0], gate, built.mobs);
+			const request = {
+				...(res.value as any),
+				horses: merged.horses,
+				playerHorseIndex: merged.playerIndex,
+				...(askField ? { fieldRecord: true } : {}),
+			};
+			const setupKey = `gs|${mode}|v${variant}|c${input.courseId}|g${gate}|${modeTag}${fieldTag}|${hashString64(JSON.stringify({ g: input.ground, w: input.weather, s: input.season, t: input.time, gr: input.grade ?? null, h: request.horses }))}`;
 			for (let c = 0; c < groupSeeds.length; c += chunkSize) {
 				jobs.push({
-					id: `${variant}|${gate}|${c}`,
+					id: `${variant}|${gate}|${c}${jobTag}`,
 					setupKey,
 					request,
 					seeds: groupSeeds.slice(c, c + chunkSize),
 					mode,
 					distance: input.distance,
-					...(slotOf ? { slotOf } : {}),
-				} as PoolJob);
+				});
 			}
 		}
 	}
@@ -555,14 +587,10 @@ function buildResults(
 			sampleCount: input.sampleCount,
 			doneSeeds,
 			own: [cloneTally(tallies.own[0]), cloneTally(tallies.own[1])],
+			field: tallies.field.map(cloneTally),
+			fieldSeeds: tallies.fieldSeeds,
+			fieldSeedLimit: tallies.fieldLimit,
 			skills: [skillIdsOf(input.uma1), skillIdsOf(input.uma2)],
-			...(tallies.field ? {
-				team: {
-					tallies: [cloneField(tallies.field[0]), cloneField(tallies.field[1])] as [FieldTally, FieldTally],
-					teamOfSlot: [0, ...(input.teams ?? [])],
-					runnerSkills: input.mobPreset.runners.map((r) => (r.skills as unknown[]).map((sk) => (typeof sk === 'string' ? sk : String((sk as any)?.skillId ?? ''))).filter(Boolean)),
-				},
-			} : {}),
 		},
 	};
 }
@@ -570,13 +598,14 @@ function buildResults(
 /** The running tallies a compare keeps beside its aggregate. */
 interface Tallies {
 	own: [RunnerTally, RunnerTally];
-	field?: [FieldTally, FieldTally];
+	field: RunnerTally[];
+	fieldSeeds: number;
+	fieldLimit: number | null;
 }
 
 // Partial results hand out snapshots, as they do for the margins: the live
 // tallies keep growing after a paint.
 const cloneTally = (t: RunnerTally): RunnerTally => ({ races: t.races, placing: t.placing.slice(), activated: { ...t.activated } });
-const cloneField = (t: FieldTally): FieldTally => ({ races: t.races, teamWins: t.teamWins.slice(), runners: t.runners.map(cloneTally) });
 
 /** A build's skill ids (HorseState.skills is a Map of group -> skill id). */
 function skillIdsOf(horse: HorseState): string[] {
@@ -599,22 +628,32 @@ export async function runGlobalsimCompare(input: GlobalsimCompareInput): Promise
 	const layout: GlobalsimFieldLayout = input.fieldLayout ?? 'mob';
 
 	// ── sampling pass (compact per-seed records) ─────────────────────────────
-	const built = buildCompareJobs(input, seeds, 'compact');
+	const fieldRequested = input.fieldRecords === true;
+	const fieldPlan = fieldRecordPlan(input, seeds.length);
+	const fieldCount = fieldPlan.count;
+	const fieldLimit = fieldPlan.limit;
+	const built = buildCompareSamplingJobs(input, seeds, fieldCount);
 	if (built.errors.length) throw new Error(built.errors.join('\n'));
 	const jobs = interleaveVariants(built.jobs);
+	const fieldMaps = new Map<string, number[]>();
+	if (fieldCount > 0) {
+		for (const j of built.jobs) {
+			if ((j.request as any)?.fieldRecord !== true) continue;
+			fieldMaps.set(j.id, fieldRunnerOfHorse({ ...(j.request as any), secondPlayerIndex: j.secondPlayerIndex }));
+		}
+	}
 
 	const size = fieldSizeOf(input.mobPreset);
 	const agg = newAggregate(size);
 	const tallies: Tallies = {
 		own: [newRunnerTally(size), newRunnerTally(size)],
-		...(layout === 'team' ? { field: [newFieldTally(), newFieldTally()] as [FieldTally, FieldTally] } : {}),
+		field: fieldRequested ? input.mobPreset.runners.map(() => newRunnerTally(size)) : [],
+		fieldSeeds: 0,
+		fieldLimit,
 	};
-	const teamOfSlot = [0, ...(input.teams ?? [])];
-	// Team layout: the slot map of the job each record came from (its gate's field order).
-	const slotOfSeed = new Map<number, { a?: number[]; b?: number[] }>();
 	const marginBySeed = new Map<number, number>();       // seed → its pair margin (lengths)
 	const margins: number[] = [];
-	const pending = new Map<number, { a?: SeedCompactRecord; b?: SeedCompactRecord }>();
+	const pending = new Map<number, { a?: SeedCompactRecord; b?: SeedCompactRecord; mapA?: number[]; mapB?: number[] }>();
 	let lastPaintAt = 0;
 	let paintGap = 100; // ms between streaming paints; grows with the paint's own cost
 
@@ -636,6 +675,14 @@ export async function runGlobalsimCompare(input: GlobalsimCompareInput): Promise
 	const judge1 = compareSpurtJudge(input, input.uma1);
 	const judge2 = compareSpurtJudge(input, input.uma2);
 
+	const dropField = (...recs: Array<SeedCompactRecord | undefined>) => {
+		for (const r of recs) if (r && r.field !== undefined) delete r.field;
+	};
+	const countField = (a: SeedCompactRecord, b: SeedCompactRecord, mapA?: number[], mapB?: number[]) => {
+		if (!mapA || !mapB) return;
+		if (addCompareFieldSeed(tallies.field, a, b, mapA, mapB)) tallies.fieldSeeds++;
+	};
+
 	const pairIfReady = (seed: number) => {
 		const slot = pending.get(seed);
 		if (!slot || !slot.a || !slot.b) return;
@@ -652,7 +699,12 @@ export async function runGlobalsimCompare(input: GlobalsimCompareInput): Promise
 			const nBefore = agg.n;
 			addPairH2H(agg, [a, a2], [b1, b], input.distance);
 			// Race A's primary is UMA 1, race B's is UMA 2: their own records.
-			if (!a.error && !b.error) { addOwnRecord(tallies.own[0], a); addOwnRecord(tallies.own[1], b); }
+			if (!a.error && !b.error) {
+				addOwnRecord(tallies.own[0], a);
+				addOwnRecord(tallies.own[1], b);
+				countField(a, b, slot.mapA, slot.mapB);
+			}
+			dropField(a, b);
 			if (agg.n > nBefore) {
 				const m = agg.margins[agg.margins.length - 1];
 				marginBySeed.set(seed, m);
@@ -660,34 +712,30 @@ export async function runGlobalsimCompare(input: GlobalsimCompareInput): Promise
 			}
 			return;
 		}
-		if (a.error || b.error) { addPair(agg, a, b, input.distance); slotOfSeed.delete(seed); return; }
+		if (a.error || b.error) {
+			addPair(agg, a, b, input.distance);
+			dropField(a, b);
+			return;
+		}
 		addPair(agg, a, b, input.distance);
 		addOwnRecord(tallies.own[0], a);
 		addOwnRecord(tallies.own[1], b);
-		if (tallies.field) {
-			const maps = slotOfSeed.get(seed);
-			slotOfSeed.delete(seed);
-			if (maps?.a && maps.b) {
-				addFieldRecord(tallies.field[0], a, maps.a, teamOfSlot);
-				addFieldRecord(tallies.field[1], b, maps.b, teamOfSlot);
-			}
-		}
+		countField(a, b, slot.mapA, slot.mapB);
+		dropField(a, b);
 		const m = agg.margins[agg.margins.length - 1];
 		marginBySeed.set(seed, m);
 		margins.push(m);
 	};
-	const onRecord = (job: PoolJob, records: any[]) => {
-		const side = job.id.startsWith('1|') ? 'b' : 'a';
-		const slotOf = (job as PoolJob & { slotOf?: number[] }).slotOf;
+	const onRecord = (_job: PoolJob, records: any[]) => {
+		const side = _job.id.startsWith('1|') ? 'b' : 'a';
+		const map = fieldMaps.get(_job.id);
 		for (const r of records as SeedCompactRecord[]) {
 			const slot = pending.get(r.seed) || {};
 			slot[side] = r;
-			pending.set(r.seed, slot);
-			if (slotOf) {
-				const maps = slotOfSeed.get(r.seed) || {};
-				maps[side] = slotOf;
-				slotOfSeed.set(r.seed, maps);
+			if (map) {
+				if (side === 'a') slot.mapA = map; else slot.mapB = map;
 			}
+			pending.set(r.seed, slot);
 			pairIfReady(r.seed);
 		}
 		// Streaming paint (plan §4.1): the pane re-renders with the running
@@ -711,10 +759,18 @@ export async function runGlobalsimCompare(input: GlobalsimCompareInput): Promise
 		onChunk: onRecord,
 	});
 	let jobErrors: Array<{ jobId: string; error: string }> = [];
-	await underSignal(input.signal, pool, async () => {
-		const res = await pool.runJobs(jobs);
-		jobErrors = res.errors;
-	});
+	try {
+		await underSignal(input.signal, pool, async () => {
+			const res = await pool.runJobs(jobs);
+			jobErrors = res.errors;
+		});
+	} catch (e) {
+		if ((e as { name?: string } | null)?.name === 'AbortError' || input.signal?.aborted) {
+			// Stop keeps what streamed in, so the pane gets the latest tallies.
+			if (agg.n > 0) paint([], { min: null, max: null, mean: null, median: null }, Date.now() - startedAt);
+		}
+		throw e;
+	}
 	if (agg.n === 0) {
 		const detail = jobErrors.slice(0, 3).map(e => `${e.jobId}: ${e.error}`).join(' | ');
 		throw new Error(`GlobalSim sampling produced no results (${agg.seedErrors} seed errors${detail ? `; ${detail}` : ''})`);

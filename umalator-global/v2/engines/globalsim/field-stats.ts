@@ -1,12 +1,12 @@
 /**
- * Per-runner and per-team tallies for Compare's runner details and team mode.
+ * Per-runner and per-field tallies for Compare's field placements, team mode
+ * and the team standings.
  *
  * A RunnerTally counts one runner over a set of races: how often it finished in
  * each place and in how many races each skill activated (at least once). Compare
  * keeps one for Uma 1 and one for Uma 2 in every layout, from their own compact
- * records. In team mode (3v3v3) every race also carries a `field` block with
- * every runner's place and activations, and a FieldTally counts the whole field
- * of one build's races: each runner's tally and how often each team won.
+ * records. Team mode counts every runner of every team from the races' field
+ * records, in tallies sized to the real field.
  *
  * Licensed under GPL-3.0-or-later
  */
@@ -32,11 +32,14 @@ export interface FieldTally {
 
 export const newRunnerTally = (size = FIELD_SIZE): RunnerTally => ({ races: 0, placing: Array(size).fill(0), activated: {} });
 
-export const newFieldTally = (teamCount = 3): FieldTally => ({
+/** A field tally for `fieldSize` racers, so 18-racer fields get 18 places. */
+export const newFieldTally = (teamCount = 3, fieldSize = FIELD_SIZE): FieldTally => ({
 	races: 0,
 	teamWins: Array(teamCount).fill(0),
-	runners: Array.from({ length: FIELD_SIZE }, () => newRunnerTally()),
+	runners: Array.from({ length: fieldSize }, () => newRunnerTally(fieldSize)),
 });
+
+export const cloneRunnerTally = (t: RunnerTally): RunnerTally => ({ races: t.races, placing: t.placing.slice(), activated: { ...t.activated } });
 
 /** Count one race of one runner: its place (0-based) and the skills it activated. */
 export function addRunnerRace(t: RunnerTally, finishOrder: number | null | undefined, activations: Record<string, number> | undefined): void {
@@ -51,6 +54,14 @@ export function addOwnRecord(t: RunnerTally, rec: SeedCompactRecord): void {
 	addRunnerRace(t, rec.finishOrder, rec.skillActivations);
 }
 
+/** Average 1-based place of a runner, or NaN when it has no counted race. */
+export function runnerAvgPlace(t: RunnerTally): number {
+	if (!(t.races > 0)) return NaN;
+	let sum = 0;
+	for (let k = 0; k < t.placing.length; k++) sum += (k + 1) * t.placing[k];
+	return sum / t.races;
+}
+
 /**
  * Count one team race from its field block. `slotOf[h]` is the slot of the
  * runner at horse index h (0 = the tested uma, i + 1 = field runner i) and
@@ -60,6 +71,9 @@ export function addOwnRecord(t: RunnerTally, rec: SeedCompactRecord): void {
 export function addFieldRecord(t: FieldTally, rec: SeedCompactRecord, slotOf: number[], teamOfSlot: number[]): boolean {
 	const field = rec.field;
 	if (rec.error || !Array.isArray(field) || field.length !== slotOf.length) return false;
+	if (slotOf.length !== t.runners.length) return false;
+	if (teamOfSlot.length < field.length) return false;
+	for (const slot of slotOf) if (!Number.isInteger(slot) || slot < 0 || slot >= t.runners.length) return false;
 	t.races++;
 	field.forEach((f, h) => {
 		const slot = slotOf[h];
@@ -67,4 +81,103 @@ export function addFieldRecord(t: FieldTally, rec: SeedCompactRecord, slotOf: nu
 		if (f.finishOrder === 0) t.teamWins[teamOfSlot[slot]]++;
 	});
 	return true;
+}
+
+/** One record's field entries for the field runners, or null when it does not fit. */
+function fieldRunnerRows(
+	rec: SeedCompactRecord,
+	runnerOfHorse: number[],
+	runnerCount: number,
+): Array<[number, { finishOrder?: number | null; skillActivations?: Record<string, number> }]> | null {
+	if (rec.error || !Array.isArray(rec.field) || !Array.isArray(runnerOfHorse)) return null;
+	if (rec.field.length !== runnerOfHorse.length) return null;
+	const rows: Array<[number, { finishOrder?: number | null; skillActivations?: Record<string, number> }]> = [];
+	const seen = new Set<number>();
+	for (let h = 0; h < runnerOfHorse.length; h++) {
+		const slot = runnerOfHorse[h];
+		if (slot === -1) continue;
+		if (!Number.isInteger(slot) || slot < 0 || slot >= runnerCount || seen.has(slot)) return null;
+		seen.add(slot);
+		const entry = rec.field[h];
+		if (!entry) return null;
+		rows.push([slot, entry]);
+	}
+	return rows;
+}
+
+/**
+ * Count the field runners of a Compare seed's two races. `runnerOfHorse[h]`
+ * is the field runner index at horse index h, or -1 for a tested uma. Both
+ * records must fit, else nothing is counted so every runner keeps the same
+ * race count. Returns true when the seed was counted.
+ */
+export function addCompareFieldSeed(
+	tallies: RunnerTally[],
+	recA: SeedCompactRecord,
+	recB: SeedCompactRecord,
+	runnerOfHorseA: number[],
+	runnerOfHorseB: number[],
+): boolean {
+	const rowsA = fieldRunnerRows(recA, runnerOfHorseA, tallies.length);
+	const rowsB = fieldRunnerRows(recB, runnerOfHorseB, tallies.length);
+	if (!rowsA || !rowsB) return false;
+	for (const [slot, entry] of rowsA) addRunnerRace(tallies[slot], entry.finishOrder, entry.skillActivations);
+	for (const [slot, entry] of rowsB) addRunnerRace(tallies[slot], entry.finishOrder, entry.skillActivations);
+	return true;
+}
+
+/** A field runner's style and tally for the by-style summary. */
+export interface StyleTally {
+	strategy: string;
+	tally: RunnerTally;
+}
+
+/** One running style's field numbers, per uma of that style. */
+export interface StyleSummary {
+	strategy: string;
+	/** Field runners of this style that raced. */
+	umas: number;
+	races: number;
+	wins: number;
+	podium: number;
+	winRate: number;
+	podiumRate: number;
+	avgPlace: number;
+}
+
+/**
+ * One row per running style among the field runners that raced, best win rate
+ * first then average place. Every number is per uma of the style (wins of its
+ * runners over their races), so styles with different runner counts compare.
+ */
+export function summarizeFieldByStyle(entries: StyleTally[]): StyleSummary[] {
+	const by = new Map<string, { umas: number; races: number; wins: number; podium: number; placeSum: number }>();
+	for (const { strategy, tally } of entries) {
+		if (!tally || !(tally.races > 0)) continue;
+		let row = by.get(strategy);
+		if (!row) {
+			row = { umas: 0, races: 0, wins: 0, podium: 0, placeSum: 0 };
+			by.set(strategy, row);
+		}
+		row.umas++;
+		row.races += tally.races;
+		for (let k = 0; k < tally.placing.length; k++) {
+			const n = tally.placing[k];
+			if (k === 0) row.wins += n;
+			if (k < 3) row.podium += n;
+			row.placeSum += (k + 1) * n;
+		}
+	}
+	return [...by.entries()]
+		.map(([strategy, r]) => ({
+			strategy,
+			umas: r.umas,
+			races: r.races,
+			wins: r.wins,
+			podium: r.podium,
+			winRate: r.races > 0 ? r.wins / r.races : NaN,
+			podiumRate: r.races > 0 ? r.podium / r.races : NaN,
+			avgPlace: r.races > 0 ? r.placeSum / r.races : NaN,
+		}))
+		.sort((a, b) => b.winRate - a.winRate || a.avgPlace - b.avgPlace || a.strategy.localeCompare(b.strategy));
 }

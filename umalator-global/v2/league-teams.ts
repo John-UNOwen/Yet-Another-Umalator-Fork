@@ -1,9 +1,9 @@
 /**
- * Team league teams: a saved list of teams of exactly 3 umas.
+ * Team mode teams: a saved list of teams of 1 to 9 umas.
  *
  * Saved in localStorage, one entry per team, separate from the saved fields
- * (team-presets.ts). The league editor builds its teams here so the round
- * robin does not disturb the field Compare races against.
+ * (team-presets.ts). Team mode builds its teams here so its races do not disturb
+ * the fields Compare races against. Old teams of exactly 3 umas load unchanged.
  *
  * Licensed under GPL-3.0-or-later
  */
@@ -11,10 +11,12 @@
 import type { UmaState } from './uma-state';
 import { validateAndParseUmaJson } from './storage';
 import {
-	MAX_NAME, TEAM_LABELS, activeTeamTags, cleanName, newTeamId, uniqueName,
+	MAX_NAME, TEAM_LABELS, activeTeamTags, cleanName, newTeamId, uniqueName, sameRunners,
 } from './team-presets';
 import type { TeamTag } from './team-presets';
-import { LEAGUE_TEAM_SIZE } from './engines/globalsim/league';
+import {
+	MAX_RUNNERS_PER_TEAM, MIN_RUNNERS_PER_TEAM, RACES_PER_LINEUP_DEFAULT,
+} from './engines/globalsim/league';
 
 export const LEAGUE_STORAGE_KEY = 'umalator_v2_league_teams';
 export const LEAGUE_TEAM_NAME_FALLBACK = 'Team';
@@ -36,11 +38,11 @@ export function cleanLeagueTeamName(name: unknown): string {
 	return cleanName(name, LEAGUE_TEAM_NAME_FALLBACK);
 }
 
-/** A team from untrusted JSON: exactly 3 valid runners, else null. */
+/** A team from untrusted JSON: 1 to 9 valid runners, else null. */
 export function parseLeagueTeamData(json: unknown): LeagueTeamData | null {
 	if (!json || typeof json !== 'object') return null;
 	const j = json as Record<string, unknown>;
-	if (!Array.isArray(j.runners) || j.runners.length !== LEAGUE_TEAM_SIZE) return null;
+	if (!Array.isArray(j.runners) || j.runners.length < MIN_RUNNERS_PER_TEAM || j.runners.length > MAX_RUNNERS_PER_TEAM) return null;
 	const runners: UmaState[] = [];
 	for (const r of j.runners) {
 		const uma = validateAndParseUmaJson(r);
@@ -89,12 +91,27 @@ export function saveLeagueTeams(teams: LeagueTeam[]): boolean {
  * positions cleared, as the field editor copies runners into a field.
  */
 export function makeLeagueTeam(teams: LeagueTeam[], name: string, runners: UmaState[]): LeagueTeam {
-	if (runners.length !== LEAGUE_TEAM_SIZE) throw new Error(`A league team needs exactly ${LEAGUE_TEAM_SIZE} runners.`);
+	if (runners.length < MIN_RUNNERS_PER_TEAM || runners.length > MAX_RUNNERS_PER_TEAM) {
+		throw new Error(`A team needs ${MIN_RUNNERS_PER_TEAM} to ${MAX_RUNNERS_PER_TEAM} umas.`);
+	}
 	return {
 		id: newTeamId(teams.map((t) => t.id)),
 		name: uniqueName(cleanLeagueTeamName(name), teams.map((t) => t.name)),
 		runners: runners.map((u) => ({ ...u, forcedSkillPositions: {} })),
 	};
+}
+
+/** Append default umas to a team until it holds `size` runners. Returns it unchanged when it already does. */
+export function padTeamTo(team: LeagueTeam, size: number, fill: UmaState[]): LeagueTeam {
+	const want = Math.max(MIN_RUNNERS_PER_TEAM, Math.min(MAX_RUNNERS_PER_TEAM, Math.floor(size)));
+	if (team.runners.length >= want || fill.length === 0) return team;
+	const runners = team.runners.slice();
+	const start = runners.length;
+	for (let i = start; i < want; i++) {
+		const u = fill[(i - start) % fill.length];
+		runners.push({ ...u, forcedSkillPositions: {} });
+	}
+	return { ...team, runners };
 }
 
 export interface LeagueRivals {
@@ -103,10 +120,9 @@ export interface LeagueRivals {
 }
 
 /**
- * The Rival A and Rival B rows of a field as two teams, using the tags the
- * field would race with in team mode (activeTeamTags): its own tags with a
- * fixed gate, its row order otherwise. Null when either rival does not have
- * exactly 3 runners.
+ * The Rival A and Rival B rows of a saved field as two teams, by its team tags
+ * or gate rows (activeTeamTags). Null when either rival does not have exactly
+ * 3 runners.
  */
 export function leagueRivalsFromField(
 	field: { runners: UmaState[]; teams?: TeamTag[] },
@@ -119,7 +135,7 @@ export function leagueRivalsFromField(
 		.map((u) => ({ ...u, forcedSkillPositions: {} }));
 	const rivalA = pick(1);
 	const rivalB = pick(2);
-	if (rivalA.length !== LEAGUE_TEAM_SIZE || rivalB.length !== LEAGUE_TEAM_SIZE) return null;
+	if (rivalA.length !== 3 || rivalB.length !== 3) return null;
 	return { rivalA, rivalB };
 }
 
@@ -132,4 +148,140 @@ export function leagueRivalNames(fieldName: string, existingNames: Iterable<stri
 	const a = uniqueName(base + suffixA, names);
 	const b = uniqueName(base + suffixB, [...names, a]);
 	return [a, b];
+}
+
+/** Rival team names for a race import: "<race> · Your team", "<race> · Rival A", "<race> · Rival B". */
+export function leagueTeamNamesFor(label: string, existingNames: Iterable<string>): [string, string, string] {
+	const names = [...existingNames];
+	const base = cleanName(label, 'Race');
+	const out: string[] = [];
+	for (const teamLabel of TEAM_LABELS) {
+		const suffix = ` · ${teamLabel}`;
+		const stem = base.slice(0, MAX_NAME - suffix.length).trimEnd();
+		const name = uniqueName(stem + suffix, names);
+		names.push(name);
+		out.push(name);
+	}
+	return out as [string, string, string];
+}
+
+export interface LeagueTeamMerge {
+	teams: LeagueTeam[];
+	/** The reused or added team ids, in the order of the shared teams. */
+	ids: string[];
+	added: number;
+}
+
+/** Reuse a saved team with the same umas, else add the shared team. */
+export function mergeSharedTeams(existing: LeagueTeam[], shared: LeagueTeamData[]): LeagueTeamMerge {
+	const teams = existing.slice();
+	const ids: string[] = [];
+	let added = 0;
+	for (const sharedTeam of shared) {
+		const found = teams.find((t) => sameRunners(t.runners, sharedTeam.runners));
+		if (found) {
+			ids.push(found.id);
+			continue;
+		}
+		const team: LeagueTeam = {
+			id: newTeamId(teams.map((t) => t.id)),
+			name: uniqueName(cleanLeagueTeamName(sharedTeam.name), teams.map((t) => t.name)),
+			runners: sharedTeam.runners.map((u) => ({ ...u })),
+		};
+		teams.push(team);
+		ids.push(team.id);
+		added++;
+	}
+	return { teams, ids, added };
+}
+
+/**
+ * Three teams from 8 field runners and their team tags: the leader plus the two
+ * tag-0 runners, then tag 1 and tag 2 by field order. Null unless that is 3, 3
+ * and 3 runners. Saved teams with the same umas are reused, never copied.
+ */
+export function leagueTeamsFromTaggedField(
+	runners: UmaState[],
+	tags: TeamTag[] | null,
+	leader: UmaState,
+	existing: LeagueTeam[],
+	names?: [string, string, string],
+): LeagueTeamMerge | null {
+	if (!tags || tags.length !== runners.length || runners.length !== 8) return null;
+	const counts = [0, 0, 0];
+	for (const tag of tags) if (tag === 0 || tag === 1 || tag === 2) counts[tag]++;
+	if (counts[0] !== 2 || counts[1] !== 3 || counts[2] !== 3) return null;
+	const group = (tag: TeamTag) => runners.filter((_, i) => tags[i] === tag).map((u) => ({ ...u, forcedSkillPositions: {} }));
+	const lists = [[{ ...leader, forcedSkillPositions: {} }, ...group(0)], group(1), group(2)];
+	const teams = existing.slice();
+	const ids: string[] = [];
+	let added = 0;
+	for (let i = 0; i < lists.length; i++) {
+		const list = lists[i];
+		const found = teams.find((t) => sameRunners(t.runners, list));
+		if (found) {
+			ids.push(found.id);
+			continue;
+		}
+		const team = makeLeagueTeam(teams, names ? names[i] : TEAM_LABELS[i], list);
+		teams.push(team);
+		ids.push(team.id);
+		added++;
+	}
+	return { teams, ids, added };
+}
+
+/** Three teams from a saved or built-in field under activeTeamTags, else null. */
+export function leagueTeamsFromField(
+	field: { runners: UmaState[]; teams?: TeamTag[] },
+	fixedGate: boolean,
+	leader: UmaState,
+	existing: LeagueTeam[],
+): LeagueTeamMerge | null {
+	if (field.runners.length !== 8) return null;
+	return leagueTeamsFromTaggedField(field.runners, activeTeamTags(field, fixedGate), leader, existing);
+}
+
+/** Shared team payloads for a share link, in ticked order. */
+export function leagueTeamData(teams: LeagueTeam[]): LeagueTeamData[] {
+	return teams.map((t) => ({ name: t.name, runners: t.runners.map((u) => ({ ...u })) }));
+}
+
+export interface TeamMigration {
+	teams: LeagueTeam[];
+	ticked: string[];
+	format: { runnersPerTeam: number; teamsPerRace: number; racesPerLineup: number };
+	added: number;
+}
+
+/**
+ * An old Compare Team-layout field as three Team-mode teams, 3 umas each and
+ * 500 races per lineup. The saved list keeps old teams, and reuses any with the
+ * same umas, so running this again adds nothing.
+ */
+export function migrateCompareTeamLayout(
+	field: { runners: UmaState[]; teams?: TeamTag[] },
+	fixedGate: boolean,
+	leader: UmaState,
+	existing: LeagueTeam[],
+): TeamMigration | null {
+	const merged = leagueTeamsFromField(field, fixedGate, leader, existing);
+	if (!merged) return null;
+	return {
+		teams: merged.teams,
+		ticked: merged.ids,
+		format: { runnersPerTeam: 3, teamsPerRace: 3, racesPerLineup: RACES_PER_LINEUP_DEFAULT },
+		added: merged.added,
+	};
+}
+
+/** A team can race when it has at least `runnersPerTeam` umas (the card says what is missing). */
+export function teamEligible(team: LeagueTeam, runnersPerTeam: number): boolean {
+	return team.runners.length >= runnersPerTeam;
+}
+
+/** Keep ticked ids that still exist, in saved-list order. */
+export function tickedInOrder(teams: LeagueTeam[], ticked: Iterable<string>): string[] {
+	const set = new Set(ticked);
+	return teams.filter((t) => set.has(t.id)).map((t) => t.id);
 }

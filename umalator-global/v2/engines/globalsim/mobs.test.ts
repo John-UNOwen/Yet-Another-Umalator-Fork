@@ -12,12 +12,49 @@
 (globalThis as any).CC_GLOBAL = true;
 
 import test from 'tape';
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { parseMobPresets, buildMobField, deriveGate, FIELD_SIZE } from './mobs';
+import { buildCompareJobs } from './compare';
+import { HorseState } from '../../../../components/HorseDefTypes';
+import { GroundCondition, Weather, Season, Time } from '../../../../uma-skill-tools/RaceParameters';
 
 const presetsFile = path.join(__dirname, 'mob-presets.json');
 const raw = JSON.parse(fs.readFileSync(presetsFile, 'utf8'));
+
+test('built-in field requests stay byte-identical to origin/master', (t) => {
+	const repoRoot = path.resolve(__dirname, '../../../../');
+	const mergedTable = JSON.parse(fs.readFileSync(path.join(repoRoot, 'globalsim/skills.json'), 'utf8'));
+	const knownSkillIds = new Set<string>(Object.keys(mergedTable));
+	const courseIds = Object.keys(JSON.parse(fs.readFileSync(path.join(repoRoot, 'umalator-global/course_data.json'), 'utf8')));
+	const { presets } = parseMobPresets(raw);
+	const horse = new HorseState({
+		speed: 1000, stamina: 1000, power: 900, guts: 800, wisdom: 900,
+		strategy: 'Senkou', distanceAptitude: 'A', surfaceAptitude: 'A', strategyAptitude: 'A', mood: 2,
+	});
+	const expected: Record<string, string> = {
+		'bare-mob': '669ce43f089e5257e78350d2f478333fccafbf69bc33d21be7e61ac7aece7551',
+		'bare-h2h': '0908142175527f07752c17ba38b2d48a3f5dbf038dfabba3a6aec1eeb01dec7b',
+		'default-mob': '166e29ebc6e5d2c1ce2a0b7ada72eedb712220b484d597f54b530213eff7a1fa',
+		'default-h2h': 'be477a4a96a36ddd85d8897e624d797cb99d0b85f30727fa7121fa215dc08d5b',
+	};
+	for (const field of ['bare', 'default']) {
+		for (const layout of ['mob', 'h2h'] as const) {
+			const { jobs, errors } = buildCompareJobs({
+				uma1: horse, uma2: horse, courseId: '10504', distance: 2000,
+				ground: GroundCondition.Good, weather: Weather.Sunny, season: Season.Spring, time: Time.Midday,
+				knownSkillIds, courseIds, mobPreset: presets[field], fieldLayout: layout, fixedGate: 4,
+				skillData: mergedTable, paired: false,
+			}, [123456789], 'full');
+			t.same(errors, [], `${field} ${layout}: no errors`);
+			const bytes = JSON.stringify(jobs.map((job) => job.request));
+			const hash = crypto.createHash('sha256').update(bytes).digest('hex');
+			t.equal(hash, expected[`${field}-${layout}`], `${field} ${layout}: request bytes match origin/master`);
+		}
+	}
+	t.end();
+});
 
 test('default preset parses cleanly', (t) => {
 	const { presets, errors } = parseMobPresets(raw);

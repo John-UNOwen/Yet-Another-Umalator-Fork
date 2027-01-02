@@ -15,13 +15,24 @@
 /** Every version of this format starts with it. Gzip links start "H4sI" and plain ones "~". */
 const FAMILY = 'u';
 const PREFIX = FAMILY + '1';
+const TEAM_PREFIX_VERSION = FAMILY + '2';
 
 // Append-only: links store positions in these lists.
 const STRATEGIES = ['Nige', 'Senkou', 'Sasi', 'Oikomi', 'Oonige'];
 const APTITUDES = ['S', 'A', 'B', 'C', 'D', 'E', 'F', 'G'];
 const LAYOUTS = ['team', 'mob', 'h2h'];
-const MODES = ['compare', 'skill', 'optimizer'];
+const MODES = ['compare', 'skill', 'optimizer', 'team'];
 const FIELDS = ['bare', 'default'];
+
+// Team link limits. A link past one is refused, never expanded.
+const TEAM_RUNNERS_MIN = 1;
+const TEAM_RUNNERS_MAX = 9;
+const TEAM_TEAMS_MIN = 2;
+const TEAM_TEAMS_MAX = 18;
+const TEAM_FIELD_MAX = 18;
+const TEAM_TICKED_MAX = 18;
+const TEAM_RACES_MIN = 1;
+const TEAM_RACES_MAX = 10000;
 
 const STATS = ['speed', 'stamina', 'power', 'guts', 'wisdom'];
 const APTITUDE_KEYS = ['distanceAptitude', 'surfaceAptitude', 'strategyAptitude'];
@@ -435,11 +446,59 @@ function readField(r: BitReader, earlier: Json[]): Json {
 	return f;
 }
 
-function writeState(w: BitWriter, s: Json) {
+function writeTeamMode(w: BitWriter, team: Json, earlier: Json[]) {
+	if (!team || typeof team !== 'object') fail('no team');
+	const runnersPerTeam = team.runnersPerTeam;
+	const teamsPerRace = team.teamsPerRace;
+	const racesPerLineup = team.racesPerLineup;
+	if (!Number.isInteger(runnersPerTeam) || runnersPerTeam < TEAM_RUNNERS_MIN || runnersPerTeam > TEAM_RUNNERS_MAX) fail('bad team format');
+	if (!Number.isInteger(teamsPerRace) || teamsPerRace < TEAM_TEAMS_MIN || teamsPerRace > TEAM_TEAMS_MAX) fail('bad team format');
+	if (runnersPerTeam * teamsPerRace > TEAM_FIELD_MAX) fail('bad team format');
+	if (!Number.isInteger(racesPerLineup) || racesPerLineup < TEAM_RACES_MIN || racesPerLineup > TEAM_RACES_MAX) fail('bad race count');
+	w.int(runnersPerTeam - 1, 4);
+	w.int(teamsPerRace - TEAM_TEAMS_MIN, 5);
+	w.uint(racesPerLineup - 1, 0);
+	if (!Array.isArray(team.teams) || team.teams.length > TEAM_TICKED_MAX) fail('bad teams');
+	w.int(team.teams.length, 5);
+	for (const t of team.teams) {
+		if (!t || typeof t !== 'object') fail('bad team');
+		writeText(w, t.name);
+		if (!Array.isArray(t.runners) || t.runners.length < TEAM_RUNNERS_MIN || t.runners.length > TEAM_RUNNERS_MAX) fail('bad team');
+		w.int(t.runners.length, 4);
+		for (const u of t.runners) writeRunner(w, u, earlier);
+	}
+}
+
+function readTeamMode(r: BitReader, earlier: Json[]): Json {
+	const runnersPerTeam = r.int(4) + 1;
+	const teamsPerRace = r.int(5) + TEAM_TEAMS_MIN;
+	if (runnersPerTeam > TEAM_RUNNERS_MAX || teamsPerRace > TEAM_TEAMS_MAX || runnersPerTeam * teamsPerRace > TEAM_FIELD_MAX) fail('bad team format');
+	const racesPerLineup = r.uint(0) + 1;
+	if (racesPerLineup > TEAM_RACES_MAX) fail('bad race count');
+	const count = r.int(5);
+	if (count > TEAM_TICKED_MAX) fail('bad teams');
+	const teams: Json[] = [];
+	for (let i = 0; i < count; i++) {
+		const name = readText(r);
+		const runners = r.int(4);
+		if (runners < TEAM_RUNNERS_MIN || runners > TEAM_RUNNERS_MAX) fail('bad team');
+		teams.push({ name, runners: Array.from({ length: runners }, () => readRunner(r, earlier)) });
+	}
+	return { runnersPerTeam, teamsPerRace, racesPerLineup, teams };
+}
+
+function writeState(w: BitWriter, s: Json, version: 1 | 2 = 1) {
 	w.uint(s.courseId, 13);
 	for (const key of CONDITIONS) w.int(s[key], 3);
 	w.uint(s.samples, 9);
-	if (w.flag(s.mode !== undefined)) w.int(indexIn(MODES, s.mode), 2);
+	if (version === 2) {
+		if (s.mode !== 'team') fail('team links carry team mode');
+		w.flag(true);
+		w.int(3, 2);
+	} else if (w.flag(s.mode !== undefined)) {
+		if (s.mode === 'team') fail('team links use u2');
+		w.int(indexIn(MODES, s.mode), 2);
+	}
 	const earlier: Json[] = [];
 	writeRunner(w, s.uma1, earlier);
 	writeRunner(w, s.uma2, earlier);
@@ -451,13 +510,25 @@ function writeState(w: BitWriter, s: Json) {
 		for (const [, level] of hints) w.int(level as number, 3);
 	}
 	if (w.flag(s.field !== undefined)) writeField(w, s.field, earlier);
+	if (version === 2) {
+		w.flag(true);
+		writeTeamMode(w, s.team, earlier);
+	}
 }
 
-function readState(r: BitReader): Json {
+function readState(r: BitReader, version: 1 | 2 = 1): Json {
 	const s: Json = { courseId: r.uint(13) };
 	for (const key of CONDITIONS) s[key] = r.int(3);
 	s.samples = r.uint(9);
-	if (r.flag()) s.mode = pick(MODES, r.int(2));
+	if (version === 2) {
+		if (!r.flag()) fail('team link without mode');
+		if (r.int(2) !== 3) fail('not a team link');
+		s.mode = 'team';
+	} else if (r.flag()) {
+		const mode = r.int(2);
+		if (mode >= 3) fail('unknown value');
+		s.mode = pick(MODES, mode);
+	}
 	const earlier: Json[] = [];
 	s.uma1 = readRunner(r, earlier);
 	s.uma2 = readRunner(r, earlier);
@@ -468,6 +539,10 @@ function readState(r: BitReader): Json {
 		for (const id of readIds(r, count, '')) s.skillHints[id] = r.int(3);
 	}
 	if (r.flag()) s.field = readField(r, earlier);
+	if (version === 2) {
+		if (!r.flag()) fail('team link without team');
+		s.team = readTeamMode(r, earlier);
+	}
 	return s;
 }
 
@@ -491,11 +566,10 @@ function bodyLength(bits: number): number {
 	return (n + 2) % 3 === 0 ? n + 1 : n;
 }
 
-/** The state as bytes, or null when it holds something the format can't. Takes JSON data: no undefined values. */
-export function encodeShareState(state: unknown): Uint8Array | null {
+function encodeState(state: unknown, version: 1 | 2): Uint8Array | null {
 	try {
 		const w = new BitWriter();
-		writeState(w, state as Json);
+		writeState(w, state as Json, version);
 		const n = bodyLength(w.bits.length);
 		if (n + 2 > MAX_BYTES) return null;
 		const out = new Uint8Array(n + 2);
@@ -509,20 +583,39 @@ export function encodeShareState(state: unknown): Uint8Array | null {
 	}
 }
 
-/** The object encodeShareState was given, not validated, or null for damaged bytes. */
-export function decodeShareState(bytes: Uint8Array): Json | null {
+function decodeState(bytes: Uint8Array, version: 1 | 2): Json | null {
 	const n = bytes.length - 2;
 	if (n < 1 || bytes.length > MAX_BYTES) return null;
 	if (crc16(bytes.subarray(0, n)) !== bytes[n] * 256 + bytes[n + 1]) return null;
 	try {
 		const r = new BitReader(bytes, n * 8);
-		const state = readState(r);
+		const state = readState(r, version);
 		if (bodyLength(r.pos) !== n) return null;
 		while (r.pos < n * 8) if (r.flag()) return null;
 		return state;
 	} catch {
 		return null;
 	}
+}
+
+/** The u1 state as bytes, or null when it holds something the format can't. */
+export function encodeShareState(state: unknown): Uint8Array | null {
+	return encodeState(state, 1);
+}
+
+/** The u1 object encodeShareState was given, not validated, or null for damaged bytes. */
+export function decodeShareState(bytes: Uint8Array): Json | null {
+	return decodeState(bytes, 1);
+}
+
+/** The u2 Team-mode state as bytes, or null when it holds something the format can't. */
+export function encodeTeamState(state: unknown): Uint8Array | null {
+	return encodeState(state, 2);
+}
+
+/** The u2 object encodeTeamState was given, not validated, or null for damaged bytes. */
+export function decodeTeamState(bytes: Uint8Array): Json | null {
+	return decodeState(bytes, 2);
 }
 
 const BASE64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
@@ -532,11 +625,10 @@ export function isShareText(hash: string): boolean {
 	return hash.startsWith(FAMILY);
 }
 
-/** The state as link text, or null when the format can't hold it. */
-export function encodeShareText(state: unknown): string | null {
-	const bytes = encodeShareState(state);
+function encodeText(state: unknown, version: 1 | 2): string | null {
+	const bytes = encodeState(state, version);
 	if (!bytes) return null;
-	let out = PREFIX;
+	let out = version === 1 ? PREFIX : TEAM_PREFIX_VERSION;
 	for (let i = 0; i < bytes.length; i += 3) {
 		const v = (bytes[i] << 16) | ((bytes[i + 1] ?? 0) << 8) | (bytes[i + 2] ?? 0);
 		const chars = Math.min(4, bytes.length - i + 1);
@@ -545,10 +637,20 @@ export function encodeShareText(state: unknown): string | null {
 	return out;
 }
 
+/**
+ * The state as link text, or null when the format can't hold it. Team mode uses
+ * u2, every other mode keeps u1.
+ */
+export function encodeShareText(state: unknown): string | null {
+	const team = (state as Json | null)?.mode === 'team';
+	return encodeText(state, team ? 2 : 1);
+}
+
 /** The object in a link's text, not validated, or null when the text is damaged or of another version. */
 export function decodeShareText(text: string): Json | null {
-	if (!text.startsWith(PREFIX)) return null;
-	const chars = text.slice(PREFIX.length);
+	const prefix = text.startsWith(PREFIX) ? PREFIX : text.startsWith(TEAM_PREFIX_VERSION) ? TEAM_PREFIX_VERSION : null;
+	if (prefix === null) return null;
+	const chars = text.slice(prefix.length);
 	const size = Math.floor(chars.length * 3 / 4);
 	if (size > MAX_BYTES || chars.length % 4 === 1) return null;
 	const bytes = new Uint8Array(size);
@@ -564,5 +666,6 @@ export function decodeShareText(text: string): Json | null {
 			buffer &= (1 << held) - 1;
 		}
 	}
-	return buffer === 0 ? decodeShareState(bytes) : null;
+	if (buffer !== 0) return null;
+	return decodeState(bytes, prefix === PREFIX ? 1 : 2);
 }

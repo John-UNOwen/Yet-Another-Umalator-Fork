@@ -11,9 +11,11 @@
 (globalThis as any).CC_GLOBAL = true;
 
 import test from 'tape';
-import { encodeShareState, decodeShareState, encodeShareText, decodeShareText, isShareText } from './share-link-codec';
-import { serializeStateToHash, deserializeStateFromHash } from './storage';
-import { sameField, parseTeamData } from './team-presets';
+import { encodeShareState, decodeShareState, encodeTeamState, decodeTeamState, encodeShareText, decodeShareText, isShareText } from './share-link-codec';
+import { serializeStateToHash, deserializeStateFromHash, loadSession, parseFieldSettings } from './storage';
+import { sameField, parseTeamData, mobRunnerToUma } from './team-presets';
+import mobPresets from './engines/globalsim/mob-presets.json';
+import { migrateCompareTeamLayout } from './league-teams';
 
 // The reader logs every link it refuses, and these tests feed it thousands.
 console.error = () => {};
@@ -106,6 +108,23 @@ const NEW_LINKS: [string, unknown, string][] = [
 	['real-sized', REAL_SIZED, 'u1SjgmIViL4lornTnaWdEClAAGKqqqqqqqc0BcyYnoGeCHw_MFQQqsIQSgiYjyTKUIQP49x0D5OAqAHb4Wqkhu0bNmyAkwIGGUlXXwSktAD1CezRDBhRAzIvU6hZEoa17AKdpMM5SP4pF4SUbxKMJeaEoQlKIVKcmkQgwnwVd9KNUAdvrnNavGsmptSGmqNUtWFNSa_UECT7-rdCquH2luZJ-rRMubD12dEHTLz6IM2nLsyIMe_h5QKGalDFWXVS5mKUzAEJ5G7qIAARAACIAARAACQABSd-oAQoAAgADc2w'],
 ];
 
+/** A Team-mode state with a format, a race count and two ticked teams. */
+const TEAM_STATE = state({
+	mode: 'team',
+	field: { seed: 123456, paired: false, layout: 'mob', gate: 'auto', preset: 'default' },
+	team: {
+		runnersPerTeam: 3, teamsPerRace: 3, racesPerLineup: 500,
+		teams: [
+			{ name: 'Your team', runners: [uma({ outfitId: '100101', skills: ['200331'] }), uma({ speed: 1401, strategy: 'Nige' }), uma({ speed: 1302, strategy: 'Sasi' })] },
+			{ name: 'Rival A', runners: [uma({ speed: 1201 }), uma({ speed: 1202 }), uma({ speed: 1203 })] },
+		],
+	},
+});
+
+const TEAM_LINKS: [string, unknown, string][] = [
+	['team state', TEAM_STATE, 'u2SQomL9PJ36mYBIAAU8cswAB4kCv-kggH0FlZ39eSDplw7TfBlAAJCryEAkKiwUCupae2HYggmhSxACQpZABIUswAgADrvA'],
+];
+
 test('older links load as before, percent-encoded or not', async (t) => {
 	for (const [name, sent, link] of OLD_LINKS) {
 		t.deepEqual(json(await deserializeStateFromHash(link)), loaded(sent), name);
@@ -119,6 +138,151 @@ test('compact links keep their exact text and load', async (t) => {
 		t.equal(await serializeStateToHash(sent as any), link, `${name}: text`);
 		t.deepEqual(json(await deserializeStateFromHash(link)), loaded(sent), `${name}: state`);
 	}
+	t.end();
+});
+
+test('Team links use u2 and other modes keep u1', (t) => {
+	t.equal(encodeShareText(TEAM_STATE)!.slice(0, 2), 'u2');
+	t.ok(/^u2[A-Za-z0-9_-]*[A-Za-z0-9]$/.test(encodeShareText(TEAM_STATE)!));
+	t.equal(encodeShareText({ ...TEAM_STATE, team: undefined }), null, 'a Team-mode state without team data cannot use u2');
+	t.equal(encodeShareState(TEAM_STATE), null, 'the u1 writer refuses Team mode');
+	t.equal(encodeTeamState({ ...TEAM_STATE, mode: 'compare' }), null, 'the u2 writer refuses other modes');
+	t.equal(decodeShareState(encodeTeamState(TEAM_STATE)!), null, 'the u1 reader refuses a u2 body');
+	t.equal(decodeTeamState(encodeShareState(FULL)!), null, 'the u2 reader refuses a u1 body');
+	t.deepEqual(json(decodeShareText(encodeShareText(TEAM_STATE)!)), json(TEAM_STATE), 'u2 text round-trips');
+	t.end();
+});
+
+test('pinned Team links load and write the same text', async (t) => {
+	for (const [name, sent, link] of TEAM_LINKS) {
+		t.equal(await serializeStateToHash(sent as any), link, `${name}: text`);
+		t.deepEqual(json(await deserializeStateFromHash(link)), loaded(sent), `${name}: state`);
+	}
+	t.end();
+});
+
+test('Team link round-trips every format and team size', (t) => {
+	const team = (name: string, count: number) => ({
+		name,
+		runners: Array.from({ length: count }, (_, i) => uma({ speed: 1000 + i * 10, skills: i % 2 ? ['200331', '100011'] : [] })),
+	});
+	const cases: [string, any][] = [
+		['no ticked teams', state({ mode: 'team', team: { runnersPerTeam: 3, teamsPerRace: 3, racesPerLineup: 500, teams: [] } })],
+		['one team of one uma', state({ mode: 'team', team: { runnersPerTeam: 1, teamsPerRace: 2, racesPerLineup: 1, teams: [team('Solo', 1)] } })],
+		['18 ticked teams of 1', state({ mode: 'team', team: { runnersPerTeam: 1, teamsPerRace: 18, racesPerLineup: 10000, teams: Array.from({ length: 18 }, (_, i) => team(`T${i}`, 1)) } })],
+		['2 teams of 9', state({ mode: 'team', team: { runnersPerTeam: 9, teamsPerRace: 2, racesPerLineup: 500, teams: [team('A', 9), team('B', 9)] } })],
+		['18 teams of 9 sits out', state({ mode: 'team', team: { runnersPerTeam: 1, teamsPerRace: 2, racesPerLineup: 500, teams: Array.from({ length: 18 }, (_, i) => team(`T${i}`, 9)) } })],
+		['unicode names', state({ mode: 'team', team: { runnersPerTeam: 2, teamsPerRace: 2, racesPerLineup: 500, teams: [team('Ünï 馬 🐎', 2), team('', 1)] } })],
+		['forced positions and hints', state({
+			mode: 'team', skillHints: { '200331': 3 },
+			team: { runnersPerTeam: 2, teamsPerRace: 2, racesPerLineup: 7, teams: [{ name: 'A', runners: [uma({ forcedSkillPositions: { '200331': '1200' }, fastLearner: true, rosterRating: 1234 }), uma()] }] },
+		})],
+	];
+	for (const [name, s] of cases) {
+		const text = encodeShareText(s);
+		t.ok(text && /^u2[A-Za-z0-9_-]*[A-Za-z0-9]$/.test(text), `${name}: u2 text`);
+		t.deepEqual(json(decodeShareText(text!)), json(s), `${name}: same JSON`);
+	}
+	t.end();
+});
+
+test('Team links are validated as untrusted input', async (t) => {
+	const bad = [
+		['a bad runner', state({ mode: 'team', team: { runnersPerTeam: 1, teamsPerRace: 2, racesPerLineup: 500, teams: [{ name: 'x', runners: [{ speed: 'fast' }] }] } })],
+		['zero runners in a team', state({ mode: 'team', team: { runnersPerTeam: 1, teamsPerRace: 2, racesPerLineup: 500, teams: [{ name: 'x', runners: [] }] } })],
+		['ten runners in a team', state({ mode: 'team', team: { runnersPerTeam: 1, teamsPerRace: 2, racesPerLineup: 500, teams: [{ name: 'x', runners: Array.from({ length: 10 }, () => uma()) }] } })],
+		['19 ticked teams', state({ mode: 'team', team: { runnersPerTeam: 1, teamsPerRace: 2, racesPerLineup: 500, teams: Array.from({ length: 19 }, (_, i) => ({ name: `T${i}`, runners: [uma()] })) } })],
+		['format over 18 racers', state({ mode: 'team', team: { runnersPerTeam: 9, teamsPerRace: 3, racesPerLineup: 500, teams: [{ name: 'x', runners: [uma()] }] } })],
+		['zero races per lineup', state({ mode: 'team', team: { runnersPerTeam: 1, teamsPerRace: 2, racesPerLineup: 0, teams: [{ name: 'x', runners: [uma()] }] } })],
+		['missing team block', state({ mode: 'team' })],
+	];
+	for (const [name, s] of bad) {
+		const link = await serializeStateToHash(s as any);
+		t.equal(await deserializeStateFromHash(link), null, name);
+	}
+	t.end();
+});
+
+test('old Compare Team-layout links and sessions migrate to three teams', async (t) => {
+	const fieldRunners = ((mobPresets as any).default.runners as any[]).map((r, i) => ({ ...mobRunnerToUma(r), speed: 1000 + i }));
+	const oldLinkState = state({
+		mode: 'compare',
+		uma1: uma({ speed: 900 }),
+		field: {
+			layout: 'team', gate: 'auto', preset: 'team:abc123xyz',
+			team: { name: 'Shared field', runners: fieldRunners, teams: [0, 0, 1, 1, 1, 2, 2, 2] },
+		},
+	});
+	const link = await serializeStateToHash(oldLinkState);
+	t.ok(link.startsWith('u1'), 'an old Compare link stays u1');
+	const back = (await deserializeStateFromHash(link))!;
+	t.equal(back.mode, 'compare');
+	t.equal(back.field!.layout, 'team');
+	const migrated = migrateCompareTeamLayout(back.field!.team as any, false, back.uma1, [])!;
+	t.equal(migrated.ticked.length, 3);
+	t.deepEqual(migrated.teams.map((x) => x.runners.length), [3, 3, 3]);
+	t.equal(migrated.teams[0].runners[0].speed, 900, 'Uma 1 leads the first team');
+	t.deepEqual(migrated.teams[0].runners.slice(1).map((u) => u.speed), [1000, 1001], 'its two teammates are the row team');
+	t.deepEqual(migrated.format, { runnersPerTeam: 3, teamsPerRace: 3, racesPerLineup: 500 });
+	const again = migrateCompareTeamLayout(back.field!.team as any, false, back.uma1, migrated.teams)!;
+	t.equal(again.added, 0, 'reopening the link adds no teams');
+	t.deepEqual(again.ticked, migrated.ticked);
+
+	const mem = new Map<string, string>();
+	const g = globalThis as any;
+	const saved = g.localStorage;
+	g.localStorage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); } };
+	try {
+		mem.set('umalator_v2_session', JSON.stringify({
+			courseId: 10506, ground: 1, weather: 1, season: 4, time: 2, samples: 500, mode: 'compare',
+			uma1: uma({ speed: 901 }), uma2: uma(),
+			field: { seed: 5, layout: 'team', gate: 'auto', preset: 'default' },
+		}));
+		const session = loadSession()!;
+		t.equal(session.mode, 'compare');
+		t.equal(session.field!.layout, 'team');
+		const builtin = { runners: ((mobPresets as any).default.runners as any[]).map((r) => mobRunnerToUma(r)) };
+		const fromSession = migrateCompareTeamLayout(builtin, false, session.uma1, [])!;
+		t.equal(fromSession.ticked.length, 3);
+		t.deepEqual(fromSession.teams.map((x) => x.runners.length), [3, 3, 3]);
+		t.equal(fromSession.teams[0].runners[0].speed, 901, 'the session Uma 1 leads its team');
+		t.deepEqual(fromSession.ticked.length, 3);
+		const sessionAgain = migrateCompareTeamLayout(builtin, false, session.uma1, fromSession.teams)!;
+		t.equal(sessionAgain.added, 0, 'reloading the session adds no teams');
+	} finally {
+		g.localStorage = saved;
+	}
+	t.equal(parseFieldSettings(JSON.parse('{"layout":"team"}')).layout, 'team', 'old layout parses for migration');
+	t.end();
+});
+
+test('a cut-off Team link or one wrong character never loads', async (t) => {
+	for (const [name, , link] of TEAM_LINKS) {
+		for (let n = 0; n < link.length; n++) t.equal(await deserializeStateFromHash(link.slice(0, n)), null, `${name} at ${n}`);
+		const chars = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'];
+		for (let i = 0; i < link.length; i++) {
+			const wrong = link.slice(0, i) + (link[i] === 'A' ? 'B' : 'A') + link.slice(i + 1);
+			t.equal(await deserializeStateFromHash(wrong), null, `${name} wrong at ${i}`);
+			for (const c of chars.slice(0, 8)) if (c !== link[i] && decodeShareText(link.slice(0, i) + c + link.slice(i + 1))) t.fail(`${name}: ${c} at ${i}`);
+		}
+	}
+	t.end();
+});
+
+test('hostile u2 bytes with a valid checksum are refused or bounded', (t) => {
+	const rnd = randomFrom(11);
+	let nonNull = 0;
+	for (let i = 0; i < 2000; i++) {
+		const body = Uint8Array.from({ length: Math.floor(rnd() * 120) }, () => Math.floor(rnd() * 256));
+		const s = decodeTeamState(withChecksum(body));
+		if (s) {
+			nonNull++;
+			t.ok(JSON.stringify(s).length < 200000, 'bounded size');
+		}
+	}
+	for (const fill of [0, 255]) t.equal(decodeTeamState(withChecksum(new Uint8Array(30000).fill(fill))), null, `30000 bytes of ${fill}`);
+	t.equal(decodeTeamState(new Uint8Array(10_000_000)), null, 'a huge input');
+	t.ok(nonNull >= 0);
 	t.end();
 });
 

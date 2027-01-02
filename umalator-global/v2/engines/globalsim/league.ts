@@ -1,159 +1,315 @@
 /**
- * Team league: the round-robin maths, kept pure so the UI, the runner and the
- * tests share one definition of the matchups and the numbers.
+ * Team mode: lineups, gate arrangements, tallies and standings, kept pure so the
+ * UI, the runner and the tests share one definition.
  *
- * A league of n selected teams (3 to 12) races every combination of 3 teams,
- * C(n, 3) lineups. A lineup races `samplesPerLineup` 3v3v3 races. Each sample
- * puts one of the three teams in the tested-uma slot (team-layout slot 0) and
- * the other two teams in the rest of the field. The samples split as evenly as
- * possible between the three teams, and the two rivals rotate with the tested
- * slot, so every team holds each of the three local places about equally often.
- *
- * Every runner's place comes from the race's field record, the tested runner
- * included, so the tested-uma slot cannot flatter the team that holds it. Each
- * team races C(n - 1, 2) lineups with the same number of samples, which makes
- * the overall win rate a fair ranking.
+ * A run races every combination of `teamsPerRace` ticked teams (a lineup). Each
+ * lineup races its seeds and assigns the whole field to gates with seed-derived
+ * shuffles, using many independent shuffles per lineup instead of rotating one
+ * order for every seed. Each shuffle supplies a few rotations of the gates, and
+ * seeds are split evenly across arrangements, so a worker prepares each
+ * arrangement once. Team order rotates by lineup and the player slot by
+ * arrangement. Every place and activation comes from the race's field record,
+ * so every runner is treated alike.
  *
  * Licensed under GPL-3.0-or-later
  */
 
-/** Runners on a league team. */
-export const LEAGUE_TEAM_SIZE = 3;
-/** Teams in one race (3v3v3). */
-export const LEAGUE_TEAMS_PER_RACE = 3;
-export const LEAGUE_MIN_TEAMS = LEAGUE_TEAMS_PER_RACE;
-/** Every 3-team combination is a lineup: 12 teams make C(12, 3) = 220 lineups. */
-export const LEAGUE_MAX_TEAMS = 12;
-export const LEAGUE_SAMPLES_MIN = 1;
-export const LEAGUE_SAMPLES_DEFAULT = 100;
-export const LEAGUE_SAMPLES_MAX = 10000;
-/** A team wins one race in three when all three are equal. */
-export const LEAGUE_CHANCE_WIN_RATE = 1 / LEAGUE_TEAMS_PER_RACE;
+import { MAX_FIELD_SIZE } from './mobs';
+import { addRunnerRace, cloneRunnerTally, newRunnerTally, RunnerTally } from './field-stats';
 
-/** Number of 3-team lineups from n teams (0 when n is below 3). */
-export function lineupCount(teamCount: number): number {
-	if (!Number.isInteger(teamCount) || teamCount < LEAGUE_TEAMS_PER_RACE) return 0;
-	return (teamCount * (teamCount - 1) * (teamCount - 2)) / 6;
+export const MIN_RUNNERS_PER_TEAM = 1;
+export const MAX_RUNNERS_PER_TEAM = 9;
+export const MIN_TEAMS_PER_RACE = 2;
+export const MAX_TEAMS_PER_RACE = MAX_FIELD_SIZE;
+export const DEFAULT_RUNNERS_PER_TEAM = 3;
+export const DEFAULT_TEAMS_PER_RACE = 3;
+export const MAX_TICKED_TEAMS = 18;
+export const MAX_LINEUPS = 1000;
+export const MAX_TOTAL_RACES = 2_200_000;
+export const RACES_PER_LINEUP_DEFAULT = 500;
+export const RACES_PER_LINEUP_MIN = 1;
+export const RACES_PER_LINEUP_MAX = 10000;
+/** Arrangements per lineup. 50 stays within 10% of the old cost at 19 threads, while 100 was over 20% slower at 9 racers. */
+export const MAX_ARRANGEMENTS_PER_LINEUP = 50;
+/** Rotations taken from one shuffle before a fresh seed-derived shuffle starts. */
+const ROTATIONS_PER_SHUFFLE = 3;
+
+export interface TeamFormat {
+	runnersPerTeam: number;
+	teamsPerRace: number;
 }
 
-/** All 3-team combinations of 0..teamCount-1, indices ascending, lexicographic order. */
-export function lineups(teamCount: number): [number, number, number][] {
-	const out: [number, number, number][] = [];
-	if (!Number.isInteger(teamCount) || teamCount < LEAGUE_TEAMS_PER_RACE) return out;
-	for (let a = 0; a < teamCount; a++) {
-		for (let b = a + 1; b < teamCount; b++) {
-			for (let c = b + 1; c < teamCount; c++) out.push([a, b, c]);
+export const DEFAULT_TEAM_FORMAT: TeamFormat = {
+	runnersPerTeam: DEFAULT_RUNNERS_PER_TEAM,
+	teamsPerRace: DEFAULT_TEAMS_PER_RACE,
+};
+
+const integer = (v: number, fallback: number): number => (Number.isFinite(v) ? Math.round(v) : fallback);
+const clampInt = (v: number, lo: number, hi: number, fallback: number): number => Math.max(lo, Math.min(hi, integer(v, fallback)));
+
+/** Clamp both format values into range and keep the field at most 18 racers. */
+export function clampTeamFormat(format: Partial<TeamFormat>): TeamFormat {
+	let runnersPerTeam = clampInt(format.runnersPerTeam ?? DEFAULT_RUNNERS_PER_TEAM, MIN_RUNNERS_PER_TEAM, MAX_RUNNERS_PER_TEAM, DEFAULT_RUNNERS_PER_TEAM);
+	let teamsPerRace = clampInt(format.teamsPerRace ?? DEFAULT_TEAMS_PER_RACE, MIN_TEAMS_PER_RACE, MAX_TEAMS_PER_RACE, DEFAULT_TEAMS_PER_RACE);
+	if (runnersPerTeam * teamsPerRace > MAX_FIELD_SIZE) {
+		teamsPerRace = Math.max(MIN_TEAMS_PER_RACE, Math.floor(MAX_FIELD_SIZE / runnersPerTeam));
+		if (runnersPerTeam * teamsPerRace > MAX_FIELD_SIZE) {
+			runnersPerTeam = Math.max(MIN_RUNNERS_PER_TEAM, Math.floor(MAX_FIELD_SIZE / teamsPerRace));
 		}
+	}
+	return { runnersPerTeam, teamsPerRace };
+}
+
+/** Change umas per team. Teams per race is lowered if the field would pass 18 racers. */
+export function setRunnersPerTeam(prev: TeamFormat, value: number): { format: TeamFormat; notice: string | null } {
+	const before = clampTeamFormat(prev);
+	const runnersPerTeam = clampInt(value, MIN_RUNNERS_PER_TEAM, MAX_RUNNERS_PER_TEAM, before.runnersPerTeam);
+	const maxTeams = Math.floor(MAX_FIELD_SIZE / runnersPerTeam);
+	const teamsPerRace = Math.min(before.teamsPerRace, Math.max(MIN_TEAMS_PER_RACE, maxTeams));
+	const format = { runnersPerTeam, teamsPerRace };
+	const notice = teamsPerRace !== before.teamsPerRace
+		? `Teams per race lowered to ${teamsPerRace} so ${runnersPerTeam} umas per team fit in ${MAX_FIELD_SIZE} racers.`
+		: null;
+	return { format, notice };
+}
+
+/** Change teams per race. Umas per team is lowered if the field would pass 18 racers. */
+export function setTeamsPerRace(prev: TeamFormat, value: number): { format: TeamFormat; notice: string | null } {
+	const before = clampTeamFormat(prev);
+	const teamsPerRace = clampInt(value, MIN_TEAMS_PER_RACE, MAX_TEAMS_PER_RACE, before.teamsPerRace);
+	const maxRunners = Math.floor(MAX_FIELD_SIZE / teamsPerRace);
+	const runnersPerTeam = Math.min(before.runnersPerTeam, Math.max(MIN_RUNNERS_PER_TEAM, maxRunners));
+	const format = { runnersPerTeam, teamsPerRace };
+	const notice = runnersPerTeam !== before.runnersPerTeam
+		? `Umas per team lowered to ${runnersPerTeam} so ${teamsPerRace} teams fit in ${MAX_FIELD_SIZE} racers.`
+		: null;
+	return { format, notice };
+}
+
+/** Clamp typed races per lineup into the accepted range, as a whole number. */
+export function clampRacesPerLineup(value: number): number {
+	if (!Number.isFinite(value)) return RACES_PER_LINEUP_DEFAULT;
+	return Math.max(RACES_PER_LINEUP_MIN, Math.min(RACES_PER_LINEUP_MAX, Math.round(value)));
+}
+
+/** A team wins one race in K when all K teams are equal. */
+export function chanceWinRate(teamsPerRace: number): number {
+	return teamsPerRace > 0 ? 1 / teamsPerRace : 0;
+}
+
+function binomial(n: number, k: number): number {
+	if (!Number.isInteger(n) || !Number.isInteger(k) || k < 0 || k > n) return 0;
+	let out = 1;
+	for (let i = 1; i <= k; i++) out = (out * (n - k + i)) / i;
+	return Math.round(out);
+}
+
+/** Number of lineups: C(n, K), zero when fewer than K teams are ticked. */
+export function lineupCount(teamCount: number, teamsPerRace: number = DEFAULT_TEAMS_PER_RACE): number {
+	if (!Number.isInteger(teamCount) || !Number.isInteger(teamsPerRace) || teamCount < teamsPerRace || teamsPerRace < 1) return 0;
+	return binomial(teamCount, teamsPerRace);
+}
+
+/** Every K-team combination of 0..teamCount-1, indices ascending, lexicographic order. */
+export function lineups(teamCount: number, teamsPerRace: number = DEFAULT_TEAMS_PER_RACE): number[][] {
+	const out: number[][] = [];
+	if (!Number.isInteger(teamCount) || !Number.isInteger(teamsPerRace) || teamsPerRace < 1 || teamCount < teamsPerRace) return out;
+	const current: number[] = [];
+	const walk = (start: number) => {
+		if (current.length === teamsPerRace) {
+			out.push(current.slice());
+			return;
+		}
+		for (let i = start; i <= teamCount - (teamsPerRace - current.length); i++) {
+			current.push(i);
+			walk(i + 1);
+			current.pop();
+		}
+	};
+	walk(0);
+	return out;
+}
+
+/** Races a run of `teamCount` ticked teams will race. Zero when there is no lineup. */
+export function plannedRaceCount(teamCount: number, format: TeamFormat, racesPerLineup: number): number {
+	const races = Math.floor(racesPerLineup);
+	if (!Number.isFinite(races) || races < 1) return 0;
+	return lineupCount(teamCount, format.teamsPerRace) * races;
+}
+
+/** Why this ticked team count is over a limit, or null. */
+export function tickLimitProblem(teamCount: number, format: TeamFormat, racesPerLineup: number): string | null {
+	if (teamCount > MAX_TICKED_TEAMS) {
+		return `At most ${MAX_TICKED_TEAMS.toLocaleString('en-US')} teams can be ticked (${teamCount} selected).`;
+	}
+	const count = lineupCount(teamCount, format.teamsPerRace);
+	if (count > MAX_LINEUPS) {
+		return `${teamCount} teams make ${count.toLocaleString('en-US')} lineups, over the ${MAX_LINEUPS.toLocaleString('en-US')} lineup limit.`;
+	}
+	const races = plannedRaceCount(teamCount, format, racesPerLineup);
+	if (races > MAX_TOTAL_RACES) {
+		return `${count.toLocaleString('en-US')} lineups at ${Math.floor(racesPerLineup).toLocaleString('en-US')} races each is ${races.toLocaleString('en-US')} races, over the ${MAX_TOTAL_RACES.toLocaleString('en-US')} race limit.`;
+	}
+	return null;
+}
+
+/** Why the current ticked teams cannot run, or null. */
+export function runProblem(teamCount: number, format: TeamFormat, racesPerLineup: number): string | null {
+	if (teamCount < format.teamsPerRace) {
+		return `Tick at least ${format.teamsPerRace} teams (${teamCount} selected).`;
+	}
+	return tickLimitProblem(teamCount, format, racesPerLineup);
+}
+
+/** A team can race when it holds at least `runnersPerTeam` umas. Extra umas sit out. */
+export function teamSizeProblem(runnerCount: number, runnersPerTeam: number): string | null {
+	return runnerCount < runnersPerTeam
+		? `Needs ${runnersPerTeam} umas, has ${runnerCount}.`
+		: null;
+}
+
+/**
+ * Seed-derived shuffle of 0..size-1. `out[slot]` is the gate of that slot.
+ * The same seed and size always give the same permutation.
+ */
+export function gateShuffle(seed: number, size: number): number[] {
+	const out = Array.from({ length: size }, (_, i) => i);
+	let a = (seed >>> 0) + 0x6D2B79F5;
+	const next = () => {
+		a |= 0;
+		a = (a + 0x6D2B79F5) | 0;
+		let t = Math.imul(a ^ (a >>> 15), 1 | a);
+		t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+	};
+	for (let i = size - 1; i > 0; i--) {
+		const j = Math.floor(next() * (i + 1));
+		[out[i], out[j]] = [out[j], out[i]];
 	}
 	return out;
 }
 
-/** Clamp typed samples-per-lineup into the accepted range, as a whole number. */
-export function clampSamplesPerLineup(value: number): number {
-	if (!Number.isFinite(value)) return LEAGUE_SAMPLES_DEFAULT;
-	return Math.max(LEAGUE_SAMPLES_MIN, Math.min(LEAGUE_SAMPLES_MAX, Math.round(value)));
+/** The gate of each slot when a shuffled field is rotated by `shift` gates. */
+export function arrangementGates(base: readonly number[], shift: number, size: number): number[] {
+	if (size <= 0) return [];
+	const s = ((Math.trunc(shift) % size) + size) % size;
+	return Array.from({ length: size }, (_, slot) => (base[slot] + s) % size);
 }
 
-/** Races a league of n teams at the given samples per lineup will run. */
-export function leagueRaceCount(teamCount: number, samplesPerLineup: number): number {
-	const samples = Math.floor(samplesPerLineup);
-	if (!Number.isFinite(samples) || samples < 1) return 0;
-	return lineupCount(teamCount) * samples;
+/** Rotate a team list by `shift` places so teams take turns first. */
+export function rotateTeams<T>(teams: readonly T[], shift: number): T[] {
+	const n = teams.length;
+	if (n === 0) return [];
+	const s = ((Math.trunc(shift) % n) + n) % n;
+	return Array.from({ length: n }, (_, i) => teams[(i + s) % n]);
 }
 
-export interface LeagueLineupPlan {
-	/** Team indices into the selected team list, ascending. */
-	teams: [number, number, number];
-	/** Samples each team in `teams` holds the tested-uma slot, in the same order. */
-	counts: [number, number, number];
-	/** testedPositions[s] is the position in `teams` holding the tested-uma slot for sample s. */
-	testedPositions: number[];
-	/** orders[p] is the local team order [tested, Rival A, Rival B] for tested position p. */
-	orders: [[number, number, number], [number, number, number], [number, number, number]];
+function lineupShuffleSeed(seedBase: number, lineupIndex: number, shuffleIndex: number): number {
+	let h = (seedBase ^ Math.imul(lineupIndex + 1, 0x9E3779B1) ^ Math.imul(shuffleIndex + 1, 0x85EBCA6B)) | 0;
+	h = Math.imul(h ^ (h >>> 16), 0x45D9F3B);
+	h = Math.imul(h ^ (h >>> 16), 0x45D9F3B);
+	return (h ^ (h >>> 16)) | 0;
+}
+
+function rotationsFor(arrangements: number, fieldSize: number): number {
+	return Math.max(1, Math.min(fieldSize, ROTATIONS_PER_SHUFFLE, Math.floor(arrangements / 3)));
+}
+
+export interface TeamArrangementPlan {
+	/** Gate of each slot (slot = team order position * runnersPerTeam + runner). */
+	gateOfSlot: number[];
+	/** Sample indices within this lineup's races, round-robin split across arrangements. */
+	samples: number[];
+	/** Slot whose runner is sent as the player. */
+	playerSlot: number;
+	/** Gate rotation of this arrangement. */
+	shift: number;
+	/** Seed-derived shuffle this arrangement rotates. */
+	shuffle: number;
+}
+
+export interface TeamLineupPlan {
+	/** Ticked team indices in this lineup, ascending. */
+	teams: number[];
+	/** Team order for this lineup, rotated so teams take turns first. */
+	order: number[];
+	arrangements: TeamArrangementPlan[];
 }
 
 /**
- * The local team order of one race: the tested team first, then its two
- * rivals in cyclic lineup order. Field order sets the gates the field runners
- * draw, so rotating it with the tested slot keeps the teams symmetric.
+ * Plan every lineup, its gate arrangements and its sample split. A lineup uses
+ * up to `MAX_ARRANGEMENTS_PER_LINEUP` arrangements (or one per race when there
+ * are fewer races). Each shuffle supplies a few rotations and a fresh
+ * seed-derived shuffle starts for the next group, so a runner visits several
+ * gates of one order and then a different order. Seeds go round-robin.
  */
-export function lineupTeamOrder(lineup: readonly [number, number, number], testedPosition: number): [number, number, number] {
-	const p = ((Math.trunc(testedPosition) % LEAGUE_TEAMS_PER_RACE) + LEAGUE_TEAMS_PER_RACE) % LEAGUE_TEAMS_PER_RACE;
-	return [lineup[p], lineup[(p + 1) % LEAGUE_TEAMS_PER_RACE], lineup[(p + 2) % LEAGUE_TEAMS_PER_RACE]];
-}
-
-/**
- * Plan every lineup and its sample split. The leftover samples (samples % 3)
- * rotate with the lineup's index sum: with cyclic local orders, a team at
- * lineup position i has local counts (c_i, c_{i-1}, c_{i+1}) for the tested,
- * Rival A and Rival B places, so this one rotation balances all three local
- * places over the combinations (within one sample for every team count).
- */
-export function planLeague(teamCount: number, samplesPerLineup: number): LeagueLineupPlan[] {
-	const combinations = lineups(teamCount);
-	const samples = Math.floor(samplesPerLineup);
-	if (!Number.isFinite(samples) || samples < 1 || combinations.length === 0) return [];
-	const base = Math.floor(samples / LEAGUE_TEAMS_PER_RACE);
-	const extra = samples % LEAGUE_TEAMS_PER_RACE;
-	return combinations.map((teams) => {
-		const special = (LEAGUE_TEAMS_PER_RACE - ((teams[0] + teams[1] + teams[2]) % LEAGUE_TEAMS_PER_RACE)) % LEAGUE_TEAMS_PER_RACE;
-		const counts: [number, number, number] = [base, base, base];
-		if (extra === 1) counts[special]++;
-		else if (extra === 2) {
-			for (let p = 0; p < LEAGUE_TEAMS_PER_RACE; p++) if (p !== special) counts[p]++;
-		}
-		const testedPositions: number[] = [];
-		for (let p = 0; p < LEAGUE_TEAMS_PER_RACE; p++) {
-			for (let k = 0; k < counts[p]; k++) testedPositions.push(p);
-		}
-		const orders = [0, 1, 2].map((p) => lineupTeamOrder(teams, p)) as LeagueLineupPlan['orders'];
-		return { teams, counts, testedPositions, orders };
+export function planLeague(
+	teamCount: number,
+	racesPerLineup: number,
+	format: TeamFormat,
+	seedBase: number,
+	arrangementLimit: number = MAX_ARRANGEMENTS_PER_LINEUP,
+): TeamLineupPlan[] {
+	const samples = Math.floor(racesPerLineup);
+	if (!Number.isFinite(samples) || samples < 1) return [];
+	const { runnersPerTeam: S, teamsPerRace: K } = clampTeamFormat(format);
+	const fieldSize = K * S;
+	const cap = Number.isFinite(arrangementLimit) && arrangementLimit >= 1
+		? Math.floor(arrangementLimit)
+		: MAX_ARRANGEMENTS_PER_LINEUP;
+	return lineups(teamCount, K).map((teams, li) => {
+		const order = rotateTeams(teams, li);
+		const count = Math.min(cap, samples);
+		const rotations = rotationsFor(count, fieldSize);
+		const bases = new Map<number, number[]>();
+		const baseFor = (shuffle: number): number[] => {
+			let base = bases.get(shuffle);
+			if (!base) {
+				base = gateShuffle(lineupShuffleSeed(seedBase, li, shuffle), fieldSize);
+				bases.set(shuffle, base);
+			}
+			return base;
+		};
+		const sampleLists: number[][] = Array.from({ length: count }, () => []);
+		for (let s = 0; s < samples; s++) sampleLists[s % count].push(s);
+		const arrangements: TeamArrangementPlan[] = sampleLists.map((list, a) => {
+			const shuffle = Math.floor(a / rotations);
+			const shift = a % rotations;
+			return {
+				shift,
+				shuffle,
+				gateOfSlot: arrangementGates(baseFor(shuffle), shift, fieldSize),
+				samples: list,
+				playerSlot: a % fieldSize,
+			};
+		});
+		return { teams, order, arrangements };
 	});
 }
 
 export interface LeagueSlot {
 	/** Global team index. */
 	team: number;
-	/** Runner index within that team (0-2). */
+	/** Runner index within that team (0 to runnersPerTeam - 1). */
 	runner: number;
 }
 
-/**
- * The 9 slots of one lineup race in team-layout order: slot 0 is the tested
- * runner (runner 0 of the tested team), slots 1-2 its teammates, slots 3-5
- * Rival A and slots 6-8 Rival B. `teamOrder` comes from lineupTeamOrder.
- */
-export function lineupSlots(teamOrder: readonly [number, number, number]): LeagueSlot[] {
+/** The field slots of one lineup in team order, runners 0..S-1 per team. */
+export function lineupSlots(teamOrder: readonly number[], runnersPerTeam: number): LeagueSlot[] {
 	const slots: LeagueSlot[] = [];
 	for (const team of teamOrder) {
-		for (let runner = 0; runner < LEAGUE_TEAM_SIZE; runner++) slots.push({ team, runner });
+		for (let runner = 0; runner < runnersPerTeam; runner++) slots.push({ team, runner });
 	}
 	return slots;
 }
 
-/**
- * The global team of each horse in a team-layout field record. `slotOf[h]` is
- * the slot of horse h (0 = the tested uma, i + 1 = field runner i) and
- * `teamOfSlot[s]` is the team of slot s. Null when the mapping is not a full
- * 9-runner field.
- */
-export function teamOfHorseFromSlots(slotOf: readonly number[], teamOfSlot: readonly number[]): number[] | null {
-	const size = LEAGUE_TEAM_SIZE * LEAGUE_TEAMS_PER_RACE;
-	if (!Array.isArray(slotOf) || !Array.isArray(teamOfSlot) || slotOf.length !== size || teamOfSlot.length !== size) return null;
-	const out: number[] = [];
-	for (const slot of slotOf) {
-		if (typeof slot !== 'number' || !Number.isInteger(slot) || slot < 0 || slot >= teamOfSlot.length) return null;
-		const team = teamOfSlot[slot];
-		if (typeof team !== 'number' || !Number.isInteger(team) || team < 0) return null;
-		out.push(team);
-	}
-	return out;
-}
-
 export interface LeagueTally {
-	/** Selected teams, n. */
+	/** Ticked teams, n. */
 	teamCount: number;
-	/** Counted races (a valid 9-runner field record for each). */
+	runnersPerTeam: number;
+	teamsPerRace: number;
+	fieldSize: number;
+	/** Counted races. */
 	races: number;
 	/** Races each team ran. */
 	teamRaces: number[];
@@ -161,20 +317,32 @@ export interface LeagueTally {
 	teamWins: number[];
 	/** Sum of each team's best-placed runner's 1-based place. */
 	bestPlaceSum: number[];
-	/** Sum of all 3 runners' 1-based places. */
+	/** Sum of all runners' 1-based places. */
 	placeSum: number[];
 	/** ahead[x][y]: races where x's best runner placed ahead of y's. */
 	ahead: number[][];
 	/** met[x][y]: races where x and y both ran. */
 	met: number[][];
+	/** runners[team][runner]: that runner's places and activations across every lineup. */
+	runners: RunnerTally[][];
 }
 
-export function newLeagueTally(teamCount: number): LeagueTally {
+export function newLeagueTally(
+	teamCount: number,
+	runnersPerTeam: number = DEFAULT_RUNNERS_PER_TEAM,
+	teamsPerRace: number = DEFAULT_TEAMS_PER_RACE,
+): LeagueTally {
 	const n = Math.max(0, Math.floor(teamCount));
+	const S = clampInt(runnersPerTeam, MIN_RUNNERS_PER_TEAM, MAX_RUNNERS_PER_TEAM, DEFAULT_RUNNERS_PER_TEAM);
+	const K = clampInt(teamsPerRace, MIN_TEAMS_PER_RACE, MAX_TEAMS_PER_RACE, DEFAULT_TEAMS_PER_RACE);
+	const fieldSize = S * K;
 	const zeros = () => Array.from({ length: n }, () => 0);
 	const grid = () => Array.from({ length: n }, () => zeros());
 	return {
 		teamCount: n,
+		runnersPerTeam: S,
+		teamsPerRace: K,
+		fieldSize,
 		races: 0,
 		teamRaces: zeros(),
 		teamWins: zeros(),
@@ -182,48 +350,58 @@ export function newLeagueTally(teamCount: number): LeagueTally {
 		placeSum: zeros(),
 		ahead: grid(),
 		met: grid(),
+		runners: Array.from({ length: n }, () => Array.from({ length: S }, () => newRunnerTally(fieldSize))),
 	};
 }
 
 /**
- * Count one race from its field record. `teamOfHorse[h]` is the team index of
- * the runner at field index h and must list 3 teams of 3. The race counts only
- * when all nine finishes are present, distinct and split as expected, so every
- * tally sees the same races and every race has exactly one winner.
+ * Count one race from its field record. `teamOfHorse[h]` and `runnerOfHorse[h]`
+ * name the field runner at field index h. The race counts only when the field
+ * holds K teams of S runners with distinct places, so every tally sees the same
+ * races and every race has exactly one winner.
  */
 export function addLeagueRace(
 	tally: LeagueTally,
-	field: readonly { finishOrder: number | null }[] | null | undefined,
+	field: readonly { finishOrder: number | null; skillActivations?: Record<string, number> }[] | null | undefined,
 	teamOfHorse: readonly number[] | null | undefined,
+	runnerOfHorse: readonly number[] | null | undefined,
 ): boolean {
-	const size = LEAGUE_TEAM_SIZE * LEAGUE_TEAMS_PER_RACE;
-	if (!Array.isArray(field) || !Array.isArray(teamOfHorse) || field.length !== size || teamOfHorse.length !== size) return false;
-	// 1-based places in field (horse) order: a permutation of 1..9.
+	const { fieldSize, runnersPerTeam: S, teamsPerRace: K } = tally;
+	if (!Array.isArray(field) || !Array.isArray(teamOfHorse) || !Array.isArray(runnerOfHorse)) return false;
+	if (field.length !== fieldSize || teamOfHorse.length !== fieldSize || runnerOfHorse.length !== fieldSize) return false;
 	const places: number[] = [];
 	const seenPlaces = new Set<number>();
-	for (let h = 0; h < size; h++) {
+	for (let h = 0; h < fieldSize; h++) {
 		const place = field[h]?.finishOrder;
-		if (typeof place !== 'number' || !Number.isInteger(place) || place < 0 || place >= size || seenPlaces.has(place)) return false;
+		if (typeof place !== 'number' || !Number.isInteger(place) || place < 0 || place >= fieldSize || seenPlaces.has(place)) return false;
 		seenPlaces.add(place);
 		places.push(place + 1);
 	}
-	const byTeam = new Map<number, number[]>();
-	for (let h = 0; h < size; h++) {
+	const byTeam = new Map<number, { h: number; runner: number }[]>();
+	for (let h = 0; h < fieldSize; h++) {
 		const team = teamOfHorse[h];
+		const runner = runnerOfHorse[h];
 		if (typeof team !== 'number' || !Number.isInteger(team) || team < 0 || team >= tally.teamCount) return false;
+		if (typeof runner !== 'number' || !Number.isInteger(runner) || runner < 0 || runner >= S) return false;
 		const list = byTeam.get(team);
-		if (list) list.push(h);
-		else byTeam.set(team, [h]);
+		if (list) list.push({ h, runner }); else byTeam.set(team, [{ h, runner }]);
 	}
-	if (byTeam.size !== LEAGUE_TEAMS_PER_RACE) return false;
-	for (const list of byTeam.values()) if (list.length !== LEAGUE_TEAM_SIZE) return false;
+	if (byTeam.size !== K) return false;
+	for (const list of byTeam.values()) {
+		if (list.length !== S) return false;
+		const seen = new Set<number>();
+		for (const { runner } of list) {
+			if (seen.has(runner)) return false;
+			seen.add(runner);
+		}
+	}
 
 	const best = new Map<number, number>();
 	const total = new Map<number, number>();
 	for (const [team, list] of byTeam) {
 		let low = Infinity;
 		let sum = 0;
-		for (const h of list) {
+		for (const { h } of list) {
 			const p = places[h];
 			if (p < low) low = p;
 			sum += p;
@@ -239,6 +417,9 @@ export function addLeagueRace(
 		tally.bestPlaceSum[team] += best.get(team)!;
 		tally.placeSum[team] += total.get(team)!;
 		if (best.get(team) === 1) tally.teamWins[team]++;
+		for (const { h, runner } of byTeam.get(team)!) {
+			addRunnerRace(tally.runners[team][runner], field[h].finishOrder, field[h].skillActivations);
+		}
 	}
 	for (let i = 0; i < teams.length; i++) {
 		for (let j = i + 1; j < teams.length; j++) {
@@ -248,7 +429,6 @@ export function addLeagueRace(
 			const by = best.get(y)!;
 			tally.met[x][y]++;
 			tally.met[y][x]++;
-			// Distinct places make every pair's best runners strictly ordered.
 			if (bx < by) tally.ahead[x][y]++;
 			else tally.ahead[y][x]++;
 		}
@@ -256,7 +436,7 @@ export function addLeagueRace(
 	return true;
 }
 
-/** Wilson score 95% interval for a win rate (z = 1.96). NaN when no races. */
+/** Wilson score interval for a win rate. NaN when there are no races. */
 export function wilson95(wins: number, races: number, z = 1.96): [number, number] {
 	if (!(races > 0) || !Number.isFinite(wins) || !Number.isFinite(races)) return [NaN, NaN];
 	const p = Math.max(0, Math.min(1, wins / races));
@@ -280,7 +460,7 @@ export interface TeamStanding {
 	ci95: [number, number];
 	/** Average 1-based place of the team's best runner (NaN with no races). */
 	avgBestPlace: number;
-	/** Average 1-based place of all 3 runners (NaN with no races). */
+	/** Average 1-based place of all runners (NaN with no races). */
 	avgPlace: number;
 }
 
@@ -297,11 +477,14 @@ export interface LeagueSummary {
 	/** One row per team, sorted by win rate, then best-runner place, then team place. */
 	standings: TeamStanding[];
 	headToHead: LeagueHeadToHead;
+	/** One cloned tally per team runner: runners[team][runner]. */
+	runners: RunnerTally[][];
 }
 
-/** Turn a tally into ranked standings and head-to-head shares. Never mutates `tally`. */
+/** Turn a tally into ranked standings, head-to-head shares and runner tallies. Never mutates `tally`. */
 export function summarizeLeague(tally: LeagueTally): LeagueSummary {
 	const n = tally.teamCount;
+	const S = tally.runnersPerTeam;
 	const rows: TeamStanding[] = Array.from({ length: n }, (_, team) => {
 		const races = tally.teamRaces[team] ?? 0;
 		const wins = tally.teamWins[team] ?? 0;
@@ -313,7 +496,7 @@ export function summarizeLeague(tally: LeagueTally): LeagueSummary {
 			winRate: races > 0 ? wins / races : 0,
 			ci95: wilson95(wins, races),
 			avgBestPlace: races > 0 ? tally.bestPlaceSum[team] / races : NaN,
-			avgPlace: races > 0 ? tally.placeSum[team] / (LEAGUE_TEAM_SIZE * races) : NaN,
+			avgPlace: races > 0 ? tally.placeSum[team] / (S * races) : NaN,
 		};
 	});
 	rows.sort((a, b) => {
@@ -338,5 +521,87 @@ export function summarizeLeague(tally: LeagueTally): LeagueSummary {
 			share[x][y] = met[x][y] > 0 ? ahead[x][y] / met[x][y] : NaN;
 		}
 	}
-	return { races: tally.races, standings: rows, headToHead: { met, ahead, share } };
+	const runners = tally.runners.map((team) => team.map(cloneRunnerTally));
+	return { races: tally.races, standings: rows, headToHead: { met, ahead, share }, runners };
+}
+
+/** What a finished Team run raced and its win rates, for the next run's change column. */
+export interface TeamRunSetup {
+	courseId: number | string;
+	ground: number;
+	weather: number;
+	season: number;
+	time: number;
+	seed: number;
+	runnersPerTeam: number;
+	teamsPerRace: number;
+	racesPerLineup: number;
+	/** Ticked teams as they raced, in lineup order. */
+	teams: { id: string; runners: unknown[] }[];
+}
+
+export interface TeamRunRecord extends TeamRunSetup {
+	/** Win rate by team id. */
+	winRate: Record<string, number>;
+}
+
+/** Inputs that affect Team results, without the seed or team names. */
+export function teamResultsKey(setup: Omit<TeamRunSetup, 'seed'>): string {
+	// Umas past the first runnersPerTeam sit out, so editing them leaves results current.
+	return JSON.stringify([
+		setup.courseId, setup.ground, setup.weather, setup.season, setup.time,
+		setup.runnersPerTeam, setup.teamsPerRace, setup.racesPerLineup,
+		setup.teams.map((t) => ({ id: t.id, runners: t.runners.slice(0, setup.runnersPerTeam) })),
+	]);
+}
+
+function sameTeamRunSetup(a: TeamRunSetup, b: TeamRunSetup): boolean {
+	return a.courseId === b.courseId
+		&& a.ground === b.ground && a.weather === b.weather && a.season === b.season && a.time === b.time
+		&& a.seed === b.seed
+		&& a.runnersPerTeam === b.runnersPerTeam && a.teamsPerRace === b.teamsPerRace
+		&& a.racesPerLineup === b.racesPerLineup
+		&& a.teams.length === b.teams.length;
+}
+
+/**
+ * Win rate change for each current team against the previous finished run, or
+ * null when the runs are not comparable. Comparable means the same course,
+ * conditions, seed, format and races per lineup, and the same ticked teams
+ * except for at most one team that was edited or replaced.
+ */
+export function teamRunChanges(prev: TeamRunRecord | null | undefined, cur: TeamRunRecord): Record<string, number> | null {
+	if (!prev || !sameTeamRunSetup(prev, cur)) return null;
+	const prevTeams = prev.teams;
+	const curTeams = cur.teams;
+	const prevById = new Map(prevTeams.map((t) => [t.id, t]));
+	const curIds = new Set(curTeams.map((t) => t.id));
+	const removed = prevTeams.filter((t) => !curIds.has(t.id));
+	let added = 0;
+	let removedWinRate: number | null = null;
+	let edited = 0;
+	for (const c of curTeams) {
+		const p = prevById.get(c.id);
+		if (!p) {
+			added++;
+			continue;
+		}
+		if (JSON.stringify(p.runners) !== JSON.stringify(c.runners)) edited++;
+	}
+	if (removed.length !== added) return null;
+	// One edited team, or one team replaced by another. Two changes are not comparable.
+	if (edited + added > 1) return null;
+	if (added === 1) {
+		const rate = prev.winRate[removed[0].id];
+		if (!Number.isFinite(rate)) return null;
+		removedWinRate = rate;
+	}
+	const out: Record<string, number> = {};
+	for (const c of curTeams) {
+		const prevRate = prevById.has(c.id) ? prev.winRate[c.id] : removedWinRate;
+		const curRate = cur.winRate[c.id];
+		if (!Number.isFinite(prevRate) || !Number.isFinite(curRate)) return null;
+		out[c.id] = curRate - (prevRate as number);
+	}
+	return out;
 }

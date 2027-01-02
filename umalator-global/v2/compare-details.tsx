@@ -1,28 +1,26 @@
 /**
- * Compare's runner details and team results.
+ * Compare's runner details, shared with Team mode.
  *
- * Every Compare keeps Uma 1's and Uma 2's own places and skill activations
- * (engines/globalsim/field-stats.ts). RunnerDetailsCard lists the two builds
- * with their win, podium and top-5 rates, and View details opens the full
- * picture: the exact placements and each skill's activation rate.
+ * Every run keeps each runner's own places and skill activations
+ * (engines/globalsim/field-stats.ts). RunnerDetailsCard lists the two Compare
+ * builds with their win, podium and top-5 rates, and View details opens the
+ * full picture: the exact placements and each skill's activation rate.
  *
- * In team mode (3v3v3) the races also count the whole field, and TeamResults
- * shows the three teams side by side: each team's win rate, each runner's
- * share of the wins, and the same details for every runner.
+ * Team mode reuses RunnerRow and RunnerDetails for each team's runners.
  *
  * Licensed under GPL-3.0-or-later
  */
 
 import { h, Fragment } from 'preact';
 import { useMemo, useState } from 'preact/hooks';
-import { Trophy, Users } from 'lucide-react';
-import { Modal } from './components';
+import { Trophy } from 'lucide-react';
+import { HelpTip, Modal } from './components';
 import { skillDisplayName } from './skill-name';
 import { skillIconUrl, mobIconUrl } from './icon-urls';
 import { umaDisplayName } from './trainee-card-preview';
 import { STRATEGY_LABELS } from './uma-panel';
 import type { UmaState } from './uma-state';
-import type { RunnerTally, FieldTally } from './engines/globalsim/field-stats';
+import { runnerAvgPlace, summarizeFieldByStyle, type RunnerTally } from './engines/globalsim/field-stats';
 import { resolveBase } from '../../components/base-path';
 import icons from '../../icons.json';
 import skillmeta from '../../skill_meta.json';
@@ -33,37 +31,38 @@ export interface CompareRoster {
 	uma2: UmaState;
 	/** The field's runners, in field order (slot i + 1). */
 	runners: UmaState[];
-	layout: 'team' | 'mob' | 'h2h';
+	layout: 'mob' | 'h2h';
 }
 
 /** The run's tallies (a structural mirror of compare.ts GlobalsimStatsBlock's fields). */
 export interface CompareTallies {
 	own: [RunnerTally, RunnerTally];
+	field?: RunnerTally[];
+	fieldSeeds?: number;
+	fieldSeedLimit?: number | null;
 	skills: [string[], string[]];
-	team?: {
-		tallies: [FieldTally, FieldTally];
-		teamOfSlot: number[];
-		runnerSkills: string[][];
-	};
 }
 
-const TEAM_NAMES = ['Your team', 'Rival A', 'Rival B'];
 const STAT_LABELS: [keyof UmaState, string][] = [['speed', 'SPD'], ['stamina', 'STA'], ['power', 'POW'], ['guts', 'GUT'], ['wisdom', 'WIT']];
 
 const pct = (n: number, d: number, digits = 0) => (d > 0 ? `${((n / d) * 100).toFixed(digits)}%` : '—');
+const fmtPlace = (x: number) => (Number.isFinite(x) ? x.toFixed(2) : '–');
 const sum = (a: number[], to = a.length) => a.slice(0, to).reduce((x, y) => x + y, 0);
 
-function portrait(u: UmaState, seed: number): string {
+/** A runner's portrait, or a mob icon when the build has no outfit. */
+export function runnerPortrait(u: UmaState, seed: number): string {
 	const own = u.outfitId ? resolveBase((icons as Record<string, string>)[u.outfitId]) : '';
 	return own || mobIconUrl(seed * 79);
 }
 
 /** One runner to show: its build, the tally of its races and the skills it carried. */
-interface RunnerView {
+export interface RunnerView {
 	key: string;
 	name: string;
 	/** Small label beside the name: "Uma 1", "Teammate"… */
 	tag?: string;
+	/** Running style shown beside the name in field rows. */
+	styleLabel?: string;
 	uma: UmaState;
 	portrait: string;
 	tally: RunnerTally;
@@ -83,7 +82,7 @@ function StatLine({ uma }: { uma: UmaState }) {
 
 // ── Runner details (the full view) ───────────────────────────────────────────
 
-function RunnerDetails({ runner, onClose }: { runner: RunnerView | null; onClose: () => void }) {
+export function RunnerDetails({ runner, onClose }: { runner: RunnerView | null; onClose: () => void }) {
 	const t = runner?.tally;
 	const rows = useMemo(() => {
 		if (!runner || !t) return [];
@@ -159,7 +158,7 @@ function RunnerDetails({ runner, onClose }: { runner: RunnerView | null; onClose
 
 // ── A runner row (team columns and the two-build card) ───────────────────────
 
-function RunnerRow({ runner, share, shareLabel, onDetails }: { runner: RunnerView; share: string; shareLabel: string; onDetails: () => void }) {
+export function RunnerRow({ runner, share, shareLabel, place, onDetails }: { runner: RunnerView; share: string; shareLabel: string; place?: string; onDetails: () => void }) {
 	return (
 		<div class={`v2-cd-row ${runner.colorClass ?? ''}`}>
 			<img class="v2-cd-portrait" src={runner.portrait} alt="" loading="lazy" />
@@ -167,14 +166,18 @@ function RunnerRow({ runner, share, shareLabel, onDetails }: { runner: RunnerVie
 				<div class="v2-cd-row-name">
 					{runner.name}
 					{runner.tag && <span class="v2-cd-tag">{runner.tag}</span>}
+					{runner.styleLabel && <span class="v2-cd-row-style">{runner.styleLabel}</span>}
 				</div>
 				<StatLine uma={runner.uma} />
 			</div>
-			<div class="v2-cd-row-share" title={shareLabel}>
-				<span class="v2-cd-row-share-value">{share}</span>
-				<span class="v2-cd-row-share-label">{shareLabel}</span>
+			<div class="v2-cd-row-side">
+				<div class="v2-cd-row-share" title={shareLabel}>
+					<span class="v2-cd-row-share-value">{share}</span>
+					<span class="v2-cd-row-share-label">{shareLabel}</span>
+					{place && <span class="v2-cd-row-share-label">{place}</span>}
+				</div>
+				<button type="button" class="v2-cd-details-btn" onClick={onDetails}>Details</button>
 			</div>
-			<button type="button" class="v2-cd-details-btn" onClick={onDetails}>Details</button>
 		</div>
 	);
 }
@@ -183,6 +186,7 @@ function RunnerRow({ runner, share, shareLabel, onDetails }: { runner: RunnerVie
 
 export function RunnerDetailsCard({ tallies, roster }: { tallies: CompareTallies; roster: CompareRoster | null }) {
 	const [open, setOpen] = useState<RunnerView | null>(null);
+	const [showAll, setShowAll] = useState(false);
 	if (!roster) return null;
 	const views: RunnerView[] = [0, 1].map((i) => {
 		const uma = i === 0 ? roster.uma1 : roster.uma2;
@@ -191,12 +195,49 @@ export function RunnerDetailsCard({ tallies, roster }: { tallies: CompareTallies
 			name: umaDisplayName(uma.outfitId, `Uma ${i + 1}`),
 			tag: `Uma ${i + 1}`,
 			uma,
-			portrait: portrait(uma, 90 + i),
+			portrait: runnerPortrait(uma, 90 + i),
 			tally: tallies.own[i],
 			skills: tallies.skills[i],
 			colorClass: `uma${i + 1}`,
 		};
 	});
+	const fieldTallies = tallies.field ?? [];
+	const fieldEntries = roster.runners
+		.map((uma, index) => ({ uma, index, tally: fieldTallies[index] }))
+		.filter((e): e is { uma: UmaState; index: number; tally: RunnerTally } => !!e.tally && e.tally.races > 0);
+	fieldEntries.sort((a, b) => {
+		const winA = a.tally.races > 0 ? a.tally.placing[0] / a.tally.races : 0;
+		const winB = b.tally.races > 0 ? b.tally.placing[0] / b.tally.races : 0;
+		const placeA = runnerAvgPlace(a.tally);
+		const placeB = runnerAvgPlace(b.tally);
+		return winB - winA || (Number.isFinite(placeA) && Number.isFinite(placeB) ? placeA - placeB : 0) || a.index - b.index;
+	});
+	const fieldViews: RunnerView[] = fieldEntries.map(({ uma, index, tally }) => ({
+		key: `field-${index}`,
+		name: umaDisplayName(uma.outfitId, 'Mob'),
+		tag: `Runner ${index + 1}`,
+		styleLabel: STRATEGY_LABELS[uma.strategy] ?? uma.strategy,
+		uma,
+		portrait: runnerPortrait(uma, index),
+		tally,
+		skills: uma.skills,
+	}));
+	const styles = summarizeFieldByStyle(fieldEntries.map(({ uma, tally }) => ({ strategy: uma.strategy, tally })));
+	const fieldRaces = fieldViews.reduce((m, v) => Math.max(m, v.tally.races), 0);
+	const fieldSize = roster.runners.length + 1;
+	const lastRunner = roster.runners[roster.runners.length - 1];
+	const lastLabel = lastRunner
+		? `Runner ${roster.runners.length} (${umaDisplayName(lastRunner.outfitId, 'Mob')})`
+		: `Runner ${roster.runners.length}`;
+	const racedLine = roster.layout === 'h2h'
+		? `From the head-to-head races with Uma 1 and Uma 2 together. ${lastLabel} sits out.`
+		: 'From the races with Uma 1 and with Uma 2 together.';
+	const raceLine = `Each runner's numbers cover ${fieldRaces.toLocaleString('en-US')} races.`;
+	const limitLine = tallies.fieldSeedLimit != null
+		? ` Only the first ${tallies.fieldSeedLimit.toLocaleString('en-US')} samples include the other umas.`
+		: '';
+	const visibleViews = showAll ? fieldViews : fieldViews.slice(0, 8);
+	const showField = fieldViews.length > 0 && styles.length > 0;
 	return (
 		<div class="v2-cd-card">
 			<div class="v2-cd-card-header">
@@ -214,77 +255,68 @@ export function RunnerDetailsCard({ tallies, roster }: { tallies: CompareTallies
 					/>
 				))}
 			</div>
+			{showField && (
+				<section class="v2-cd-field">
+					<div class="v2-cd-field-head">
+						<h4 class="v2-cd-section-title">By running style</h4>
+						<span class="v2-opt-muted">Chance 1 in {fieldSize} ({pct(1, fieldSize, 1)})</span>
+						<HelpTip ariaLabel="About field umas">
+							<p>These are the field's umas, not your builds. The numbers also depend on each runner's stats and skills, so a fair style test needs runners with equal builds.</p>
+						</HelpTip>
+					</div>
+					<div class="v2-league-table-wrap">
+						<table class="v2-league-table v2-cd-style-table">
+							<thead>
+								<tr>
+									<th class="name">Style</th>
+									<th>Umas</th>
+									<th>Win rate</th>
+									<th>Podium</th>
+									<th>Avg place</th>
+								</tr>
+							</thead>
+							<tbody>
+								{styles.map((row) => (
+									<tr key={row.strategy}>
+										<td class="name">{STRATEGY_LABELS[row.strategy] ?? row.strategy}</td>
+										<td>{row.umas}</td>
+										<td>{pct(row.wins, row.races, 1)}</td>
+										<td>{pct(row.podium, row.races, 1)}</td>
+										<td>{fmtPlace(row.avgPlace)}</td>
+									</tr>
+								))}
+							</tbody>
+						</table>
+					</div>
+					<h4 class="v2-cd-section-title v2-cd-field-sub">Other umas</h4>
+					<div class="v2-cd-field-list">
+						{visibleViews.map((v) => (
+							<RunnerRow
+								key={v.key}
+								runner={v}
+								share={pct(v.tally.placing[0], v.tally.races, 1)}
+								shareLabel="win"
+								place={`Avg place ${fmtPlace(runnerAvgPlace(v.tally))}`}
+								onDetails={() => setOpen(v)}
+							/>
+						))}
+					</div>
+					{fieldViews.length > 8 && (
+						<button
+							type="button"
+							class="v2-cd-show-all"
+							aria-expanded={showAll}
+							onClick={() => setShowAll(!showAll)}
+						>
+							{showAll ? 'Show fewer' : `Show all ${fieldViews.length}`}
+						</button>
+					)}
+					<div class="v2-cd-card-note v2-cd-field-note">{racedLine} {raceLine}{limitLine}</div>
+				</section>
+			)}
 			<RunnerDetails runner={open} onClose={() => setOpen(null)} />
 		</div>
 	);
 }
 
-// ── Team mode: the three teams ───────────────────────────────────────────────
 
-export function TeamResults({ tallies, roster }: { tallies: CompareTallies; roster: CompareRoster | null }) {
-	const [build, setBuild] = useState<0 | 1>(0);
-	const [open, setOpen] = useState<RunnerView | null>(null);
-	const team = tallies.team;
-	if (!team || !roster) return null;
-	const field = team.tallies[build];
-	const other = team.tallies[build === 0 ? 1 : 0];
-	const you = build === 0 ? roster.uma1 : roster.uma2;
-
-	const view = (slot: number): RunnerView => {
-		const uma = slot === 0 ? you : roster.runners[slot - 1];
-		const teamOf = team.teamOfSlot[slot];
-		return {
-			key: `slot${slot}`,
-			name: umaDisplayName(uma.outfitId, slot === 0 ? `Uma ${build + 1}` : `Runner ${slot} · ${STRATEGY_LABELS[uma.strategy] ?? uma.strategy}`),
-			tag: slot === 0 ? `You · Uma ${build + 1}` : teamOf === 0 ? 'Teammate' : undefined,
-			uma,
-			portrait: portrait(uma, slot === 0 ? 90 + build : slot - 1),
-			tally: field.runners[slot],
-			skills: slot === 0 ? tallies.skills[build] : team.runnerSkills[slot - 1] ?? [],
-			colorClass: slot === 0 ? `uma${build + 1}` : undefined,
-		};
-	};
-
-	return (
-		<div class="v2-cd-card v2-cd-teams">
-			<div class="v2-cd-card-header">
-				<Users size={15} />
-				<span>Team win rate</span>
-				<span class="v2-cd-card-note">{field.races.toLocaleString()} races</span>
-				<div class="v2-mode-toggle v2-cd-build-toggle" role="group" aria-label="Build in your slot">
-					<button type="button" class={build === 0 ? 'active' : ''} onClick={() => setBuild(0)}>Uma 1</button>
-					<button type="button" class={build === 1 ? 'active' : ''} onClick={() => setBuild(1)}>Uma 2</button>
-				</div>
-			</div>
-			<div class="v2-cd-team-grid">
-				{[0, 1, 2].map((t) => {
-					const slots = team.teamOfSlot.map((tt, s) => (tt === t ? s : -1)).filter((s) => s >= 0);
-					return (
-						<div key={t} class={`v2-cd-team team-${t}`}>
-							<div class="v2-cd-team-head">
-								<span class="v2-cd-team-name">{TEAM_NAMES[t]}</span>
-								<span class="v2-cd-team-pct">{pct(field.teamWins[t], field.races)}</span>
-							</div>
-							{slots.map((s) => {
-								const v = view(s);
-								return (
-									<RunnerRow
-										key={v.key}
-										runner={v}
-										share={pct(v.tally.placing[0], v.tally.races)}
-										shareLabel="of races won"
-										onDetails={() => setOpen(v)}
-									/>
-								);
-							})}
-							{t === 0 && (
-								<div class="v2-cd-team-vs">With Uma {build === 0 ? 2 : 1} instead: {pct(other.teamWins[0], other.races)}</div>
-							)}
-						</div>
-					);
-				})}
-			</div>
-			<RunnerDetails runner={open} onClose={() => setOpen(null)} />
-		</div>
-	);
-}

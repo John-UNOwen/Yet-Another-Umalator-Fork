@@ -43,6 +43,7 @@ import {
   Button,
   Tooltip,
   HelpTip,
+  Input,
   NumberInput,
   SegmentedControl,
   Settings,
@@ -61,6 +62,7 @@ import {
   LayoutGrid,
   Wand2,
   UserPen,
+  Users,
 } from "lucide-react";
 import { V2TrackSelect } from "./track-select";
 import { CompactConditions, ConditionGroups, GlobalsimFieldControls } from "./conditions";
@@ -169,14 +171,25 @@ import { HorseState } from "../../components/HorseDefTypes";
 import { fromJS, Map as ImmMap } from "immutable";
 import mobPresets from "./engines/globalsim/mob-presets.json";
 import { TeamModal } from "./team-modal";
-import { LeagueModal } from "./league-modal";
 import { runGlobalsimLeague } from "./engines/globalsim/league-run";
-import type { LeagueRunRequest } from "./engines/globalsim/league-run";
+import type { LeagueResults } from "./engines/globalsim/league-run";
+import {
+  TeamFormat, TeamRunRecord, TeamRunSetup, DEFAULT_TEAM_FORMAT, RACES_PER_LINEUP_DEFAULT,
+  RACES_PER_LINEUP_MAX, RACES_PER_LINEUP_MIN, clampRacesPerLineup, setRunnersPerTeam,
+  setTeamsPerRace, teamSizeProblem, tickLimitProblem, runProblem, teamRunChanges, teamResultsKey,
+} from "./engines/globalsim/league";
+import {
+  LeagueTeam, loadLeagueTeams, saveLeagueTeams, makeLeagueTeam, padTeamTo, leagueRivalsFromField,
+  leagueRivalNames, leagueTeamData, mergeSharedTeams, leagueTeamsFromField,
+  leagueTeamsFromTaggedField, leagueTeamNamesFor, migrateCompareTeamLayout, tickedInOrder,
+  LEAGUE_STORAGE_KEY,
+} from "./league-teams";
+import { TeamPane } from "./team-pane";
 import { RaceImportModal, RaceTeamChoice } from "./race-import-modal";
 import {
   TeamPreset, loadTeamPresets, saveTeamPresets, isTeamId, teamFieldId, teamToMobPreset,
   parseTeamData, sameField, newTeamId, uniqueName, isBuiltinField, fieldGate, TEAM_STORAGE_KEY,
-  activeTeamTags, teamTagsProblem, mobRunnerToUma,
+  MAX_NAME, mobRunnerToUma,
 } from "./team-presets";
 import type { CompareRoster } from "./compare-details";
 import { MobileNav, MobileView } from "./mobile-nav";
@@ -191,6 +204,7 @@ import {
   validateAndParseUmaJson,
   COLOR_PALETTES,
   type ColorPalette,
+  type ShareableState,
 } from "./storage";
 import { isShareText } from "./share-link-codec";
 import courseData from "../course_data.json";
@@ -333,6 +347,12 @@ function ownedByGroupOf(skills: readonly string[]): Map<string, string> {
   return map;
 }
 
+/** A fresh generic runner for a new or padded Team mode team. */
+const TEAM_STARTER_STYLES: UmaState["strategy"][] = ["Nige", "Senkou", "Sasi", "Oikomi", "Oonige"];
+function starterTeamRunner(i: number): UmaState {
+  return { ...defaultUmaState, strategy: TEAM_STARTER_STYLES[i % TEAM_STARTER_STYLES.length], forcedSkillPositions: {} };
+}
+
 /** Dragging a skill on the track only moves where it fires, so it stays the same build. */
 function sameBuild(a: UmaState, b: UmaState): boolean {
   const key = (u: UmaState) => JSON.stringify({ ...u, forcedSkillPositions: null });
@@ -386,7 +406,7 @@ function App() {
 
   // Simulation settings
   const [samples, setSamples] = useState(savedSession.current?.samples ?? 500);
-  const [mode, setMode] = useState<"compare" | "skill" | "optimizer">(
+  const [mode, setMode] = useState<"compare" | "skill" | "optimizer" | "team">(
     savedSession.current?.mode ?? "compare",
   );
   // Set on the first render in Optimizer mode and never cleared: from then on
@@ -507,9 +527,30 @@ function App() {
     return isBuiltinField(mobPresets, id) ? id : "default";
   });
   const [teamModalOpen, setTeamModalOpen] = useState(false);
-  const [leagueOpen, setLeagueOpen] = useState(false);
-  // A league run holds the same workers, so RUN waits for it.
-  const [leagueRunning, setLeagueRunning] = useState(false);
+  // Team mode: saved teams, the format, ticked teams and the last run.
+  const [leagueTeams, setLeagueTeams] = useState<LeagueTeam[]>(loadLeagueTeams);
+  const [teamFormat, setTeamFormat] = useState<TeamFormat>(() => {
+    const saved = savedSession.current?.team;
+    return saved ? { runnersPerTeam: saved.runnersPerTeam, teamsPerRace: saved.teamsPerRace } : DEFAULT_TEAM_FORMAT;
+  });
+  const [teamRaces, setTeamRaces] = useState(() => savedSession.current?.team?.racesPerLineup ?? RACES_PER_LINEUP_DEFAULT);
+  const [teamTicked, setTeamTicked] = useState<Set<string>>(() => {
+    const valid = new Set(loadLeagueTeams().map((t) => t.id));
+    return new Set((savedSession.current?.team?.ticked ?? []).filter((id) => valid.has(id)));
+  });
+  const [teamFormatNotice, setTeamFormatNotice] = useState<string | null>(null);
+  const [leagueSaveError, setLeagueSaveError] = useState<string | null>(null);
+  const [teamEditingId, setTeamEditingId] = useState<string | null>(null);
+  const [teamDrawerTab, setTeamDrawerTab] = useState(0);
+  const [teamDrawerUmas, setTeamDrawerUmas] = useState(false);
+  const [teamClip, setTeamClip] = useState<UmaState | null>(null);
+  const [teamNotice, setTeamNotice] = useState("");
+  const [teamRunning, setTeamRunning] = useState(false);
+  const teamAbortRef = useRef<AbortController | null>(null);
+  const [teamResults, setTeamResults] = useState<LeagueResults | null>(null);
+  const [teamRunKey, setTeamRunKey] = useState<string | null>(null);
+  const [teamRunMeta, setTeamRunMeta] = useState<{ roster: LeagueTeam[]; baseline: TeamRunRecord | null; setup: TeamRunSetup } | null>(null);
+  const lastTeamRunRef = useRef<TeamRunRecord | null>(null);
   const [raceImport, setRaceImport] = useState<null | { returnToTeam: boolean }>(null);
   // Remounts the Saved tab after a race import wrote to it.
   const [savedTabKey, setSavedTabKey] = useState(0);
@@ -555,15 +596,10 @@ function App() {
   // field's last one races from its last gate.
   const fieldSize = (activeTeam ?? activeMobPreset).runners.length + 1;
   const globalsimGate = chosenGate === "auto" ? chosenGate : Math.min(chosenGate, fieldSize - 1);
-  // Compare field layout: 'team' races the field as 3 teams of 3; 'mob'
-  // isolates each build against the field's mobs; 'h2h' races both umas together
-  // against all but the last mob (mirrored gate pairs). Compare only: the skill chart and
-  // the optimizer always use the mob layout.
-  const [globalsimLayout, setGlobalsimLayout] = useState<"team" | "mob" | "h2h">(savedField.layout ?? "mob");
-  // Team layout: the field's teams (the grid rows with a random gate, the
-  // field's own tags with a fixed one) and why they can't race, if so.
-  const teamTags = useMemo(() => activeTeamTags(activeTeam, globalsimGate !== "auto"), [activeTeam, globalsimGate]);
-  const teamProblem = useMemo(() => teamTagsProblem(teamTags), [teamTags]);
+  // Compare field layout: 'mob' isolates each build against the field's mobs;
+  // 'h2h' races both umas together against all but the last mob (mirrored gate
+  // pairs). Compare only: the skill chart and the optimizer use the mob layout.
+  const [globalsimLayout, setGlobalsimLayout] = useState<"mob" | "h2h">(savedField.layout === "h2h" ? "h2h" : "mob");
   // Who raced the Compare on screen, for the results' runner details.
   const [compareRoster, setCompareRoster] = useState<CompareRoster | null>(null);
   // Paired random streams (engine pairedRandomStreams): both sides draw from
@@ -591,11 +627,7 @@ function App() {
       setMobileView((v) => (v === "settings" ? "track" : v));
       setTeamModalOpen(true);
     },
-    onTeamLeague: () => {
-      setMobileSettingsOpen(false);
-      setMobileView((v) => (v === "settings" ? "track" : v));
-      setLeagueOpen(true);
-    },
+    hidden: mode === "team",
     layout: globalsimLayout,
     setLayout: setGlobalsimLayout,
     showLayout: mode === "compare",
@@ -603,6 +635,171 @@ function App() {
     setPaired: setGlobalsimPaired,
     showPaired: mode === "compare",
   };
+  const reportLeagueSave = useCallback((ok: boolean) => {
+    const msg = "Could not save your teams: the browser refused to store them (storage full or blocked). They last until you reload.";
+    setLeagueSaveError(ok ? null : msg);
+    if (!ok) setGlobalsimError(msg);
+  }, []);
+  const commitLeagueTeams = useCallback((next: LeagueTeam[]) => {
+    setLeagueTeams(next);
+    reportLeagueSave(saveLeagueTeams(next));
+  }, [reportLeagueSave]);
+  // Another tab changed the teams: take its list so this tab's next write keeps them.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === LEAGUE_STORAGE_KEY || e.key === null) setLeagueTeams(loadLeagueTeams());
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+  const teamChosen = useMemo(() => leagueTeams.filter((t) => teamTicked.has(t.id)), [leagueTeams, teamTicked]);
+  // What the Team run raced, without names or the seed, so those changes do not mark results stale.
+  const teamSetupKey = useMemo(() => teamResultsKey({
+    courseId, ground, weather, season, time,
+    runnersPerTeam: teamFormat.runnersPerTeam, teamsPerRace: teamFormat.teamsPerRace, racesPerLineup: teamRaces,
+    teams: teamChosen.map((t) => ({ id: t.id, runners: t.runners })),
+  }), [courseId, ground, weather, season, time, teamFormat.runnersPerTeam, teamFormat.teamsPerRace, teamRaces, teamChosen]);
+  const changeTeamFormat = useCallback((change: { runnersPerTeam?: number; teamsPerRace?: number }) => {
+    if (change.runnersPerTeam === undefined && change.teamsPerRace === undefined) return;
+    const res = change.runnersPerTeam !== undefined
+      ? setRunnersPerTeam(teamFormat, change.runnersPerTeam)
+      : setTeamsPerRace(teamFormat, change.teamsPerRace!);
+    // A blur commit repeats the value already shown: keep the notice and layout.
+    if (res.format.runnersPerTeam === teamFormat.runnersPerTeam && res.format.teamsPerRace === teamFormat.teamsPerRace) return;
+    setTeamFormat(res.format);
+    let pruned = 0;
+    if (res.format.runnersPerTeam !== teamFormat.runnersPerTeam) {
+      const kept = new Set(teamTicked);
+      for (const id of [...kept]) {
+        const team = leagueTeams.find((t) => t.id === id);
+        if (!team || team.runners.length < res.format.runnersPerTeam) {
+          kept.delete(id);
+          pruned++;
+        }
+      }
+      if (pruned > 0) setTeamTicked(kept);
+    }
+    const notes = [
+      res.notice,
+      pruned > 0 ? `${pruned} team${pruned === 1 ? "" : "s"} unticked: they have fewer than ${res.format.runnersPerTeam} umas.` : null,
+    ].filter(Boolean);
+    setTeamFormatNotice(notes.length ? notes.join(" ") : null);
+  }, [teamFormat, teamTicked, leagueTeams]);
+  const handleTeamRacesChange = useCallback((value: number) => {
+    const next = clampRacesPerLineup(value);
+    if (next === teamRaces) return;
+    setTeamRaces(next);
+    setTeamFormatNotice(next === value
+      ? null
+      : `Races per lineup is ${RACES_PER_LINEUP_MIN} to ${RACES_PER_LINEUP_MAX.toLocaleString("en-US")}, so it was set to ${next.toLocaleString("en-US")}.`);
+  }, [teamRaces]);
+  const handleToggleTeamTick = useCallback((teamId: string, tick: boolean) => {
+    setTeamTicked((prev) => {
+      const next = new Set(prev);
+      if (!tick) {
+        next.delete(teamId);
+        return next;
+      }
+      const team = leagueTeams.find((t) => t.id === teamId);
+      if (!team) return prev;
+      const selected = leagueTeams.filter((t) => prev.has(t.id)).length;
+      const problem = teamSizeProblem(team.runners.length, teamFormat.runnersPerTeam)
+        ?? tickLimitProblem(selected + 1, teamFormat, teamRaces);
+      if (problem) return prev;
+      next.add(teamId);
+      return next;
+    });
+  }, [leagueTeams, teamFormat, teamRaces]);
+  const autoTickTeam = useCallback((team: LeagueTeam) => {
+    setTeamTicked((prev) => {
+      if (prev.size >= teamFormat.teamsPerRace) return prev;
+      if (teamSizeProblem(team.runners.length, teamFormat.runnersPerTeam)) return prev;
+      if (tickLimitProblem(prev.size + 1, teamFormat, teamRaces)) return prev;
+      const next = new Set(prev);
+      next.add(team.id);
+      return next;
+    });
+  }, [teamFormat, teamRaces]);
+  const openTeamEditor = useCallback((teamId: string, runnerIndex?: number) => {
+    setTeamEditingId(teamId);
+    setTeamDrawerTab(runnerIndex ?? 0);
+    setTeamDrawerUmas(false);
+    setTeamNotice("");
+    setUmaDrawerOpen(true);
+    setMobileView("uma");
+  }, []);
+  const handleTeamNew = useCallback(() => {
+    const runners = Array.from({ length: teamFormat.runnersPerTeam }, (_, i) => starterTeamRunner(i));
+    const team = makeLeagueTeam(leagueTeams, `Team ${leagueTeams.length + 1}`, runners);
+    commitLeagueTeams([...leagueTeams, team]);
+    autoTickTeam(team);
+    openTeamEditor(team.id, 0);
+  }, [leagueTeams, teamFormat.runnersPerTeam, commitLeagueTeams, autoTickTeam, openTeamEditor]);
+  const handleTeamDuplicate = useCallback((team: LeagueTeam) => {
+    const copy = makeLeagueTeam(leagueTeams, `${team.name} copy`, team.runners);
+    commitLeagueTeams([...leagueTeams, copy]);
+    autoTickTeam(copy);
+    openTeamEditor(copy.id, 0);
+  }, [leagueTeams, commitLeagueTeams, autoTickTeam, openTeamEditor]);
+  const handleTeamDelete = useCallback((team: LeagueTeam) => {
+    if (!confirm(`Delete "${team.name}"?`)) return;
+    commitLeagueTeams(leagueTeams.filter((t) => t.id !== team.id));
+    setTeamTicked((prev) => {
+      const next = new Set(prev);
+      next.delete(team.id);
+      return next;
+    });
+    if (teamEditingId === team.id) setTeamEditingId(null);
+  }, [leagueTeams, commitLeagueTeams, teamEditingId]);
+  const handleTeamPad = useCallback((team: LeagueTeam) => {
+    const fill = Array.from({ length: teamFormat.runnersPerTeam }, (_, i) => starterTeamRunner(i));
+    const padded = padTeamTo(team, teamFormat.runnersPerTeam, fill);
+    if (padded === team) return;
+    commitLeagueTeams(leagueTeams.map((t) => (t.id === team.id ? padded : t)));
+  }, [leagueTeams, teamFormat.runnersPerTeam, commitLeagueTeams]);
+  const handleTeamAddFromField = useCallback((value: string) => {
+    let source: { name: string; runners: UmaState[]; teams?: TeamPreset["teams"] } | null = null;
+    if (value.startsWith("builtin:")) {
+      const key = value.slice("builtin:".length);
+      const p = Object.prototype.hasOwnProperty.call(mobPresets, key) ? (mobPresets as any)[key] : null;
+      if (p) source = { name: p.name, runners: p.runners.map(mobRunnerToUma) };
+    } else if (value.startsWith("team:")) {
+      const f = teams.find((x) => `team:${x.id}` === value);
+      if (f) source = f;
+    }
+    if (!source) return;
+    const rivals = leagueRivalsFromField(source, globalsimGate !== "auto");
+    if (!rivals) {
+      setGlobalsimError(`"${source.name}" has no two rival teams of 3 to add.`);
+      return;
+    }
+    const [nameA, nameB] = leagueRivalNames(source.name, leagueTeams.map((t) => t.name));
+    const next = leagueTeams.slice();
+    const a = makeLeagueTeam(next, nameA, rivals.rivalA);
+    next.push(a);
+    const b = makeLeagueTeam(next, nameB, rivals.rivalB);
+    next.push(b);
+    commitLeagueTeams(next);
+    setTeamTicked((prev) => {
+      const ticked = new Set(prev);
+      for (const t of [a, b]) {
+        const selected = [...leagueTeams, a, b].filter((x) => ticked.has(x.id)).length;
+        const problem = teamSizeProblem(t.runners.length, teamFormat.runnersPerTeam)
+          ?? tickLimitProblem(selected + 1, teamFormat, teamRaces);
+        if (!problem) ticked.add(t.id);
+      }
+      return ticked;
+    });
+  }, [teams, leagueTeams, globalsimGate, teamFormat, teamRaces, commitLeagueTeams]);
+  const updateLeagueTeam = useCallback((teamId: string, fn: (t: LeagueTeam) => LeagueTeam) => {
+    commitLeagueTeams(leagueTeams.map((t) => (t.id === teamId ? fn(t) : t)));
+  }, [leagueTeams, commitLeagueTeams]);
+  const setTeamRunner = useCallback((teamId: string, index: number, uma: UmaState) => {
+    updateLeagueTeam(teamId, (t) => ({
+      ...t,
+      runners: t.runners.map((r, i) => (i === index ? { ...uma, forcedSkillPositions: {} } : r)),
+    }));
+  }, [updateLeagueTeam]);
   useEffect(() => {
     if (globalsimSkillIds) return;
     let alive = true;
@@ -676,6 +873,7 @@ function App() {
   const runLabel = optimizerRunning ? (mode === "optimizer" ? "STOP" : "STOP OPTIMIZER")
     : compareRunning ? (mode === "compare" ? "STOP" : "STOP COMPARE")
     : chartRunning ? (mode === "skill" ? "STOP" : "STOP SKILL CHART")
+    : teamRunning ? (mode === "team" ? "STOP" : "STOP TEAM")
     : "RUN";
   const [results, setResults] = useState<CompareResults | null>(null);
 
@@ -797,12 +995,18 @@ function App() {
         season,
         time,
         samples,
-        // All three modes persist as-is; loadSession normalizes unknown modes
+        // All four modes persist as-is. loadSession normalizes unknown modes
         // back to "compare".
-        mode: mode as "compare" | "skill" | "optimizer",
+        mode: mode as "compare" | "skill" | "optimizer" | "team",
         uma1,
         uma2,
         field: fieldSettings,
+        team: {
+          runnersPerTeam: teamFormat.runnersPerTeam,
+          teamsPerRace: teamFormat.teamsPerRace,
+          racesPerLineup: teamRaces,
+          ticked: tickedInOrder(leagueTeams, teamTicked),
+        },
       });
       // A link left in the URL is applied again over the session on every
       // reload, so it goes once the session holds its state. A newer link
@@ -834,6 +1038,10 @@ function App() {
     uma1,
     uma2,
     fieldSettings,
+    teamFormat,
+    teamRaces,
+    teamTicked,
+    leagueTeams,
   ]);
 
   // Save preferences immediately
@@ -883,6 +1091,41 @@ function App() {
 
   // Load state from URL on mount (supports ?preset=X and hash-based state)
   useEffect(() => {
+    let sessionMigrated = false;
+    // An old Compare Team-layout session becomes Team mode with its three teams.
+    const migrateSession = () => {
+      if (sessionMigrated) return;
+      sessionMigrated = true;
+      const saved = savedSession.current;
+      if (!saved || saved.field?.layout !== "team") return;
+      const currentMode = saved.mode ?? "compare";
+      if (currentMode !== "compare") {
+        setGlobalsimLayout("mob");
+        return;
+      }
+      const fixedGate = saved.field?.gate !== undefined && saved.field.gate !== "auto";
+      const presetId = saved.field?.preset ?? "default";
+      let field: { runners: UmaState[]; teams?: TeamPreset["teams"] } | null = null;
+      if (isTeamId(presetId)) {
+        const f = loadTeamPresets().find((t) => teamFieldId(t) === presetId);
+        if (f) field = f;
+      } else if (isBuiltinField(mobPresets, presetId)) {
+        const p = (mobPresets as any)[presetId];
+        field = { runners: p.runners.map(mobRunnerToUma) };
+      }
+      setGlobalsimLayout("mob");
+      if (!field) return;
+      const mig = migrateCompareTeamLayout(field, fixedGate, saved.uma1, loadLeagueTeams());
+      if (!mig) return;
+      commitLeagueTeams(mig.teams);
+      setTeamFormat({ runnersPerTeam: 3, teamsPerRace: 3 });
+      setTeamRaces(mig.format.racesPerLineup);
+      setTeamTicked(new Set(mig.ticked));
+      setTeamFormatNotice(null);
+      setMode("team");
+    };
+    migrateSession();
+
     // Check for preset query parameter first
     const urlParams = new URLSearchParams(window.location.search);
     const presetParam = urlParams.get("preset");
@@ -930,7 +1173,7 @@ function App() {
           const f = state.field ?? {};
           if (f.seed !== undefined) setSeed(f.seed);
           if (f.paired !== undefined) setGlobalsimPaired(f.paired);
-          if (f.layout) setGlobalsimLayout(f.layout);
+          if (f.layout) setGlobalsimLayout(f.layout === "h2h" ? "h2h" : "mob");
           if (f.gate !== undefined) setGlobalsimGate(f.gate);
           if (f.preset && isBuiltinField(mobPresets, f.preset)) setGlobalsimFieldPreset(f.preset);
           // A link to one of the sender's own fields carries the field itself:
@@ -956,6 +1199,41 @@ function App() {
             setTeams(saved);
             setGlobalsimFieldPreset(teamFieldId(team));
           }
+          const linkMode = state.mode ?? "compare";
+          if (linkMode === "team" && state.team) {
+            const merged = mergeSharedTeams(loadLeagueTeams(), state.team.teams);
+            if (merged.added > 0) commitLeagueTeams(merged.teams);
+            else setLeagueTeams(merged.teams);
+            setTeamFormat({ runnersPerTeam: state.team.runnersPerTeam, teamsPerRace: state.team.teamsPerRace });
+            setTeamRaces(state.team.racesPerLineup);
+            setTeamTicked(new Set(merged.ids));
+            setTeamFormatNotice(null);
+            setGlobalsimLayout("mob");
+          } else if (linkMode === "compare" && f.layout === "team") {
+            let field: { runners: UmaState[]; teams?: TeamPreset["teams"] } | null = shared
+              ? { runners: shared.runners, teams: shared.teams }
+              : null;
+            if (!field && f.preset && isBuiltinField(mobPresets, f.preset)) {
+              const p = (mobPresets as any)[f.preset];
+              field = { runners: p.runners.map(mobRunnerToUma) };
+            }
+            if (!field && f.preset && isTeamId(f.preset)) {
+              const savedField = loadTeamPresets().find((t) => teamFieldId(t) === f.preset);
+              if (savedField) field = savedField;
+            }
+            setGlobalsimLayout("mob");
+            if (field) {
+              const mig = migrateCompareTeamLayout(field, f.gate !== undefined && f.gate !== "auto", state.uma1, loadLeagueTeams());
+              if (mig) {
+                commitLeagueTeams(mig.teams);
+                setTeamFormat({ runnersPerTeam: 3, teamsPerRace: 3 });
+                setTeamRaces(mig.format.racesPerLineup);
+                setTeamTicked(new Set(mig.ticked));
+                setTeamFormatNotice(null);
+                setMode("team");
+              }
+            }
+          }
           // Restore hint levels (older links omit this → empty map = all zero).
           setSkillHints(
             state.skillHints
@@ -979,9 +1257,37 @@ function App() {
   // HANDLERS
   // ============================================
 
-  // Import race, Use as team: the other runners become a new field, and
-  // optionally your horse, its gate and the race's conditions come along.
+  // Import race, Use as team: a three-trainer race makes three Team mode teams,
+  // otherwise the other runners become a field and the mob layout races it.
   const handleRaceAsTeam = useCallback((c: RaceTeamChoice) => {
+    const applyRaceConditions = () => {
+      if (!c.useConditions) return;
+      setSelectedPresetId(null);
+      if (c.race.courseId !== null) setCourseId(c.race.courseId);
+      const k = c.race.conditions;
+      if (k.ground) setGround(k.ground);
+      if (k.weather) setWeather(k.weather);
+      if (k.season) setSeason(k.season);
+      if (k.time) setTime(k.time);
+    };
+    if (c.asTeams && c.team.teams) {
+      const existing = loadLeagueTeams();
+      const names = leagueTeamNamesFor(c.race.label, existing.map((t) => t.name));
+      const merged = leagueTeamsFromTaggedField(c.team.runners, c.team.teams, c.me.uma, existing, names);
+      if (merged) {
+        if (merged.added > 0) commitLeagueTeams(merged.teams);
+        else setLeagueTeams(merged.teams);
+        setTeamFormat({ runnersPerTeam: 3, teamsPerRace: 3 });
+        setTeamTicked(new Set(merged.ids));
+        setTeamFormatNotice(null);
+        if (c.loadMe) setUma1(c.me.uma);
+        applyRaceConditions();
+        setGlobalsimLayout("mob");
+        setMode("team");
+        setRaceImport(null);
+        return;
+      }
+    }
     const saved = loadTeamPresets();
     const team: TeamPreset = {
       id: newTeamId(saved.map((t) => t.id)),
@@ -992,24 +1298,14 @@ function App() {
     handleTeamsChange([...saved, team]);
     setGlobalsimFieldPreset(teamFieldId(team));
     if (c.loadMe) setUma1(c.me.uma);
-    // A race of three teams races them (Team layout). Otherwise its lineup is
-    // the mob layout: head-to-head would put Uma 2 in a gate and sit the last
-    // runner out.
-    setGlobalsimLayout(c.asTeams && c.team.teams ? "team" : "mob");
+    // Head-to-head would put Uma 2 in a gate and sit the last runner out.
+    setGlobalsimLayout("mob");
     const g = fieldGate(c.me.gate, team.runners.length + 1);
     if (c.useGates && g !== null) setGlobalsimGate(g);
-    if (c.useConditions) {
-      setSelectedPresetId(null);
-      if (c.race.courseId !== null) setCourseId(c.race.courseId);
-      const k = c.race.conditions;
-      if (k.ground) setGround(k.ground);
-      if (k.weather) setWeather(k.weather);
-      if (k.season) setSeason(k.season);
-      if (k.time) setTime(k.time);
-    }
+    applyRaceConditions();
     setRaceImport(null);
     setTeamModalOpen(true);
-  }, [handleTeamsChange]);
+  }, [handleTeamsChange, commitLeagueTeams]);
 
   // Handler to apply a preset
   const handlePresetSelect = useCallback((presetId: number | null) => {
@@ -1070,7 +1366,7 @@ function App() {
   const shareNoticeTimer = useRef<number | null>(null);
   const handleCopyLink = useCallback(async () => {
     track("copy-link");
-    const { copied, url } = await copyShareableUrl({
+    const state: ShareableState = {
       courseId,
       ground,
       weather,
@@ -1086,12 +1382,22 @@ function App() {
       field: activeTeam
         ? { ...fieldSettings, team: { name: activeTeam.name, runners: activeTeam.runners, ...(activeTeam.teams ? { teams: activeTeam.teams } : {}) } }
         : fieldSettings,
-    });
+    };
+    // Team links carry their format and ticked teams, and only Team links use u2.
+    if (mode === "team") {
+      state.team = {
+        runnersPerTeam: teamFormat.runnersPerTeam,
+        teamsPerRace: teamFormat.teamsPerRace,
+        racesPerLineup: teamRaces,
+        teams: leagueTeamData(teamChosen),
+      };
+    }
+    const { copied, url } = await copyShareableUrl(state);
     if (!copied && url) window.prompt("Copy this link:", url);
     if (shareNoticeTimer.current !== null) window.clearTimeout(shareNoticeTimer.current);
     setShareNotice(copied ? "Link copied" : url ? null : "Could not make a link");
     shareNoticeTimer.current = window.setTimeout(() => setShareNotice(null), 2500);
-  }, [courseId, ground, weather, season, time, samples, uma1, uma2, skillHints, mode, fieldSettings, activeTeam]);
+  }, [courseId, ground, weather, season, time, samples, uma1, uma2, skillHints, mode, fieldSettings, activeTeam, teamFormat, teamRaces, teamChosen]);
 
   const handleSwapUmas = useCallback(() => {
     setUma1(uma2);
@@ -1263,6 +1569,17 @@ function App() {
     // Open the appropriate drawer/panel
     switch (view) {
       case "uma":
+        if (mode === "team") {
+          const id = (teamEditingId && leagueTeams.some((t) => t.id === teamEditingId))
+            ? teamEditingId
+            : (teamChosen[0] ?? leagueTeams[0])?.id;
+          if (id) {
+            setTeamEditingId(id);
+            setTeamDrawerTab(0);
+            setTeamDrawerUmas(false);
+            setTeamNotice("");
+          }
+        }
         setUmaDrawerOpen(true);
         break;
       case "settings":
@@ -1273,7 +1590,7 @@ function App() {
         // Just close everything, show track
         break;
     }
-  }, []);
+  }, [mode, teamEditingId, leagueTeams, teamChosen]);
 
   // GlobalSim worker-pool entry (Phase 4): the same bundler URL pattern as the
   // classic simWorker, and idle sessions come back from the warm cache.
@@ -1523,44 +1840,110 @@ function App() {
     chartSetupKey,
   ]);
 
-  // The league races the current course and conditions on the Compare workers,
+  // Team mode races the current course and conditions on the Compare workers,
   // with the run's seed drawn like Compare's.
-  const handleRunLeague = useCallback(async (req: LeagueRunRequest) => {
-    if (globalsimTableFailed) throw new Error(GLOBALSIM_TABLE_FAIL_MSG);
-    const skillTable = globalsimSkillTable ?? (await loadGlobalsimSkillTable());
-    if (!skillTable) {
-      setGlobalsimTableFailed(true);
-      throw new Error(GLOBALSIM_TABLE_FAIL_MSG);
+  const startTeamRun = useCallback(() => {
+    if (globalsimTableFailed) {
+      setGlobalsimError(GLOBALSIM_TABLE_FAIL_MSG);
+      return;
     }
-    const courseIds = await loadGlobalsimCourseIds();
-    if (!courseIds) throw new Error(`GlobalSim course table unavailable (${BASE_PATH}/globalsim/courses.json).`);
+    const chosen = teamChosen;
+    let problem = runProblem(chosen.length, teamFormat, teamRaces);
+    if (!problem) {
+      for (const team of chosen) {
+        const sizeProblem = teamSizeProblem(team.runners.length, teamFormat.runnersPerTeam);
+        if (sizeProblem) {
+          problem = `${team.name}: ${sizeProblem}`;
+          break;
+        }
+      }
+    }
+    if (problem) {
+      setGlobalsimError(problem);
+      return;
+    }
     const runSeed = autoSeed ? Math.floor(Math.random() * 0xFFFFFFFF) : seed;
     if (autoSeed) setSeed(runSeed);
-    return runGlobalsimLeague({
-      ...req,
-      seedBase: runSeed,
+    setGlobalsimError(null);
+    setTeamResults(null);
+    setTeamRunKey(teamSetupKey);
+    const setup: TeamRunSetup = {
       courseId,
-      distance: (courseData as any)[courseId]?.distance ?? 2000,
       ground,
       weather,
       season,
       time,
-      grade: Grade.G1,
-      knownSkillIds: globalsimSkillIds ?? new Set(Object.keys(skillTable)),
-      skillData: skillTable,
-      courseIds,
-      paired: globalsimPaired,
-      threads: serverAwareThreadCount(globalsimThreads, simServerOnline),
-      workerFactory: globalsimWorkerFactory,
-      cpuFactory: globalsimWorkerFactory,
-      gpuFactory: globalsimGpuFactory,
-      onStats: (st) => setLastSimJob({ label: "Team league", ...st }),
-    });
+      seed: runSeed,
+      runnersPerTeam: teamFormat.runnersPerTeam,
+      teamsPerRace: teamFormat.teamsPerRace,
+      racesPerLineup: teamRaces,
+      teams: chosen.map((t) => ({ id: t.id, runners: t.runners.map((u) => ({ ...u })) })),
+    };
+    setTeamRunMeta({ roster: chosen, baseline: lastTeamRunRef.current, setup });
+    setTeamRunning(true);
+    const controller = new AbortController();
+    teamAbortRef.current = controller;
+    (async () => {
+      try {
+        if (globalsimTableFailed) throw new Error(GLOBALSIM_TABLE_FAIL_MSG);
+        const skillTable = globalsimSkillTable ?? (await loadGlobalsimSkillTable());
+        if (!skillTable) {
+          setGlobalsimTableFailed(true);
+          throw new Error(GLOBALSIM_TABLE_FAIL_MSG);
+        }
+        const courseIds = await loadGlobalsimCourseIds();
+        if (!courseIds) throw new Error(`GlobalSim course table unavailable (${BASE_PATH}/globalsim/courses.json).`);
+        const res = await runGlobalsimLeague({
+          teams: chosen,
+          runnersPerTeam: teamFormat.runnersPerTeam,
+          teamsPerRace: teamFormat.teamsPerRace,
+          racesPerLineup: teamRaces,
+          seedBase: runSeed,
+          courseId,
+          distance: (courseData as any)[courseId]?.distance ?? 2000,
+          ground,
+          weather,
+          season,
+          time,
+          grade: Grade.G1,
+          knownSkillIds: globalsimSkillIds ?? new Set(Object.keys(skillTable)),
+          skillData: skillTable,
+          courseIds,
+          paired: false,
+          threads: serverAwareThreadCount(globalsimThreads, simServerOnline),
+          workerFactory: globalsimWorkerFactory,
+          cpuFactory: globalsimWorkerFactory,
+          gpuFactory: globalsimGpuFactory,
+          signal: controller.signal,
+          onProgress: (partial) => {
+            if (teamAbortRef.current === controller) setTeamResults(partial);
+          },
+          onStats: (st) => setLastSimJob({ label: "Team", ...st }),
+        });
+        if (teamAbortRef.current !== controller) return;
+        setTeamResults(res);
+        const winRate: Record<string, number> = {};
+        res.standings.forEach((row) => {
+          const team = chosen[row.team];
+          if (team) winRate[team.id] = row.winRate;
+        });
+        lastTeamRunRef.current = { ...setup, winRate };
+      } catch (e) {
+        if ((e as { name?: string } | null)?.name === "AbortError") return;
+        console.error("[GlobalSim] team run failed:", e);
+        setGlobalsimError(e instanceof Error ? e.message : String(e));
+      } finally {
+        if (teamAbortRef.current === controller) {
+          teamAbortRef.current = null;
+          setTeamRunning(false);
+        }
+      }
+    })();
   }, [
     globalsimTableFailed, globalsimSkillTable, globalsimSkillIds, autoSeed, seed, courseId, ground, weather, season, time,
-    globalsimPaired, globalsimThreads, simServerOnline, globalsimWorkerFactory, globalsimGpuFactory,
+    globalsimThreads, simServerOnline, globalsimWorkerFactory, globalsimGpuFactory, teamChosen, teamFormat, teamRaces, teamSetupKey,
   ]);
-  const leagueRaceLabel = useMemo(() => {
+  const teamCourseLabel = useMemo(() => {
     const course = (courseData as any)[courseId];
     const trackName = course ? tracknames[course.raceTrackId]?.[1] : undefined;
     return course ? `${trackName ?? "course " + courseId} ${course.distance}m` : `course ${courseId}`;
@@ -1583,18 +1966,14 @@ function App() {
       chartAbortRef.current?.abort();
       return;
     }
-    if (leagueRunning) {
-      setGlobalsimError("A team league is running. Stop it in Team league, or wait for it to finish.");
+    if (teamRunning) {
+      teamAbortRef.current?.abort();
       return;
     }
     // A team with a runner the engine refuses would race the Default field
     // instead: say so rather than run a field the user didn't pick.
-    if (activeTeam && activeField.errors.length) {
+    if (mode !== "team" && activeTeam && activeField.errors.length) {
       setGlobalsimError(`The field "${activeTeam.name}" can't run: ${activeField.errors.join(" ")} Fix it in Edit field, or pick another field.`);
-      return;
-    }
-    if (mode === "compare" && globalsimLayout === "team" && teamProblem) {
-      setGlobalsimError(`Team mode can't run: ${teamProblem} Set the teams in Edit field.`);
       return;
     }
     // A run is when an old page meets a newer engine, so look for a deploy now.
@@ -1607,6 +1986,10 @@ function App() {
         setSeed(next);
         optimizerControl.current?.run(next);
       } else optimizerControl.current?.run();
+      return;
+    }
+    if (mode === "team") {
+      startTeamRun();
       return;
     }
     setGlobalsimError(null); // superseded by this run
@@ -1689,7 +2072,7 @@ function App() {
             mobPreset: activeMobPreset,
             fixedGate: globalsimGate === "auto" ? undefined : globalsimGate,
             fieldLayout: globalsimLayout,
-            teams: globalsimLayout === "team" ? teamTags : undefined,
+            fieldRecords: true,
             // Off = retail (official parity); on = paired draws (lower noise).
             paired: globalsimPaired,
             seedBase: runSeed,
@@ -1726,7 +2109,7 @@ function App() {
     optimizerRunning,
     compareRunning,
     chartRunning,
-    leagueRunning,
+    teamRunning,
     courseId,
     samples,
     ground,
@@ -1753,8 +2136,7 @@ function App() {
     simServerOnline,
     globalsimWorkerFactory,
     globalsimGpuFactory,
-    teamTags,
-    teamProblem,
+    startTeamRun,
     compareSetupKey,
   ]);
 
@@ -2127,6 +2509,40 @@ function App() {
     [uma2, wrapUmaForRaceTrack],
   );
 
+  const teamChanges = useMemo(() => {
+    if (!teamResults || !teamRunMeta) return null;
+    const winRate: Record<string, number> = {};
+    teamResults.standings.forEach((row) => {
+      const team = teamRunMeta.roster[row.team];
+      if (team) winRate[team.id] = row.winRate;
+    });
+    return teamRunChanges(teamRunMeta.baseline, { ...teamRunMeta.setup, winRate });
+  }, [teamResults, teamRunMeta]);
+
+  const editingTeam = mode === "team"
+    ? leagueTeams.find((t) => t.id === teamEditingId)
+      ?? leagueTeams.find((t) => teamTicked.has(t.id))
+      ?? leagueTeams[0]
+      ?? null
+    : null;
+  const teamTabIndex = editingTeam ? Math.min(Math.max(0, teamDrawerTab), editingTeam.runners.length - 1) : 0;
+  const editingRunner = editingTeam ? editingTeam.runners[teamTabIndex] ?? null : null;
+  const pickIntoTeam = (uma: UmaState) => {
+    if (!editingTeam) return;
+    setTeamRunner(editingTeam.id, teamTabIndex, uma);
+    setTeamNotice(`Set Uma ${teamTabIndex + 1}.`);
+  };
+  const copyTeamRunner = () => {
+    if (!editingRunner) return;
+    setTeamClip(editingRunner);
+    setTeamNotice(`Copied Uma ${teamTabIndex + 1}.`);
+  };
+  const pasteTeamRunner = () => {
+    if (!editingTeam || !teamClip) return;
+    setTeamRunner(editingTeam.id, teamTabIndex, teamClip);
+    setTeamNotice(`Pasted into Uma ${teamTabIndex + 1}.`);
+  };
+
   // The mode switch, drawn in the header, under the phone header and in the More sheet.
   const modeButtons = () => (
     <>
@@ -2156,6 +2572,15 @@ function App() {
       >
         <Wand2 size={14} />
         Optimizer
+      </button>
+      <button
+        type="button"
+        class={mode === "team" ? "active" : ""}
+        aria-pressed={mode === "team"}
+        onClick={() => setMode("team")}
+      >
+        <Users size={14} />
+        Team
       </button>
     </>
   );
@@ -2249,8 +2674,18 @@ function App() {
                   variant="secondary"
                   className="v2-umas-btn"
                   icon={<UserPen size={14} />}
-                  title="Edit Uma 1 and Uma 2: stats, aptitudes and skills"
-                  onClick={() => { setUmaDrawerOpen(true); }}
+                  title={mode === "team" ? "Edit the selected team's umas" : "Edit Uma 1 and Uma 2: stats, aptitudes and skills"}
+                  onClick={() => {
+                    if (mode === "team") {
+                      const id = (teamEditingId && leagueTeams.some((t) => t.id === teamEditingId))
+                        ? teamEditingId
+                        : (teamChosen[0] ?? leagueTeams[0])?.id;
+                      if (id) openTeamEditor(id);
+                      else setUmaDrawerOpen(true);
+                    } else {
+                      setUmaDrawerOpen(true);
+                    }
+                  }}
                 >
                   Edit umas
                 </Button>
@@ -2589,7 +3024,6 @@ function App() {
                   }}
                   droppedSkills={activeTeam ? activeField.dropped : 0}
                   teamErrors={activeTeam ? activeField.errors : []}
-                  teamProblem={globalsimLayout === "team" ? teamProblem : null}
                   saveError={teamSaveError}
                   course={courseData[courseId]}
                   courseDistance={(courseData as Record<string, { distance: number }>)[courseId]?.distance}
@@ -2597,25 +3031,6 @@ function App() {
                   globalsimSkillIds={globalsimSkillIds}
                   umasState={umasState}
                   setUmasState={setUmasState}
-                />, document.body)}
-                {createPortal(<LeagueModal
-                  isOpen={leagueOpen}
-                  onClose={() => setLeagueOpen(false)}
-                  fields={teams}
-                  builtins={mobPresets as any}
-                  fixedGate={globalsimGate !== "auto"}
-                  uma1={uma1}
-                  uma2={uma2}
-                  course={courseData[courseId]}
-                  courseDistance={(courseData as Record<string, { distance: number }>)[courseId]?.distance}
-                  raceLabel={leagueRaceLabel}
-                  hideNotInGame={hideNotInGame}
-                  globalsimSkillIds={globalsimSkillIds}
-                  umasState={umasState}
-                  setUmasState={setUmasState}
-                  busy={compareRunning || chartRunning || optimizerRunning}
-                  onRun={handleRunLeague}
-                  onRunningChange={setLeagueRunning}
                 />, document.body)}
                 {createPortal(<RaceImportModal
                   isOpen={raceImport !== null}
@@ -2630,7 +3045,7 @@ function App() {
                 />, document.body)}
                 <UpdateBanner
                   visible={update.visible}
-                  busy={compareRunning || chartRunning || optimizerRunning || leagueRunning}
+                  busy={compareRunning || chartRunning || optimizerRunning || teamRunning}
                   onDismiss={update.dismiss}
                 />
                 {shareNotice && createPortal(
@@ -2881,6 +3296,32 @@ function App() {
                       </div>
                     )}
                   </div>
+                ) : mode === "team" ? (
+                  <TeamPane
+                    teams={leagueTeams}
+                    format={teamFormat}
+                    formatNotice={teamFormatNotice}
+                    racesPerLineup={teamRaces}
+                    ticked={teamTicked}
+                    results={teamResults}
+                    roster={teamRunMeta?.roster ?? null}
+                    changes={teamRunning ? null : teamChanges}
+                    running={teamRunning}
+                    dirty={teamRunKey !== null && teamRunKey !== teamSetupKey}
+                    saveError={leagueSaveError}
+                    courseLabel={teamCourseLabel}
+                    fields={teams}
+                    builtins={mobPresets as any}
+                    onFormatChange={changeTeamFormat}
+                    onRacesChange={handleTeamRacesChange}
+                    onTickToggle={handleToggleTeamTick}
+                    onNewTeam={handleTeamNew}
+                    onDuplicateTeam={handleTeamDuplicate}
+                    onDeleteTeam={handleTeamDelete}
+                    onPadTeam={handleTeamPad}
+                    onAddFromField={handleTeamAddFromField}
+                    onEditTeam={openTeamEditor}
+                  />
                 ) : mode !== "optimizer" ? (
                   /* RESULTS - Compare mode */
                   <V2ResultsPane
@@ -2952,7 +3393,7 @@ function App() {
                 </button>
 
                 <div class="v2-drawer-header">
-                  <h2>Configure Uma</h2>
+                  <h2>{mode === "team" ? (editingTeam ? editingTeam.name : "Team umas") : "Configure Uma"}</h2>
                   <button
                     aria-label="Close the uma drawer"
                     onClick={() => {
@@ -2964,45 +3405,78 @@ function App() {
                   </button>
                 </div>
 
-                {/* Uma tabs */}
-                <div class="v2-uma-tabs">
-                  <button
-                    type="button"
-                    class={activeUmaTab === 1 ? "active" : ""}
-                    onClick={() => setActiveUmaTab(1)}
-                  >
-                    Uma 1
-                  </button>
-                  {mode === "compare" && (
-                    <>
-                      <Tooltip content="Swap Uma 1 and Uma 2" position="bottom">
+                {mode === "team" ? (
+                  editingTeam && (
+                    <div class="v2-uma-tabs v2-team-uma-tabs">
+                      {editingTeam.runners.map((u, i) => (
                         <button
                           type="button"
-                          class="v2-uma-swap"
-                          aria-label="Swap Uma 1 and Uma 2"
-                          onClick={handleSwapUmas}
+                          key={i}
+                          class={!teamDrawerUmas && teamTabIndex === i ? "active" : ""}
+                          aria-pressed={!teamDrawerUmas && teamTabIndex === i}
+                          onClick={() => {
+                            setTeamDrawerTab(i);
+                            setTeamDrawerUmas(false);
+                            setTeamNotice("");
+                          }}
                         >
-                          <ArrowLeftRight size={14} />
+                          Uma {i + 1}
                         </button>
-                      </Tooltip>
+                      ))}
                       <button
                         type="button"
-                        class={activeUmaTab === 2 ? "active" : ""}
-                        onClick={() => setActiveUmaTab(2)}
+                        class={`v2-uma-tab-umas ${teamDrawerUmas ? "active" : ""}`}
+                        aria-pressed={teamDrawerUmas}
+                        onClick={() => {
+                          setTeamDrawerUmas(true);
+                          setTeamNotice("");
+                        }}
                       >
-                        Uma 2
+                        <LayoutGrid size={14} />
+                        Umas
                       </button>
-                    </>
-                  )}
-                  <button
-                    type="button"
-                    class={`v2-uma-tab-umas ${activeUmaTab === "umas" ? "active" : ""}`}
-                    onClick={() => setActiveUmaTab("umas")}
-                  >
-                    <LayoutGrid size={14} />
-                    Umas
-                  </button>
-                </div>
+                    </div>
+                  )
+                ) : (
+                  <div class="v2-uma-tabs">
+                    <button
+                      type="button"
+                      class={activeUmaTab === 1 ? "active" : ""}
+                      onClick={() => setActiveUmaTab(1)}
+                    >
+                      Uma 1
+                    </button>
+                    {mode === "compare" && (
+                      <>
+                        <Tooltip content="Swap Uma 1 and Uma 2" position="bottom">
+                          <button
+                            type="button"
+                            class="v2-uma-swap"
+                            aria-label="Swap Uma 1 and Uma 2"
+                            onClick={handleSwapUmas}
+                          >
+                            <ArrowLeftRight size={14} />
+                          </button>
+                        </Tooltip>
+                        <button
+                          type="button"
+                          class={activeUmaTab === 2 ? "active" : ""}
+                          onClick={() => setActiveUmaTab(2)}
+                        >
+                          Uma 2
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      class={`v2-uma-tab-umas ${activeUmaTab === "umas" ? "active" : ""}`}
+                      onClick={() => setActiveUmaTab("umas")}
+                    >
+                      <LayoutGrid size={14} />
+                      Umas
+                    </button>
+                  </div>
+                )}
 
                 <div class="v2-drawer-content">
                   {globalsimDropped > 0 && (
@@ -3022,70 +3496,152 @@ function App() {
                       </button>
                     </div>
                   )}
-                  {activeUmaTab === 1 && (
-                    <V2UmaPanel
-                      state={uma1}
-                      onChange={handleUma1Change}
-                      onLoad={handleUma1Load}
-                      onReset={handleUma1Reset}
-                      onResetAll={mode === "compare" ? handleResetAll : undefined}
-                      title={mode === "compare" ? "Umamusume 1" : "Umamusume"}
-                      courseDistance={
-                        (courseData as Record<string, { distance: number }>)[
-                          courseId
-                        ]?.distance
-                      }
-                      hideNotInGame={hideNotInGame}
-                      wideSkills={wideSkills}
-                      setWideSkills={setWideSkills}
-                      globalsimSkillIds={globalsimSkillIds}
-                    />
-                  )}
-                  {mode === "compare" && activeUmaTab === 2 && (
-                    <V2UmaPanel
-                      state={uma2}
-                      onChange={handleUma2Change}
-                      onLoad={handleUma2Load}
-                      onReset={handleUma2Reset}
-                      onResetAll={mode === "compare" ? handleResetAll : undefined}
-                      title="Umamusume 2"
-                      courseDistance={
-                        (courseData as Record<string, { distance: number }>)[
-                          courseId
-                        ]?.distance
-                      }
-                      hideNotInGame={hideNotInGame}
-                      wideSkills={wideSkills}
-                      setWideSkills={setWideSkills}
-                      globalsimSkillIds={globalsimSkillIds}
-                    />
-                  )}
-                  {activeUmaTab === "umas" && (
-                    <UmasHub
-                      view={umasView}
-                      onViewChange={setUmasView}
-                      saved={() => (
-                        <TraineesTab
-                          key={savedTabKey}
-                          onImportRace={() => setRaceImport({ returnToTeam: false })}
-                          onLoadToUma1={handleUma1Load}
-                          onLoadToUma2={handleUma2Load}
-                          currentMode={mode as "compare" | "skill" | "optimizer"}
-                          currentUma1={uma1}
-                          currentUma2={uma2}
+                  {mode === "team" ? (
+                    !editingTeam ? (
+                      <p class="v2-team-hint">No team selected. Make or pick a team in Team mode.</p>
+                    ) : (
+                      <>
+                        <div class="v2-team-name v2-drawer-team-name">
+                          <Input
+                            label="Team name"
+                            value={editingTeam.name}
+                            onInput={(v) => updateLeagueTeam(editingTeam.id, (t) => ({ ...t, name: v.slice(0, MAX_NAME) }))}
+                            onBlur={() => {
+                              if (!editingTeam.name.trim()) updateLeagueTeam(editingTeam.id, (t) => ({ ...t, name: "Team" }));
+                            }}
+                          />
+                        </div>
+                        {teamDrawerUmas ? (
+                          <UmasHub
+                            view={umasView}
+                            onViewChange={setUmasView}
+                            saved={() => (
+                              <TraineesTab
+                                key={savedTabKey}
+                                onImportRace={() => setRaceImport({ returnToTeam: false })}
+                                onLoadToUma1={pickIntoTeam}
+                                onLoadToUma2={pickIntoTeam}
+                                currentMode="team"
+                                currentUma1={uma1}
+                                currentUma2={uma2}
+                                pickLabel={`Use for Uma ${teamTabIndex + 1}`}
+                              />
+                            )}
+                            roster={() => (
+                              <UmasTab
+                                state={umasState}
+                                onStateChange={setUmasState}
+                                onLoadToUma1={pickIntoTeam}
+                                onLoadToUma2={pickIntoTeam}
+                                currentMode="team"
+                                course={courseData[courseId]}
+                                pickLabel={`Use for Uma ${teamTabIndex + 1}`}
+                              />
+                            )}
+                          />
+                        ) : editingRunner ? (
+                          <>
+                            <div class="v2-team-uma-panel">
+                              {teamNotice && <div class="v2-team-notice" role="status">{teamNotice}</div>}
+                              <V2UmaPanel
+                                key={`${editingTeam.id}-${teamTabIndex}`}
+                                state={editingRunner}
+                                onChange={(upd) => setTeamRunner(editingTeam.id, teamTabIndex, { ...editingRunner, ...upd })}
+                                onLoad={(s) => setTeamRunner(editingTeam.id, teamTabIndex, s)}
+                                title={`Uma ${teamTabIndex + 1}`}
+                                headerActions={
+                                  <>
+                                    <Button variant="secondary" size="sm" onClick={copyTeamRunner}>Copy</Button>
+                                    <Button variant="secondary" size="sm" disabled={!teamClip} onClick={pasteTeamRunner}>Paste</Button>
+                                    <Button variant="secondary" size="sm" onClick={() => pickIntoTeam(uma1)}>Use Compare's Uma 1</Button>
+                                    <Button variant="secondary" size="sm" onClick={() => pickIntoTeam(uma2)}>Use Compare's Uma 2</Button>
+                                  </>
+                                }
+                                courseDistance={
+                                  (courseData as Record<string, { distance: number }>)[
+                                    courseId
+                                  ]?.distance
+                                }
+                                hideNotInGame={hideNotInGame}
+                                wideSkills={wideSkills}
+                                setWideSkills={setWideSkills}
+                                globalsimSkillIds={globalsimSkillIds}
+                              />
+                            </div>
+                          </>
+                        ) : (
+                          <p class="v2-team-hint">This team has no uma at that tab.</p>
+                        )}
+                      </>
+                    )
+                  ) : (
+                    <>
+                      {activeUmaTab === 1 && (
+                        <V2UmaPanel
+                          state={uma1}
+                          onChange={handleUma1Change}
+                          onLoad={handleUma1Load}
+                          onReset={handleUma1Reset}
+                          onResetAll={mode === "compare" ? handleResetAll : undefined}
+                          title={mode === "compare" ? "Umamusume 1" : "Umamusume"}
+                          courseDistance={
+                            (courseData as Record<string, { distance: number }>)[
+                              courseId
+                            ]?.distance
+                          }
+                          hideNotInGame={hideNotInGame}
+                          wideSkills={wideSkills}
+                          setWideSkills={setWideSkills}
+                          globalsimSkillIds={globalsimSkillIds}
                         />
                       )}
-                      roster={() => (
-                        <UmasTab
-                          state={umasState}
-                          onStateChange={setUmasState}
-                          onLoadToUma1={(s) => { handleUma1Load(s); setActiveUmaTab(1); }}
-                          onLoadToUma2={(s) => { handleUma2Load(s); setActiveUmaTab(2); }}
-                          currentMode={mode as "compare" | "skill" | "optimizer"}
-                          course={courseData[courseId]}
+                      {mode === "compare" && activeUmaTab === 2 && (
+                        <V2UmaPanel
+                          state={uma2}
+                          onChange={handleUma2Change}
+                          onLoad={handleUma2Load}
+                          onReset={handleUma2Reset}
+                          onResetAll={mode === "compare" ? handleResetAll : undefined}
+                          title="Umamusume 2"
+                          courseDistance={
+                            (courseData as Record<string, { distance: number }>)[
+                              courseId
+                            ]?.distance
+                          }
+                          hideNotInGame={hideNotInGame}
+                          wideSkills={wideSkills}
+                          setWideSkills={setWideSkills}
+                          globalsimSkillIds={globalsimSkillIds}
                         />
                       )}
-                    />
+                      {activeUmaTab === "umas" && (
+                        <UmasHub
+                          view={umasView}
+                          onViewChange={setUmasView}
+                          saved={() => (
+                            <TraineesTab
+                              key={savedTabKey}
+                              onImportRace={() => setRaceImport({ returnToTeam: false })}
+                              onLoadToUma1={handleUma1Load}
+                              onLoadToUma2={handleUma2Load}
+                              currentMode={mode as "compare" | "skill" | "optimizer"}
+                              currentUma1={uma1}
+                              currentUma2={uma2}
+                            />
+                          )}
+                          roster={() => (
+                            <UmasTab
+                              state={umasState}
+                              onStateChange={setUmasState}
+                              onLoadToUma1={(s) => { handleUma1Load(s); setActiveUmaTab(1); }}
+                              onLoadToUma2={(s) => { handleUma2Load(s); setActiveUmaTab(2); }}
+                              currentMode={mode as "compare" | "skill" | "optimizer"}
+                              course={courseData[courseId]}
+                            />
+                          )}
+                        />
+                      )}
+                    </>
                   )}
                 </div>
               </aside>

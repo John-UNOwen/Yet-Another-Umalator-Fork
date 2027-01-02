@@ -46,7 +46,7 @@ export interface TeamPreset {
 	id: string;
 	name: string;
 	runners: UmaState[];
-	/** Team mode with a fixed gate: each runner's team (see TeamTag). Absent = rowTeams(). */
+	/** Old Team layout with a fixed gate: each runner's team (see TeamTag). Absent = rowTeams(). */
 	teams?: TeamTag[];
 }
 
@@ -58,8 +58,8 @@ export interface TeamData {
 }
 
 /**
- * Team mode (3v3v3): every runner of the field is on one of three teams. 0 is
- * the tested uma's team (you and 2 teammates), 1 and 2 are the rival teams.
+ * Old Team layout (3v3v3): every runner of the field is on one of three teams.
+ * 0 is the tested uma's team (you and 2 teammates), 1 and 2 are the rival teams.
  */
 export type TeamTag = 0 | 1 | 2;
 export const TEAM_COUNT = 3;
@@ -92,8 +92,9 @@ export function teamTagsProblem(tags: TeamTag[]): string | null {
 }
 
 /**
- * The teams a run uses: the grid rows with a random gate, the field's own tags
- * with a fixed one. Empty when the field's size can't be 3 teams of 3.
+ * The teams an old Team-layout field maps to: the grid rows with a random gate,
+ * the field's own tags with a fixed one. Empty when the field's size can't be
+ * 3 teams of 3.
  */
 export function activeTeamTags(team: { runners?: UmaState[]; teams?: TeamTag[] } | null, fixedGate: boolean): TeamTag[] {
 	if (team?.runners && team.runners.length !== TEAM_SIZE) return [];
