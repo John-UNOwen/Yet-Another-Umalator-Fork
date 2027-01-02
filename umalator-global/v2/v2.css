@@ -9321,7 +9321,7 @@ tr:hover .v2-skill-hide-btn,
 }
 /* The uma panel is always open at this width and shows the same uma. */
 @media (min-width: 1920px) {
-  .v2-opt-top .v2-uma-brief {
+  .v2-uma-brief {
     display: none;
   }
 }
