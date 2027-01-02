@@ -15,9 +15,10 @@ export interface CareerCourseFixProps {
 
 /** The one-click offer to use the career's grades for the selected course. */
 export function CareerCourseFix(props: CareerCourseFixProps) {
-	const careerOutfit = props.career?.outfitId
-		?? String(props.career?.uma?.outfitId ?? '');
-	if (!careerOutfit || careerOutfit !== props.outfitId) return null;
+	if (!props.career) return null;
+	const careerOutfit = props.career.outfitId
+		?? String(props.career.uma?.outfitId ?? '');
+	if (careerOutfit !== props.outfitId) return null;
 	const fix = courseAptitudeFix(
 		props.career?.aptitudes,
 		{ surface: props.surface, distance: props.distance },

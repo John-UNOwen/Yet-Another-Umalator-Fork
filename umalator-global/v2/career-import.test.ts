@@ -19,6 +19,7 @@ import {
 	isCareerDump, isUmadumpCareer, isUmadumpManifest, convertCareerDump as convertRaw,
 	applyCareerCourse, courseAptitudeFix, mergeCareerUma, CAREER_DUMP_KIND, UMADUMP_ARCHIVE_TYPE,
 } from './career-import';
+import { careerSummaryText } from './career-import';
 import { defaultUmaState } from './uma-state';
 import type { RosterCourse } from './roster/roster-mapping';
 
@@ -93,7 +94,7 @@ test('maps the uma: outfit, stars, stats, aptitudes, style, mood', (t) => {
 	t.equal(imp.uma.strategyAptitude, 'A', 'the running style’s own grade (senko 7 = A)');
 	t.equal(imp.uma.mood, 2, 'motivation 5 (Max) = mood 2');
 	t.notOk(imp.warnings.length, `no warnings for a complete dump: ${imp.warnings.join(' | ')}`);
-	t.ok(imp.summary.includes('Senkou') && imp.summary.includes('2948 SP'), 'summary names the build and the SP');
+	t.ok(imp.summary.includes('Pace Chaser') && imp.summary.includes('2948 SP'), 'summary names the build and the SP');
 	t.end();
 });
 
@@ -122,12 +123,12 @@ test('a partly readable stats object shows ? for the missing stats', (t) => {
 test('a truncated skill row list is reported', (t) => {
 	const base = dump();
 	const cut = convertCareerDump(dump({ skillRowsObserved: { ...base.skillRowsObserved, count: 97 } }))!;
-	t.ok(cut.warnings.some((w) => w.includes('truncated') && w.includes('4 of 97')), `warned: ${cut.warnings.join(' | ')}`);
+	t.ok(cut.warnings.some((w) => w.includes('skill list is cut short') && w.includes('4 of 97')), `warned: ${cut.warnings.join(' | ')}`);
 	const whole = convertCareerDump(dump({
 		skillRowsObserved: { ...base.skillRowsObserved, count: 97 },
 		skillLearningScreen: { count: 4, rows: base.skillRowsObserved.rows },
 	}))!;
-	t.notOk(whole.warnings.some((w) => w.includes('skill rows arrived truncated')), 'one complete source is enough');
+	t.notOk(whole.warnings.some((w) => w.includes('skill list is cut short')), 'one complete source is enough');
 	t.notOk(convertCareerDump(dump())!.warnings.length, 'a complete dump stays quiet');
 	t.end();
 });
@@ -170,7 +171,7 @@ test('hint levels are read per skill, never spread over a group', (t) => {
 		skillTipsObserved: { [GOLD]: { tipsDiscount: 30 } },
 	}))!;
 	t.equal(fromTips.hints.get(GOLD), 3, 'tipsDiscount 30 = hint level 3');
-	t.ok(fromTips.warnings.some((w) => /discount; the discount was used/.test(w)), 'the row disagreement is reported');
+	t.ok(fromTips.warnings.some((w) => /matching the discount was used/.test(w)), 'the row disagreement is reported');
 
 	// A hint level the group table knows but no per-skill source does: not invented.
 	const noRow = convertCareerDump(dump({
@@ -182,49 +183,49 @@ test('hint levels are read per skill, never spread over a group', (t) => {
 
 test('warns about what the dump cannot give', (t) => {
 	const noRows = convertCareerDump(dump({ skillRowsObserved: { count: 0, rows: [] } }))!;
-	t.ok(noRows.warnings.some((w) => /never opened/.test(w)), 'missing skill rows is a warning, not a failure');
+	t.ok(noRows.warnings.some((w) => /file has no skills/.test(w)), 'missing skill rows is a warning, not a failure');
 	t.same(noRows.owned, [], 'nothing owned');
 	t.equal(noRows.uma.strategy, 'Senkou', 'the uma still imports');
 
 	const unknown = convertCareerDump(dump({
 		skillRowsObserved: { count: 1, rows: [row('999999', { IsGet: 1 })] },
 	}))!;
-	t.ok(unknown.warnings.some((w) => /not in the local skill table/.test(w)), 'unknown skill ids reported');
+	t.ok(unknown.warnings.some((w) => /1 unknown skill left out/.test(w)), 'unknown skill ids reported');
 	t.same(unknown.owned, [], 'unknown ids dropped');
 
 	const truncated = convertCareerDump(dump({
 		skillHints: { count: 50, shown: 48, items: [] },
 	}))!;
-	t.ok(truncated.warnings.some((w) => /48.*no hint level was lost/.test(w)),
+	t.ok(truncated.warnings.some((w) => /hint list is cut short .*no hint level was lost/.test(w)),
 		'the 48-item cap is reported, and the per-skill discounts say nothing was lost');
 
 	const truncatedBlind = convertCareerDump(dump({
 		skillRowsObserved: { count: 2, rows: [row(SILVER), row(OTHER_GROUP, { HintLv: undefined })] },
 		skillHints: { count: 50, shown: 48, items: [] },
 	}))!;
-	t.ok(truncatedBlind.warnings.some((w) => /have no hint level from any source/.test(w)),
+	t.ok(truncatedBlind.warnings.some((w) => /got no hint level/.test(w)),
 		'and a real hole is called out as a hole');
 
 	const noSp = convertCareerDump(dump({ skillPoint: '<unreadable>' }))!;
 	t.equal(noSp.budget, null, 'unreadable SP leaves the budget alone');
-	t.ok(noSp.warnings.some((w) => /Skill points/.test(w)), 'and says so');
+	t.ok(noSp.warnings.some((w) => /SP not readable/.test(w)), 'and says so');
 
 	const mismatch = convertCareerDump(dump({
 		skillTipsObserved: { [SILVER]: { tipsDiscount: 40 } },
 	}))!;
-	t.ok(mismatch.warnings.some((w) => /disagrees with their own hint discount/.test(w)), 'row/discount disagreement reported');
+	t.ok(mismatch.warnings.some((w) => /listed two hint levels/.test(w)), 'row/discount disagreement reported');
 	t.equal(mismatch.hints.get(SILVER), 5, 'the per-skill discount wins (40% is level 5)');
 
 	const offLadder = convertCareerDump(dump({
 		skillTipsObserved: { [GOLD]: { tipsDiscount: 15 } },
 	}))!;
-	t.ok(offLadder.warnings.some((w) => /not on the 0\/10\/20\/30\/35\/40 ladder/.test(w)), 'an impossible discount is called out');
+	t.ok(offLadder.warnings.some((w) => /unknown hint discount/.test(w)), 'an impossible discount is called out');
 	t.equal(offLadder.hints.get(GOLD), 2, 'and the row hint level is used instead');
 
 	const badOutfit = convertCareerDump(dump({
 		character: { charaId: 999999, cardId: 99999900, motivation: 5, limitBreakCount: 0, charaEffectSkillPointDiscount: 0 },
 	}))!;
-	t.ok(badOutfit.warnings.some((w) => /not in the local uma data/.test(w)), 'unknown outfit reported');
+	t.ok(badOutfit.warnings.some((w) => /Unknown outfit/.test(w)), 'unknown outfit reported');
 	t.equal(badOutfit.uma.outfitId, '99999900', 'and imported anyway');
 
 	const weirdStyle = convertCareerDump(dump({
@@ -266,7 +267,7 @@ test('Fast Learner: a Hachimi dump carries it as the chara effect discount', (t)
 	const on = withDiscount(10);
 	t.equal(on.fastLearner, true, '10% discount is Fast Learner');
 	t.equal(on.uma.fastLearner, true, 'and the uma carries it');
-	t.ok(on.summary.includes('Fast Learner: skills cost 10% less'), `the summary says so: ${on.summary}`);
+	t.ok(on.summary.includes('· Fast Learner'), `the summary says so: ${on.summary}`);
 
 	const few = withDiscount(4);
 	t.equal(few.fastLearner, false, 'a 4% discount is not Fast Learner');
@@ -274,12 +275,12 @@ test('Fast Learner: a Hachimi dump carries it as the chara effect discount', (t)
 
 	const more = withDiscount(14);
 	t.equal(more.fastLearner, true, 'a larger discount still carries Fast Learner');
-	t.ok(more.warnings.some((w) => /not modeled/.test(w)), 'and the extra discount is reported');
+	t.ok(more.warnings.some((w) => /Only Fast Learner/.test(w)), 'and the extra discount is reported');
 
 	const missing = withDiscount(undefined);
 	t.equal(missing.fastLearner, null, 'a missing field leaves it unknown');
 	t.notOk('fastLearner' in missing.uma, 'and does not set it on the uma');
-	t.ok(missing.warnings.some((w) => /charaEffectSkillPointDiscount/.test(w)), 'and says why');
+	t.ok(missing.warnings.some((w) => /say if the uma has Fast Learner/.test(w)), 'and says why');
 	t.end();
 });
 
@@ -414,7 +415,7 @@ test('maps a snapshot: outfit, stars, stats, aptitudes, style, mood, unique leve
 	t.ok(imp.offered.length > 0, 'a snapshot builds a pool from its hint tiers');
 	t.same(imp.blocked, [], 'and blocks nothing here');
 	t.ok(imp.summary.includes('turn 78') && imp.summary.includes('2941 SP'), 'the summary names the turn and the SP');
-	t.notOk(imp.warnings.filter((w) => !/pool comes from the hint tiers/.test(w)).length,
+	t.notOk(imp.warnings.filter((w) => !/pool has the hinted skills/.test(w)).length,
 		`the one note is the pool one: ${imp.warnings.join(' | ')}`);
 	t.end();
 });
@@ -468,7 +469,7 @@ test('Fast Learner: the snapshot names it by effect id 7, not id 10', (t) => {
 	const on = convertCareerDump(snapshot())!;
 	t.equal(on.fastLearner, true, '[10, 7] carries Fast Learner (id 7)');
 	t.equal(on.uma.fastLearner, true, 'and the uma carries it');
-	t.ok(on.summary.includes('Fast Learner: skills cost 10% less'), `the summary says so: ${on.summary}`);
+	t.ok(on.summary.includes('· Fast Learner'), `the summary says so: ${on.summary}`);
 
 	const seven = convertCareerDump(snapshot({ chara_effect_id_array: [7] }))!;
 	t.equal(seven.fastLearner, true, 'id 7 without id 10 is still Fast Learner');
@@ -484,7 +485,7 @@ test('Fast Learner: the snapshot names it by effect id 7, not id 10', (t) => {
 	const missing = convertCareerDump(snapshot({ chara_effect_id_array: undefined }))!;
 	t.equal(missing.fastLearner, null, 'a missing array leaves it unknown');
 	t.notOk('fastLearner' in missing.uma, 'and does not set it on the uma');
-	t.ok(missing.warnings.some((w) => /chara_effect_id_array/.test(w)), 'and says why');
+	t.ok(missing.warnings.some((w) => /say if the uma has Fast Learner/.test(w)), 'and says why');
 	t.end();
 });
 
@@ -549,19 +550,19 @@ test('the outfit skills follow the awakening level when the snapshot gives it', 
 	if (!gated.length) throw new Error(`test fixture bug: outfit ${OUTFIT} has no skill above awakening level 1`);
 	const low = convertCareerDump(snapshot({ talent_level: 1, skill_tips_array: [] }))!;
 	t.ok(gated.every((id) => !low.offered.includes(id)), 'at awakening level 1 the higher rungs are not offered');
-	t.notOk(low.warnings.some((w) => /awakening level/.test(w)), 'and nothing is said about a level it knows');
+	t.notOk(low.warnings.some((w) => /awakening level/i.test(w)), 'and nothing is said about a level it knows');
 	const full = convertCareerDump(snapshot({ talent_level: 5, skill_tips_array: [] }))!;
 	t.ok(gated.every((id) => full.offered.includes(id)), 'at level 5 every rung is offered');
 	const unknown = convertCareerDump(snapshot({ talent_level: undefined, skill_tips_array: [] }))!;
 	t.ok(gated.every((id) => unknown.offered.includes(id)), 'without a level every rung stays in');
-	t.ok(unknown.warnings.some((w) => /awakening level/.test(w)), 'and the pane says it could not tell');
+	t.ok(unknown.warnings.some((w) => /awakening level/i.test(w)), 'and the pane says it could not tell');
 	t.end();
 });
 
 test('a file that names no offerable skill leaves the pool alone', (t) => {
 	const none = convertCareerDump(snapshot({ card_id: 999999, skill_tips_array: [] }))!;
 	t.same(none.offered, [], 'no outfit list and no hint tiers means no pool');
-	t.ok(none.warnings.some((w) => /the pool was left as it is/.test(w)),
+	t.ok(none.warnings.some((w) => /the pool was kept/.test(w)),
 		'and that gets said out loud');
 	t.end();
 });
@@ -598,7 +599,7 @@ test('a snapshot hint tier leaves out the skill the game never sells', (t) => {
 
 test('reports what a snapshot cannot give', (t) => {
 	const base = convertCareerDump(snapshot())!;
-	t.ok(base.warnings.some((w) => /pool comes from the hint tiers/.test(w)), 'the pool rule is a note, not a failure');
+	t.ok(base.warnings.some((w) => /pool has the hinted skills/.test(w)), 'the pool rule is a note, not a failure');
 
 	const blocked = convertCareerDump(snapshot({
 		disable_skill_id_array: [Number(TIER_SILVER), 999999],
@@ -609,15 +610,15 @@ test('reports what a snapshot cannot give', (t) => {
 		skill_tips_array: [{ group_id: 999999, rarity: 1, level: 4 }],
 	}))!;
 	t.equal(unknownTier.hints.size, 0, 'a tier with no local skill sets nothing');
-	t.ok(unknownTier.warnings.some((w) => /match no skill/.test(w)), 'and says so');
+	t.ok(unknownTier.warnings.some((w) => /no known skill matches/.test(w)), 'and says so');
 
 	const noTips = convertCareerDump(snapshot({ skill_tips_array: undefined }))!;
 	t.equal(noTips.hints.size, 0, 'no hint table means no levels');
-	t.ok(noTips.warnings.some((w) => /no skill_tips_array/.test(w)), 'and is reported');
+	t.ok(noTips.warnings.some((w) => /file has no hints/.test(w)), 'and is reported');
 
 	const noSp = convertCareerDump(snapshot({ skill_point: '<unreadable>' }))!;
 	t.equal(noSp.budget, null, 'unreadable SP leaves the budget alone');
-	t.ok(noSp.warnings.some((w) => /Skill points/.test(w)), 'and says so');
+	t.ok(noSp.warnings.some((w) => /SP not readable/.test(w)), 'and says so');
 
 	const noWiz = convertCareerDump(snapshot({ wiz: undefined }))!;
 	t.ok(noWiz.warnings.some((w) => /Only 4 of 5 stats/.test(w)), 'a missing stat is reported');
@@ -626,7 +627,7 @@ test('reports what a snapshot cannot give', (t) => {
 	t.ok(noDist.warnings.some((w) => /no readable sprint grade/.test(w)), 'a missing selected distance grade is reported');
 
 	const badOutfit = convertCareerDump(snapshot({ card_id: 99999900 }))!;
-	t.ok(badOutfit.warnings.some((w) => /not in the local uma data/.test(w)), 'unknown outfit reported');
+	t.ok(badOutfit.warnings.some((w) => /Unknown outfit/.test(w)), 'unknown outfit reported');
 	t.equal(badOutfit.uma.outfitId, '99999900', 'and imported anyway');
 	t.notOk(badOutfit.uma.uniqueLv, 'with no unique skill of its own to read');
 
@@ -634,18 +635,25 @@ test('reports what a snapshot cannot give', (t) => {
 		skill_array: [{ skill_id: 999999, level: 1 }],
 	}))!;
 	t.same(unknownSkill.owned, [], 'unknown skill ids dropped');
-	t.ok(unknownSkill.warnings.some((w) => /not in the local skill table/.test(w)), 'and reported');
+	t.ok(unknownSkill.warnings.some((w) => /1 unknown skill left out/.test(w)), 'and reported');
 
 	const badTips = convertCareerDump(snapshot({
 		skill_tips_array: [{ group_id: 20033, rarity: 2, level: '3' }, { group_id: '20013', rarity: 1, level: 5 }],
 	}))!;
 	t.equal(badTips.hints.size, 0, 'a tier with a field that is not a number sets no level');
-	t.ok(badTips.warnings.some((w) => /no readable group, rarity or level/.test(w)), 'and says how many were unreadable');
+	t.ok(badTips.warnings.some((w) => /unreadable hints? skipped/.test(w)), 'and says how many were unreadable');
 
 	const tooHigh = convertCareerDump(snapshot({
 		skill_tips_array: [{ group_id: 20033, rarity: 2, level: 9 }],
 	}))!;
-	t.ok(tooHigh.warnings.some((w) => /past the top of the ladder/.test(w)), 'a clamped hint level is reported too');
+	t.ok(tooHigh.warnings.some((w) => /above the top level/.test(w)), 'a clamped hint level is reported too');
+	t.end();
+});
+
+test('stored summaries from older versions show the style names', (t) => {
+	t.equal(careerSummaryText('Taiki Shuttle [Bubblegum☆Memories] · turn 78 · Senkou A · 1 skill · Fast Learner: skills cost 10% less · aptitudes for Turf Mile'),
+		'Taiki Shuttle [Bubblegum☆Memories] · turn 78 · Pace Chaser A · 1 skill · Fast Learner · aptitudes for Turf Mile');
+	t.equal(careerSummaryText('Uma · Pace Chaser A'), 'Uma · Pace Chaser A', 'a new summary stays as it is');
 	t.end();
 });
 
@@ -681,7 +689,7 @@ test('a career running a style the grade columns lack keeps that style', (t) => 
 	const oonige = convertCareerDump(snapshot({ race_running_style: 5 }))!;
 	t.equal(oonige.uma.strategy, 'Oonige', 'style 5 stays Oonige instead of the best other grade');
 	t.notOk('strategyAptitude' in oonige.uma, 'no aptitude comes from a column that does not exist');
-	t.ok(oonige.warnings.some((w) => /Oonige has no aptitude/.test(w)), 'and the reason is stated');
-	t.notOk(oonige.warnings.some((w) => /is unknown/.test(w)), 'the style is not called unknown');
+	t.ok(oonige.warnings.some((w) => /no Runaway grade/.test(w)), 'and the reason is stated');
+	t.notOk(oonige.warnings.some((w) => /style not readable/.test(w)), 'the style is not called unknown');
 	t.end();
 });

@@ -29,17 +29,6 @@ export interface BookEntry {
 	seed?: number;
 }
 
-/** The coarse fingerprint a book is shared across. Distance is bucketed so a
- *  near-distance change reuses the right neighbours; strategy + preset +
- *  ground move the optimum, so they split the key. */
-export interface BookKey {
-	courseId: string;
-	distanceBand: string;
-	strategy: string;
-	mobPresetId: string;
-	ground: string | number;
-}
-
 const DISTANCE_BANDS: [number, string][] = [[1200, 'sprint'], [1800, 'mile'], [2400, 'medium'], [3200, 'long'], [Infinity, 'extended']];
 
 export function distanceBand(distance: number): string {

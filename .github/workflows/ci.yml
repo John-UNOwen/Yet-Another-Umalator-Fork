@@ -333,6 +333,12 @@ jobs:
       - name: results and chart fixes
         run: npm run test:ui-fixes
 
+      - name: track labels and nearest course
+        run: npm run test:track
+
+      - name: menu viewport fitting
+        run: npm run test:menu-fit
+
       - name: team league
         run: npm run test:league
 

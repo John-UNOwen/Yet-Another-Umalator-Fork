@@ -11,6 +11,7 @@ import { h, Fragment, ComponentChildren } from 'preact';
 import { useMemo, useState } from 'preact/hooks';
 import { Clock, Zap, Heart, Shield, Swords, Flag, TrendingUp } from 'lucide-react';
 import { skillDisplayName } from './skill-name';
+import skilldata from '../skill_data.json';
 import { CompareRoster, RunnerDetailsCard } from './compare-details';
 import type { RunnerTally } from './engines/globalsim/field-stats';
 import { hpSurvivalRate } from './engines/globalsim/metrics';
@@ -21,12 +22,6 @@ import { compareDisplayTallies } from './compare-display';
 // ============================================
 // TYPES
 // ============================================
-
-// Skill activation data
-export interface SkillActivation {
-	pos: number;
-	endPos: number;
-}
 
 // Race snapshot from a single run
 export interface RaceSnapshot {
@@ -134,7 +129,6 @@ export interface GlobalSimStats {
 	sampleCount: number;
 	doneSeeds: number;
 	seedBase?: number;
-	paired?: boolean;
 	own?: [RunnerTally, RunnerTally];
 	skills?: [string[], string[]];
 }
@@ -195,7 +189,7 @@ interface ResultsSummaryProps {
 function ResultsSummary({ stats, samples, displayRun }: ResultsSummaryProps) {
 	return (
 		<>
-		<div class="v2-results-summary" title="Finish margin in lengths: + Uma 2 ahead, - Uma 1 ahead">
+		<div class="v2-results-summary" title="+ means Uma 2 finished ahead, - means Uma 1">
 			<div class={`v2-results-stat${displayRun === 'min' ? ' highlight' : ''}`}>
 				<span class="v2-results-stat-label">Min</span>
 				<span class="v2-results-stat-value uma1">{formatBashin(stats.min)}</span>
@@ -217,7 +211,7 @@ function ResultsSummary({ stats, samples, displayRun }: ResultsSummaryProps) {
 				<span class="v2-results-stat-value">{samples}</span>
 			</div>
 		</div>
-		<div class="v2-results-sign-note">Finish margin in lengths: + means Uma 2 finished ahead, - means Uma 1 did.</div>
+		<div class="v2-results-sign-note">Margin in lengths: + means Uma 2 finished ahead, - means Uma 1.</div>
 		</>
 	);
 }
@@ -304,6 +298,15 @@ interface UmaStatsCardProps {
 	colorClass: 'uma1' | 'uma2';
 }
 
+/** Where a skill activated: a passive lasts all race, an instant skill has one spot. */
+function activationText(skillId: string, span: number[] | undefined): string {
+	if ((skilldata as Record<string, any>)[skillId]?.alternatives?.[0]?.baseDuration === -1) return 'Passive';
+	if (!span) return '—';
+	const [start, end, seconds] = span;
+	if (!(seconds > 0)) return `${start.toFixed(0)}m`;
+	return `${start.toFixed(0)}m to ${end.toFixed(0)}m (${seconds.toFixed(1)}s)`;
+}
+
 function UmaStatsCard({ label, snapshot, umaIndex, staminaStats, allruns, colorClass }: UmaStatsCardProps) {
 	const finishTime = getFinishTime(snapshot, umaIndex);
 	const maxSpeed = getMaxVelocity(snapshot, umaIndex);
@@ -345,7 +348,7 @@ function UmaStatsCard({ label, snapshot, umaIndex, staminaStats, allruns, colorC
 					<div class="v2-stat-item">
 						<Heart size={14} />
 						<span class="value">{Number.isNaN(stamina.fullSpurtRate) ? '—' : stamina.fullSpurtRate.toFixed(0) + '%'}</span>
-						<span class="label">Full Spurt</span>
+						<span class="label">Full spurt</span>
 					</div>
 					<div class="v2-stat-item">
 						<Shield size={14} />
@@ -357,7 +360,7 @@ function UmaStatsCard({ label, snapshot, umaIndex, staminaStats, allruns, colorC
 				{/* Secondary stats */}
 				<div class="v2-stats-secondary">
 					<div class="v2-stat-row">
-						<span class="label">Start Delay</span>
+						<span class="label">Start delay</span>
 						<span class="value">{startDelay.toFixed(3)}s</span>
 					</div>
 				</div>
@@ -365,7 +368,7 @@ function UmaStatsCard({ label, snapshot, umaIndex, staminaStats, allruns, colorC
 				{/* Race mechanics */}
 				{(rushed.frequency > 0 || leadComp.frequency > 0 || duel.frequency > 0) && (
 					<div class="v2-mechanics-section">
-						<h4>Race Mechanics</h4>
+						<h4>Race mechanics</h4>
 						<div class="v2-stats-secondary">
 							{rushed.frequency > 0 && (
 								<div class="v2-stat-row">
@@ -405,9 +408,9 @@ function UmaStatsCard({ label, snapshot, umaIndex, staminaStats, allruns, colorC
 								const rollLabel = roll != null ? (roll === 0 ? ' [0% drain]' : ` [-${(roll * 100).toFixed(0)}% HP]`) : '';
 								return (
 								<div key={skillId} class="v2-skill-activation">
-									<span class="skill-id">{skillDisplayName(skillId)}</span>
+									<span class="skill-id">{skillId === 'kakari' ? 'Rushed' : skillDisplayName(skillId)}</span>
 									<span class="skill-pos">
-										{activations[0]?.[0]?.toFixed(0)}m – {activations[0]?.[1]?.toFixed(0)}m{activations[0]?.[1] !== -1 && activations[0]?.[2] != null && ` (${activations[0][2].toFixed(1)}s)`}{rollLabel}
+										{activationText(skillId, activations[0])}{rollLabel}
 									</span>
 								</div>
 								);
@@ -471,7 +474,7 @@ function readSurvivalMetres(): number {
 	} catch { return SURVIVAL_DEFAULT; }
 }
 
-function GlobalSimStatsBlock({ gs, isRunning }: { gs: GlobalSimStats; isRunning: boolean }) {
+function GlobalSimStatsBlock({ gs, isRunning, meanMargin }: { gs: GlobalSimStats; isRunning: boolean; meanMargin?: number }) {
 	const fmtL = (x: number) => Number.isFinite(x) ? `${x >= 0 ? '+' : ''}${x.toFixed(2)}` : '—';
 	const ciTone = gs.ci95[0] > 0 ? 'positive' : gs.ci95[1] < 0 ? 'negative' : undefined;
 	const [survivalM, setSurvivalM] = useState(readSurvivalMetres);
@@ -487,8 +490,8 @@ function GlobalSimStatsBlock({ gs, isRunning }: { gs: GlobalSimStats; isRunning:
 	const advice = staminaAdvice(gs);
 	const racers = gs.placing1.length;
 	const layoutNote = gs.fieldLayout === 'h2h'
-		? `Head-to-head: both umas in every race + ${racers - 2} mob${racers === 3 ? '' : 's'}, mirrored gate pairs; margin = averaged finish difference.`
-		: `${racers}-racer field; margin = full-field finish difference.`;
+		? `Head-to-head with ${racers - 2} runner${racers === 3 ? '' : 's'}. The margin averages both gate orders.`
+		: `Field of ${racers}, one uma at a time.`;
 	return (
 		<div className="v2-gs-card">
 			<div className="v2-gs-card-header">
@@ -496,8 +499,8 @@ function GlobalSimStatsBlock({ gs, isRunning }: { gs: GlobalSimStats; isRunning:
 				<span>Full-field race stats</span>
 				<span className="v2-gs-progress">
 					{isRunning
-						? `${gs.doneSeeds.toLocaleString()} / ${gs.sampleCount.toLocaleString()} pairs · ${gs.threads} threads`
-						: gs.elapsedMs > 0 ? `${(gs.elapsedMs / 1000).toFixed(1)} s · ${gs.threads} threads` : ''}
+						? `${gs.doneSeeds.toLocaleString()} / ${gs.sampleCount.toLocaleString()} samples`
+						: gs.elapsedMs > 0 ? `${(gs.elapsedMs / 1000).toFixed(1)} s` : ''}
 				</span>
 			</div>
 			{advice.length > 0 && (
@@ -513,7 +516,7 @@ function GlobalSimStatsBlock({ gs, isRunning }: { gs: GlobalSimStats; isRunning:
 				    only when a run has one. */}
 				{gs.tieRate > 0 && <GsTile label="Ties">{pct(gs.tieRate)}</GsTile>}
 				<GsTile label="Mean margin · 95% CI" tone={ciTone} wide>
-					{Number.isFinite(gs.ci95[0]) ? <>{fmtL(gs.ci95[0])} <span class="v2-gs-tile-sep">to</span> {fmtL(gs.ci95[1])} <span class="v2-gs-tile-unit">L</span></> : '—'}
+					{Number.isFinite(gs.ci95[0]) ? <>{Number.isFinite(meanMargin) ? <span class="v2-gs-tile-mean">{fmtL(meanMargin!)}<span class="v2-gs-tile-unit">L</span></span> : null}<span class="v2-gs-tile-ci">{fmtL(gs.ci95[0])} to {fmtL(gs.ci95[1])} L</span></> : '—'}
 				</GsTile>
 				{hasSpurt && (
 					<GsTile label="Full spurt" wide><span class="uma1">{pct(gs.fullSpurtRate1 ?? NaN)}</span><span class="v2-gs-tile-sep">/</span><span class="uma2">{pct(gs.fullSpurtRate2 ?? NaN)}</span></GsTile>
@@ -549,13 +552,12 @@ function GlobalSimStatsBlock({ gs, isRunning }: { gs: GlobalSimStats; isRunning:
 			</div>
 			{(gs.seedErrors > 0 || gs.jobErrors.length > 0) && (
 				<div className="v2-gs-warn">
-					{gs.seedErrors > 0 && <span>{gs.seedErrors} race(s) failed in the engine and were left out; </span>}
-					{gs.jobErrors.length > 0 && <span>{gs.jobErrors.length} chunk(s) failed twice: {gs.jobErrors.slice(0, 2).map(j => j.error).join('; ')}</span>}
+					{gs.seedErrors > 0 && <span>{gs.seedErrors} race{gs.seedErrors === 1 ? '' : 's'} failed and {gs.seedErrors === 1 ? 'was' : 'were'} left out. </span>}
+					{gs.jobErrors.length > 0 && <span>{gs.jobErrors.length} batch{gs.jobErrors.length === 1 ? '' : 'es'} of races failed: {gs.jobErrors.slice(0, 2).map(j => j.error).join(', ')}</span>}
 				</div>
 			)}
 			<div className="v2-gs-engine-line">
-				<span>{gs.engineLine}</span>
-				<span>{layoutNote} + means Uma 2 ahead.</span>
+				<span>{layoutNote}</span>
 			</div>
 		</div>
 	);
@@ -579,6 +581,8 @@ interface V2ResultsPaneProps {
 	dirty?: boolean;
 	/** The user stopped this run before it covered the requested samples. */
 	stopped?: boolean;
+	/** Previous run's results while a new run runs. */
+	previous?: boolean;
 	/** Uma 1 and Uma 2 are the same build (the run's, or the current ones before a run). */
 	sameUmas?: boolean;
 	/** Opens the uma editor, from the same-build notice. */
@@ -589,13 +593,13 @@ interface V2ResultsPaneProps {
 function SameUmasNotice({ onEditUmas }: { onEditUmas?: () => void }) {
 	return (
 		<div class="v2-opt-notice" role="status">
-			Uma 1 and Uma 2 are the same build, so every race is a tie. Change one of them to compare.
+			Uma 1 and Uma 2 are the same, so every race ties.
 			{onEditUmas && <> <button type="button" class="v2-link-btn" onClick={onEditUmas}>Edit umas</button></>}
 		</div>
 	);
 }
 
-export function V2ResultsPane({ results, isRunning, progress, onRunSimulation, displayRun, onDisplayRunChange, roster, dirty, stopped, sameUmas, onEditUmas }: V2ResultsPaneProps) {
+export function V2ResultsPane({ results, isRunning, progress, onRunSimulation, displayRun, onDisplayRunChange, roster, dirty, stopped, previous, sameUmas, onEditUmas }: V2ResultsPaneProps) {
 
 	const stats = useMemo(() => {
 		if (!results) return null;
@@ -632,7 +636,7 @@ export function V2ResultsPane({ results, isRunning, progress, onRunSimulation, d
 						{sameUmas && <SameUmasNotice onEditUmas={onEditUmas} />}
 						{onRunSimulation && (
 							<button class="v2-button v2-button-primary v2-button-md" onClick={onRunSimulation}>
-								Run Simulation
+								Run simulation
 							</button>
 						)}
 					</div>
@@ -644,6 +648,25 @@ export function V2ResultsPane({ results, isRunning, progress, onRunSimulation, d
 	const gs = results.globalsim;
 	return (
 		<div class="v2-results-pane">
+			{/* Run selector, next to the track it changes */}
+			<div class="v2-run-selector">
+				<span class="label">Viewing:</span>
+				{(['mean', 'median', 'min', 'max'] as const).map(run => (
+					<button
+						key={run}
+						class={displayRun === run ? 'active' : ''}
+						aria-pressed={displayRun === run}
+						onClick={() => onDisplayRunChange(run)}
+					>
+						{run.charAt(0).toUpperCase() + run.slice(1)}
+					</button>
+				))}
+			</div>
+			{previous && isRunning && (
+				<div class="v2-opt-notice" role="status">
+					Results from the previous run.
+				</div>
+			)}
 			{stopped && !isRunning && gs && gs.doneSeeds < gs.sampleCount && (
 				<div class="v2-opt-notice" role="status">
 					Stopped at {gs.doneSeeds.toLocaleString('en-US')} of {gs.sampleCount.toLocaleString('en-US')} samples.
@@ -651,7 +674,7 @@ export function V2ResultsPane({ results, isRunning, progress, onRunSimulation, d
 			)}
 			{dirty && !isRunning && (
 				<div class="v2-opt-notice warn" role="status">
-					The umas, course, conditions, field or run settings changed since this run, so these results are for the old setup. Press RUN to update them.
+					Setup changed since this run. Press RUN to update.
 				</div>
 			)}
 			{sameUmas && !isRunning && <SameUmasNotice onEditUmas={onEditUmas} />}
@@ -659,7 +682,7 @@ export function V2ResultsPane({ results, isRunning, progress, onRunSimulation, d
 			<ResultsSummary stats={stats!} samples={results.results.length} displayRun={displayRun} />
 			{gs?.seedBase != null && (
 				<div class="v2-run-meta">
-					Run: {gs.sampleCount.toLocaleString('en-US')} samples, seed {gs.seedBase}, {gs.paired ? 'paired seeds' : 'unpaired seeds'}.
+					Run: {gs.sampleCount.toLocaleString('en-US')} samples, seed {gs.seedBase}.
 				</div>
 			)}
 
@@ -669,26 +692,12 @@ export function V2ResultsPane({ results, isRunning, progress, onRunSimulation, d
 			</div>
 
 			{/* GlobalSim full-field stats (engine extension; absent for v1/v2) */}
-			{results.globalsim && <GlobalSimStatsBlock gs={results.globalsim} isRunning={isRunning} />}
+			{results.globalsim && <GlobalSimStatsBlock gs={results.globalsim} isRunning={isRunning} meanMargin={stats?.mean} />}
 
 			{/* The two builds' places and skills */}
 			{results.globalsim?.own && results.globalsim.skills && displayTallies && (
 				<RunnerDetailsCard tallies={displayTallies as any} roster={roster ?? null} />
 			)}
-
-			{/* Run selector */}
-			<div class="v2-run-selector">
-				<span class="label">Viewing:</span>
-				{(['mean', 'median', 'min', 'max'] as const).map(run => (
-					<button
-						key={run}
-						class={displayRun === run ? 'active' : ''}
-						onClick={() => onDisplayRunChange(run)}
-					>
-						{run.charAt(0).toUpperCase() + run.slice(1)}
-					</button>
-				))}
-			</div>
 
 			{/* Per-uma stats */}
 			{currentSnapshot && (

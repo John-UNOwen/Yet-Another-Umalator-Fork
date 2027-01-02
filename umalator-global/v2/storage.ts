@@ -259,6 +259,45 @@ export function restoreHorseSlot(name: string, slot: StoredHorseSlot): boolean {
 	}
 }
 
+/** Copy a stored build record without its name. */
+function copyStoredSlot(slot: StoredHorseSlot): StoredHorseSlot {
+	return {
+		data: slot.data,
+		savedAt: slot.savedAt,
+		...(slot.memo !== undefined ? { memo: slot.memo } : {}),
+		...(slot.folder !== undefined ? { folder: slot.folder } : {}),
+	};
+}
+
+/** Move a build to another name and return the record that name held. */
+export function renameHorseSlot(oldName: string, newName: string): { ok: boolean; replaced: StoredHorseSlot | null } {
+	try {
+		const slots = getHorseSlots();
+		const existing = slots[oldName];
+		if (!existing) return { ok: false, replaced: null };
+		if (oldName === newName) return { ok: true, replaced: null };
+		const moved = copyStoredSlot(existing as StoredHorseSlot);
+		const replaced = slots[newName] ? copyStoredSlot(slots[newName] as StoredHorseSlot) : null;
+		const next: Record<string, any> = {};
+		for (const [key, slot] of Object.entries(slots)) {
+			if (key === oldName) {
+				if (!replaced) next[newName] = moved;
+				continue;
+			}
+			if (key === newName) {
+				next[newName] = moved;
+				continue;
+			}
+			next[key] = slot;
+		}
+		localStorage.setItem(HORSE_SLOTS_KEY, JSON.stringify(next));
+		return { ok: true, replaced };
+	} catch (e) {
+		console.error('Failed to rename horse slot:', e);
+		return { ok: false, replaced: null };
+	}
+}
+
 /**
  * Update the memo for a saved slot
  */
@@ -642,6 +681,7 @@ export interface SessionState {
 /** The settings beside the builds that decide which races run. */
 export interface FieldSettings {
 	seed?: number;
+	/** Always true for Compare. Kept in links and sessions for older versions of the app. */
 	paired?: boolean;
 	layout?: 'team' | 'mob' | 'h2h';
 	gate?: number | 'auto';
@@ -659,7 +699,8 @@ export function parseFieldSettings(json: unknown): FieldSettings {
 	const j = json as Record<string, unknown>;
 	const out: FieldSettings = {};
 	if (typeof j.seed === 'number' && Number.isInteger(j.seed) && j.seed >= 0 && j.seed <= 0xFFFFFFFF) out.seed = j.seed;
-	if (typeof j.paired === 'boolean') out.paired = j.paired;
+	// Compare always runs paired, so a stored false counts as true.
+	if (typeof j.paired === 'boolean') out.paired = true;
 	if (j.layout === 'team' || j.layout === 'mob' || j.layout === 'h2h') out.layout = j.layout;
 	if (j.gate === 'auto' || (typeof j.gate === 'number' && Number.isInteger(j.gate) && j.gate >= 0 && j.gate < MAX_FIELD_SIZE)) out.gate = j.gate;
 	if (typeof j.preset === 'string' && j.preset.length <= 64) out.preset = j.preset;
@@ -789,17 +830,6 @@ export function loadSession(): SessionState | null {
 	} catch (e) {
 		console.error('Failed to load session:', e);
 		return null;
-	}
-}
-
-/**
- * Clear session state
- */
-export function clearSession(): void {
-	try {
-		localStorage.removeItem(SESSION_KEY);
-	} catch (e) {
-		console.error('Failed to clear session:', e);
 	}
 }
 

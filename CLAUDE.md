@@ -21,7 +21,7 @@ This fork deploys **one** application. `.github/workflows/pages.yml` builds the 
 | **Simulator (the whole site)** | <https://john-unowen.github.io/Yet-Another-Umalator-Fork/> | The v2 app: GlobalSim (wasm) engine, Compare / Skill / Optimizer / Team modes, served at the Pages project root. |
 | Events, skill visualizers, mechanics explorer, team trials, release timeline | source tree only | Not deployed: `pages.yml` copies none of them into `_site`. Building one locally works (`cd events && node build.mjs`), but a link to `/events/` on Pages 404s. Upstream hosts its own set at `umalator.app`. |
 
-GitHub Pages has no server components: `_redirects` and `functions/` are Cloudflare Pages artifacts that never execute here, the OCR proxy and Turnstile build empty (screenshot OCR needs the user's own Gemini key), and the feedback drawer is switched off (`VITE_ENABLE_FEEDBACK=false` in `umalator-global/v2/.env`, plus no webhook).
+GitHub Pages has no server components: `_redirects` and `functions/` are Cloudflare Pages artifacts that never execute here, and the feedback drawer is switched off (`VITE_ENABLE_FEEDBACK=false` in `umalator-global/v2/.env`, plus no webhook).
 
 ### Project Structure
 
@@ -48,7 +48,7 @@ GitHub Pages has no server components: `_redirects` and `functions/` are Cloudfl
 ├── docs/                        # Documentation, guides and master.mdb
 ├── .github/workflows/           # pages.yml (deploy), ci.yml, sync-upstream-data.yml
 ├── uma-tools-worker/            # upstream Cloudflare Worker (webhook + OCR proxy) — not deployed here
-└── components/                  # Shared UI components (RaceTrack.tsx, base-path.ts, GeminiOCR.ts)
+└── components/                  # Shared UI components (RaceTrack.tsx, base-path.ts, screenshot-ocr/)
 ```
 
 ## Development Commands
@@ -238,7 +238,6 @@ Everything else is shared as before:
 - `app-v2.tsx` - Main application with state management
 - `results-pane.tsx` - Results display and statistics
 - `velocity-overlay.tsx` - Track overlay for velocity/HP visualization
-- `velocity-chart.tsx` - Standalone velocity chart
 
 **UI Components:**
 ```
@@ -263,12 +262,11 @@ v2/
 ├── conditions.tsx        # Race conditions panel
 ├── sim-settings.tsx      # Simulation settings
 ├── skills.tsx            # Skill selector
-├── skill-charts.tsx      # Skill comparison charts
 └── uma-panel.tsx         # Uma configuration panel
 ```
 
 **V2 Features:**
-- **URL State**: Shareable URLs via Copy Link (hash-based state serialization)
+- **URL State**: Shareable URLs via Copy link (hash-based state serialization)
 - **Preset URLs**: `?preset=X` parameter for quick race loading
 - **Feedback System**: Discord webhook integration for user feedback
 - **Mobile Navigation**: Responsive bottom nav for mobile devices
@@ -279,16 +277,13 @@ v2/
 
 **Horse Configuration:**
 - `HorseDefTypes.ts`: HorseState Record class (Immutable.js) with regional defaults
-- `GeminiOCR.ts`: the cloud OCR call kept behind the screenshot import's fallback button
 
 **Race Visualization:**
 - `RaceTrack.tsx`: Interactive track visualization with corners, slopes, skill regions
 - `VelocityOverlay.tsx` (v2): SVG overlay for velocity/HP curves
 
 **Skill Management:**
-- `SkillList.tsx`: Skill selector with filtering and search
-- `SkillIcon.tsx`: Skill icon display
-- `SkillBox.tsx`: Skill card component
+- `SkillList.tsx`: Skill selector with filtering and search, used by the source-only visualizers and build-planner
 
 ### Horse Data Save/Load
 
@@ -311,25 +306,21 @@ v2/
 - The review screen allows editing before loading, and the merged build goes through `validateAndParseUmaJson`
 - `components/screenshot-ocr/outfit.ts` resolves the bracket title and trained name to an outfit: an exact normalized title wins, else the character name picks the closest title among that character's outfits.
   A character-only match keeps the first outfit as an unrecognised fallback, and the review screen shows the matched title, character and that warning with the character's outfit select.
-- Google Gemini stays behind the "Use cloud OCR" button, which needs the user's own API key
 - The OCR binaries are not in git: `tools/fetch-ocr-assets.mjs` fetches them from pinned revisions and
   checks each SHA-256 against `ocr/MANIFEST.json`, and `pages.yml` does the same before deploying
 
 ### OCR Pipeline (screenshot to uma)
 
-> **On this fork**: Pages builds with `OCR_PROXY_URL` and `TURNSTILE_SITEKEY` unset, so
-> `CC_OCR_PROXY` is empty, the proxy path is skipped and the modal always asks for the
-> user's own Gemini key. The `uma-tools-worker/` proxy and its origin allowlist
-> (`umalator.app`, `dev.umalator.app`, `localhost`) belong to upstream and are not deployed
-> here. Reviving them means deploying your own worker and adding this fork's Pages origin to
-> that allowlist. The mechanism below is kept as the reference for that.
+> **On this fork**: the web app reads screenshots on the device in `v2/ocr-modal.tsx`
+> and does not call Gemini. `uma-tools-worker/` and `uma-tools-bot/` still hold the
+> upstream Gemini flow below, but Pages deploys neither and the fork's client does not
+> point at them.
 
-Imports a uma from a game screenshot via Google Gemini. Three consumers share the
-flow across two environments:
+The upstream pipeline imports a uma from a game screenshot via Google Gemini. Two
+consumers remain in this repo:
 
 | Consumer | File | Env | Auth |
 |---|---|---|---|
-| v2 web modal | `components/GeminiOCR.ts` (shared lib) | Browser | Proxy (no key), then the user's own key |
 | OCR proxy | `uma-tools-worker/webhook-proxy.js` | Cloudflare Worker | Server `GEMINI_API_KEY` secret |
 | Discord bot | `uma-tools-bot/src/gemini-ocr.ts` | Node | Server key |
 
@@ -340,46 +331,39 @@ break OCR with a 404 `NOT_FOUND` "no longer available to new users"**: `gemini-2
 shut down 2026-06-01, and `gemini-2.5-flash` was retired for new users ~2026-06 (that's why
 the code moved to 3.5-flash on 2026-07-23). Prefer a stable free-tier Flash model and avoid
 the bleeding-edge one until its free tier is confirmed. The model is a `MODEL` constant in
-`components/GeminiOCR.ts` and `uma-tools-bot/src/gemini-ocr.ts` (2 places). The worker is
-model-agnostic.
+`uma-tools-bot/src/gemini-ocr.ts` (one place). The worker is model-agnostic.
 
-**Structured output:** the call sets `responseMimeType: 'application/json'` +
+**Structured output:** the bot's call sets `responseMimeType: 'application/json'` +
 `responseSchema` (the `OCRHorseData` shape, with `enum`s for aptitude/strategy), so
 Gemini returns guaranteed-valid JSON, and no markdown-fence stripping is needed. The strategy
 enum is the four on-screen styles (Nige, Senkou, Sasi, Oikomi). Oonige is not
 screenshot-derivable, so the user sets it manually after import if needed.
 
-**Proxy:** the browser points the SDK at the worker via
-`httpOptions.baseUrl = OCR_PROXY_URL + '/gemini'`. The worker's `/gemini/*` route is a
-transparent reverse proxy: it forwards `/v1beta/models/<model>:generateContent` to
-Google, injecting `env.GEMINI_API_KEY` as `x-goog-api-key` (only inference paths are
-allowed, and any client-sent key is ignored). Most users never need a key. If the proxy
-fails, the client falls back to a user-supplied key (entered in the modal, optionally
-saved to `localStorage`). `OCR_PROXY_URL` is provided to the build via the
-`CC_OCR_PROXY` esbuild/vite define (from `OCR_PROXY_URL` in `.env.local`). After
-deploying the worker, set the secret with `wrangler secret put GEMINI_API_KEY`.
+**Proxy:** the worker's `/gemini/*` route is a transparent reverse proxy: it forwards
+`/v1(beta)?/models/<model>:(streamGenerateContent|generateContent)` to Google, injecting
+`env.GEMINI_API_KEY` as `x-goog-api-key` (only inference paths are allowed, and any
+client-sent key is ignored). A client points the SDK at it with
+`httpOptions.baseUrl = <worker-url> + '/gemini'`. After deploying the worker, set the
+secret with `wrangler secret put GEMINI_API_KEY`.
 
-**Abuse protection:** the `/gemini` proxy is gated so only the real apps can spend the
+**Abuse protection:** the `/gemini` proxy is gated so only the allowed apps can spend the
 server key. The worker enforces (1) an **Origin allowlist** (`umalator.app`,
-`dev.umalator.app`, `localhost`) and (2) a **Cloudflare Turnstile** token. The browser
-gets a single-use token from `components/turnstile.ts` (a hidden Managed-mode widget) and
-sends it as the `X-Turnstile-Token` header. The worker verifies it via Turnstile
-`siteverify` before proxying. With no token, or a failed check, the worker returns `403`
-and the client falls back to its user key. Setup: create a Turnstile widget in the
-Cloudflare dashboard, put its **sitekey**
-in the Pages build env `TURNSTILE_SITEKEY` (public, baked in via `CC_TURNSTILE_SITEKEY`)
-and its **secret** in the worker via `wrangler secret put TURNSTILE_SECRET`. The worker
-fails closed (`503`) until `TURNSTILE_SECRET` is set. Local dev: Cloudflare's always-pass
-test pair (sitekey `1x00000000000000000000AA`, secret `1x0000000000000000000000000000000AA`).
+`dev.umalator.app`, `john-unowen.github.io`, `localhost`) and (2) a **Cloudflare Turnstile**
+token in the `X-Turnstile-Token` header. The worker verifies it via Turnstile `siteverify`
+before proxying. With no token, or a failed check, the worker returns `403`. Setup: create
+a Turnstile widget in the Cloudflare dashboard and put its **secret** in the worker via
+`wrangler secret put TURNSTILE_SECRET`. The worker fails closed (`503`) until
+`TURNSTILE_SECRET` is set. Local dev: Cloudflare's always-pass test secret
+`1x0000000000000000000000000000000AA`.
 
-**To change the model:** edit the `MODEL` constant in the two files above (and confirm
-the new model has a free tier if you rely on the proxy).
+**To change the model:** edit the `MODEL` constant in `uma-tools-bot/src/gemini-ocr.ts`
+(and confirm the new model has a free tier if you rely on one).
 
 ### Career import (Skill Optimizer)
 
 The Optimizer pane's **Import career** button reads either file a running career produces.
 Reader: `umalator-global/v2/career-import.ts`, tests: `npm run test:career-import`.
-The "?" beside the button (`components/HelpTip.tsx`) points users to umadump only. The
+The "?" beside the button (`v2/components/HelpTip.tsx`) points users to umadump only. The
 Hachimi format is still read, but the UI does not mention it.
 
 | Format | Where it comes from | Recognised by |
@@ -429,6 +413,7 @@ as learned.
 An import replaces the career's hints and the uma's Fast Learner instead of merging, so one
 career's discounts never carry into the next. The user's own hint levels are parked at the import
 and return when the career is parked or cleared. A file that can't tell about Fast Learner clears it.
+The optimizer's Fast Learner switch shows and sets Uma 1's value, including the opened build, and Undo of an import restores the earlier value.
 
 The candidate pool differs for the same reason. A dump limits it to its `IsGet≠1` rows that the
 app can offer. A snapshot carries no offer list, so the pool is rebuilt from the two things that put
@@ -468,38 +453,44 @@ A career import belongs to its outfit. When Uma 1 holds another outfit the caree
 instead of cleared, and returning to that outfit brings the career, its pool, blocked skills,
 hints and budget back. The pane keeps its own SP budget for outfits without a career. The
 career's budget is capped at the optimizer's 20,000 SP limit and a career budget edit belongs
-to that career. Clearing the career drops its hints and shows Undo. Undo restores the career,
-both hint sets and any link hint overlay, or keeps the career parked when Uma 1 holds another
-outfit. Importing another career drops the previous career's hints until Undo restores it,
-while the user's own hints stay parked and return. The Skill chart and Optimizer share the active
-hint map: an edit updates the career's map while its outfit is shown and the user's own map
-otherwise. Fast Learner lives on the uma, so swapping outfits does not carry it across. A
-career import's Undo restores the previous uma, both hint sets, the previous career (pool,
-budget, summary, aptitudes), Fast Learner and opened build. Reset, Swap and build loads undo
-with the career and its hints when the outfit returns. Share links carry the shown hint map.
-A link never changes the saved career hints: while its Uma 1 has the career outfit the link's
-hints show on top, and they drop when the outfit changes so the career's own hints return.
+to that career. Import career and Clear career sit at the top of the optimizer pane, above the
+setup form. Clear career drops the career's pool limits, SP budget and hints, keeps Uma 1 as it
+is, and shows Undo. Undo restores the career, both hint sets and any link hint overlay, or keeps
+the career parked when Uma 1 holds another outfit. Importing another career drops the previous
+career's hints until Undo restores it, while the user's own hints stay parked and return. The
+Skill chart and Optimizer share the active hint map: an edit updates the career's map while its
+outfit is shown and the user's own map otherwise. Fast Learner lives on the uma, so swapping
+outfits does not carry it across. A career import's Undo restores the previous uma, both hint
+sets, the previous career (pool, budget, summary, aptitudes), Fast Learner and opened build.
+Reset, Swap and build loads undo with the career and its hints when the outfit returns. Share
+links carry the shown hint map. A link never changes the saved career hints: while its Uma 1 has
+the career outfit the link's hints show on top, and they drop when the outfit changes so the
+career's own hints return.
 
-While a run is going, results from the previous run stay on screen under a label. A run that
-fails its checks or stops before a build keeps them. The RUN button in another mode asks
-before stopping the optimizer, Compare, skill chart or team run (ids `stop-optimizer`,
-`stop-compare`, `stop-skill-chart`, `stop-team`), and the second press of RUN within 500 ms is
-ignored. While the optimizer runs the page warns on leave (`leave-during-run`, with a checkbox
-in the progress card, cleared through `undismissPrompt` in `dismissed-prompts.ts`). When Uma 1
-changed since the run, the stale notice offers "Use the uma from this run" with Undo. Forced
-skill positions do not mark optimizer results outdated and are ignored when comparing Uma 1
-with the run's uma. The results show the buying-nothing line when Stage G measured it: the
-empty build is verified only when one more build at the verification seed count is at most 1%
-of the run. When #1 wins a statistical tie by being cheaper, a line says so.
+Runs keep the shown results until the new run produces results, including when it stops or fails
+first. Cross-mode prompts use the ids `stop-optimizer`, `stop-compare`, `stop-skill-chart`,
+`stop-team`, and ask unless that prompt is dismissed or the run is under 5 s old. Own STOP
+ignores the first 500 ms. One queued run waits for the active run, reads settings when it starts,
+and preflight runs before stopping another run. The optimizer leave warning uses
+`leave-during-run` and `undismissPrompt`. Forced positions do not mark results outdated. Stage G
+buying-nothing and cheaper statistical-tie lines stay as measured. Stopped-run partial lines stay
+tied to the results shown.
+
+Run controls live in `app-v2.tsx`, reveal in `v2/run-view.ts`, the pane uma in `v2/uma-brief.tsx`,
+course labels and nearest courses in `v2/track-choice.ts`, and pool filtering in
+`v2/optimizer-pool.ts`. `welcome-intro` dismisses the intro for good. Unknown or empty presets and
+unreadable links leave the setup alone and show a short notice. Tests: `npm run test:track` and
+`npm run test:ui-fixes`.
 
 ### Fields, Team mode and race import
 
 The **Edit field** button in front of the Field select opens `v2/team-modal.tsx`: make, duplicate,
-rename and delete fields, set how many racers a field has, and lay out its gates in rows of 3 (one
-cell is the tested uma).
-The modal also holds the Gate (Fixed / Random) and Layout (Mob field / Head-to-head) switches,
+rename and delete fields, set the field size, and lay out its gates in rows of 3 (one
+cell is the tested uma). Picking a runner focuses its editor and scrolls it into view if needed
+(instant with reduced motion). **Back to grid** scrolls to the chosen cell and focuses it.
+The modal also holds the Gate (Fixed / Random) and Layout (Separate races / Head-to-head) switches,
 which are the same settings as the header's. Layout applies to Compare only. The skill chart and the
-optimizer race the mob field.
+optimizer race the Separate races layout (stored as `mob`).
 
 There are two built-in fields in `mob-presets.json`: `bare` (the default runners with no skills) and
 `default` (their uniques as the inherited `9xxxxx` versions, Front Runner Savvy ◎ on the Nige
@@ -508,7 +499,7 @@ Both fields run 1600 speed, 2000 stamina, 1200 power, 1200 guts and 1200 wisdom.
 
 - **Storage**: `v2/team-presets.ts`, localStorage key `umalator_v2_team_presets`. A team keeps its 8
   runners as `UmaState`s (`v2/uma-state.ts`), so a runner is edited with the uma panel or picked from
-  the Umas tab (`v2/umas-hub.tsx`: saved builds and the game roster behind one switch, in their
+  the My umas tab (`v2/umas-hub.tsx`: saved builds and the game roster behind one switch, in their
   `pickLabel` mode). The selected field is a built-in key from
   `mob-presets.json` or `team:<id>`.
 - **Engine mapping**: `teamToMobPreset` runs each runner through `toGlobalSimRunner`, like the tested
@@ -518,13 +509,13 @@ Both fields run 1600 speed, 2000 stamina, 1200 power, 1200 guts and 1200 wisdom.
   measured level. `buildMobField` keeps the converted runners' fans and career wins only when the
   field carries them, so a custom field and the tested uma reach the engine with the same scaling
   inputs, while built-in fields keep their old request bytes.
-- **Field size**: a field races 2 to 18 racers with the tested uma (`MIN_FIELD_SIZE` and
+- **Field size**: a field races 2 to 18 umas, the tested one included (`MIN_FIELD_SIZE` and
   `MAX_FIELD_SIZE` in `engines/globalsim/mobs.ts`, 18 is the game's own limit). The size is the
-  field's runner count plus one (`fieldSizeOf`), never a setting of its own. The Racers select
+  field's runner count plus one (`fieldSizeOf`), never a setting of its own. The Field size select
   (`resizeField`) fills new slots from the default runners, and on a built-in field it makes a copy.
   `FIELD_SIZE` (9) is only the built-in field size. Team mode has its own S umas per team and K
-  teams per race, with S × K at most 18. A gate past the field's last one is clamped to it. An
-  18-racer race takes about twice as long as a 9-racer one.
+  teams per race, with S × K at most 18. A gate past the field's last one is clamped to it. A
+  race of 18 takes about twice as long as one of 9.
 - **Grid vs engine**: mobs fill the free gates in preset order (`buildMobField`); head-to-head puts
   Uma 2 in the gate after yours, and runner 8 sits out. `gridCells` draws exactly that, and
   `swapCells` reorders the runners so a swap moves only the two cells. `npm run test:team` checks
@@ -537,9 +528,12 @@ Both fields run 1600 speed, 2000 stamina, 1200 power, 1200 guts and 1200 wisdom.
 
 **Team mode** (`v2/team-pane.tsx`, the fourth mode) races saved teams against each other. Its teams are
 their own saved list (`v2/league-teams.ts`, localStorage `umalator_v2_league_teams`), not fields. "Add
-from field" copies a field's Rival A and Rival B rows in as two teams. A team holds 1 to 9 umas, and the
+from field" previews the split: field runners in order, teams of the current umas per team (S),
+later runners out. Fields with fewer than S runners are disabled with the count. Confirming adds
+"Field · Team N" teams, ticks them while the format allows, and Undo removes them and restores
+ticks. Compare's gate setting and old team tags do not affect it. A team holds 1 to 9 umas, and the
 list survives reloads and other tabs. Format: S umas per team (1 to 9) and K teams per race (2 to 18),
-with S × K at most 18 racers. Changing one lowers the other when needed and says so. Teams can hold more
+with S × K at most 18 umas. Changing one lowers the other when needed and says so. Teams can hold more
 umas than S (the extras sit out) or fewer (the card says what is missing and offers to add umas). New
 and duplicated teams tick themselves while fewer than K teams are ticked. Tick at least K teams to run.
 Every group of K ticked teams is a lineup, up to 1,000 lineups and 2,200,000
@@ -581,13 +575,13 @@ ask. Field records cover the first 20,000 samples (`FIELD_RECORD_SEED_LIMIT`), a
 ordinary jobs.
 Team mode keeps one tally per team runner across every lineup the team raced, sized to the real field.
 `v2/compare-details.tsx` shows Compare's two builds with Win / Podium / Top 5, exact placings and
-skill activation rates, then a by-style table and the other umas with win rate, average place and
+skill activation rates, then a by-style table and the runners with win rate, average place and
 Details, and says which races and how many the numbers cover. It supplies `RunnerRow` and
 `RunnerDetails` to Team mode.
 
 **Full-field race stats card** (`results-pane.tsx` `GlobalSimStatsBlock`): ahead rates, ties (only when there are any), mean margin with its CI, full spurt rate, HP survival and rushing. Every compact record carries `hpEmptyPos`, the player's position on the first frame with no HP left, when HP ran out. `hp_empty_point` in `globalsim-wasm` builds it for the wasm, native and GPU lanes (all go through `compact_record`), and `hpEmptyPoint` in `metrics.ts` is its JS twin, which `compact-parity.test.ts` pins. The aggregate keeps a histogram of the whole metres still to run when HP ran out (`hpEmptyLeft1/2`), so the tile's "HP lasted to N m from the finish" (default 50, kept in localStorage `umalator_v2_hp_survival_m`) recounts with `hpSurvivalRate` without re-running. A record that says HP ran out but has no position (a native addon built before the field) is left out of that rate. Team mode reports its own standings and runner rows instead of this card. The per-uma card says HP never ran out, while the full-field tile names its threshold, HP lasted to N m. Ties in the margin histogram are neutral, even when a bin holds both sides. A stamina warning appears when at least half of an uma's races run out of HP with 100 m or more to go and full spurt is under 80%. It ends with Try more stamina or recovery skills, using both umas in one sentence when their numbers match. Results state the run's own samples, seed and paired setting. Changing samples, seed, paired seeds, builds, course, conditions or field marks them outdated, while an auto-rerolled seed does not. A stopped Compare run says Stopped at X of Y samples.
 
-**Where a skill fires (Skill mode).** A compact record made with a `trackSkillId` also carries
+**Where a skill activates (Skill mode).** A compact record made with a `trackSkillId` also carries
 `activationSpans`: `[start, end]` in metres for each activation of that skill, in order (an instant or
 passive skill ends where it starts). `position_at` in `globalsim-wasm` and `activationSpans` in
 `metrics.ts` are twins that `compact-parity.test.ts` pins, and records without a tracked skill are
@@ -602,7 +596,7 @@ race of the row's own 50-race run. The zone is hidden while the track shows anot
 chart's. The text boxes of that race's skills are behind the Race skills switch, off by default, and
 Compare always shows them. Tests: `npm run test:skill-zone`.
 
-**Import race** (`v2/race-import.ts`, `v2/race-import-modal.tsx`; the Umas tab's saved builds and the
+**Import race** (`v2/race-import.ts`, `v2/race-import-modal.tsx`; the My umas tab's saved builds and the
 Team modal) reads one real race:
 
 | Source | Recognised by | Extras |
@@ -616,15 +610,13 @@ level from its skill row and mood from `motivation - 3`. Skills Global lacks are
 uma and named per horse in the list, and again in the notice after saving or using the race. The game's ground names are off by one from
 the English labels: `Good`, `Soft`, `Hard`, `Bad` are the app's GroundCondition 1 to 4 (Firm, Good,
 Soft, Heavy). The season `CherryBlossom` is season 5, which the engine calls Sakura. The picked
-horses can be saved to a Saved folder named after the race, or **Use as team** makes the other 8 a
-field in gate order, switches Compare to the mob layout, and can load your horse into Uma 1, fix your
-gate and apply the race's course and conditions, which rebuilds the race's lineup. When the race is
-three trainers with three horses each (a Champions Meeting), `raceTeams` tags the horses by trainer
-(yours, then the other two in gate order). The default "Make the three teams (Team mode, 3v3v3)"
-checkbox makes three Team mode teams, ticks them, sets 3 umas per team and 3 teams per race, switches
-to Team mode, and can load your horse into Uma 1 and apply the race's course and conditions. With it
-off, the other 8 become a field in gate order and Compare uses the mob layout. Any race of up to 18
-horses makes a field of its own size, and every horse can keep its gate.
+horses can be saved (**Save builds**) to a folder named after the race. Only ticked horses are used. The footer
+button says **Make 3 teams** or **Use as field**, disabled with the missing count when ticks fall
+short. **Make 3 teams** (Champions Meeting, three trainers tagged by `raceTeams`) adds three ticked
+Team mode teams. **Use as field** makes the ticked rivals a field in gate order. Both can load your
+horse into Uma 1 and apply the race's course and conditions, keeping gates when the ticked set fills
+gates 1 to N. Any race of up to 18 horses makes a field of its own size. Undo removes added teams or
+the field and keeps "Race loaded as N teams." or "Race loaded as a field." plus left-out skills.
 
 Field ids are checked with `isBuiltinField` (own keys of `mob-presets.json` only), never `id in
 mobPresets`, since a link or session could otherwise name `__proto__`. Tabs share the field list
@@ -633,7 +625,7 @@ through the `storage` event, so one tab's write doesn't drop a field another tab
 ### URL State Features (V2)
 
 **Hash-based State Serialization:**
-- Copy Link button generates shareable URLs
+- Copy link button generates shareable URLs
 - Serializes: course, conditions, samples, mode, uma1, uma2, skill hints, and the field settings with
   the runners of a custom field. Team links also carry the format, races per lineup and ticked teams
 - Format: `v2/share-link-codec.ts`, a bit stream with a CRC-16, written as `u1` plus base64url for
@@ -660,6 +652,8 @@ through the `storage` event, so one tab's write doesn't drop a field another tab
 - Example: `https://john-unowen.github.io/Yet-Another-Umalator-Fork/?preset=8`
 - Loads Champions Meeting/LoH event settings
 - Takes priority over hash-based state
+- Unknown or empty preset values leave the setup alone and show a short notice
+- Unreadable old links and damaged new links leave the setup alone and show a short notice
 
 **Opening a link over your own setup:** `v2/previous-setup.ts` keeps the whole previous setup
 (course, conditions, both umas, field settings, hint sets, mode, samples, team format and ticks)
@@ -689,27 +683,44 @@ fields and teams the link added in storage and does not duplicate them.
   deletions and a field shrink shows Undo whether or not the prompt ran. Undo restores only that
   record into the current list: a build keeps its data, saved time, memo and folder, a folder keeps
   its order and gets its remaining builds back, a field keeps its id and selection, and a team
-  keeps its id, position and tick. Undo for Use as team removes the field and teams that action
+  keeps its id, position and tick. Undo for Use as field or Make 3 teams removes the field and teams that action
   added from the current lists. Roster removal also offers Undo.
 - `v2/components/UndoNotice.tsx` shows one notice at a time, with an action button and a close X,
   `role="status"`, 12 seconds for small edits (paused while hovered or focused) and no timeout
   for a loaded share link. A persistent notice replaced by a transient one stays stored and returns
   when that notice is undone, closed or times out. `onClose` runs on the action, X or timeout, never
-  on replacement. The notice sits above dialogs, the phone's bottom bar and RUN. The copied-link
+  on replacement. The notice sits above the phone's bottom bar and RUN, and
+  moves to the top of the screen while a dialog is open. The copied-link
   notice stacks above the Undo notice, so it never covers its action. Race import puts its
   left-out sentence in the Undo notice text, naming the loaded field or the count of teams.
 - Portaled dialogs, notices, menus, tooltips and help cards render into the theme root through
   `v2/components/portal-root.ts`, so they inherit the light, dark, glass and colour palette classes
-  and tokens. Import race's Use as team box sits above the horse list with the normal gap below it.
+  and tokens. Theme classes and `color-scheme` also sit on `document.documentElement`, so the page
+  root, scrollbars and native controls follow the theme. Menus stay in the viewport and keep the
+  trigger's zoom (`v2/components/menu-fit.ts`). A menu opened by keyboard takes focus, arrows move
+  through it, and Tab or Escape returns to its trigger (`v2/components/menu-keys.ts`). Escape closes
+  an open menu before the dialog under it (`v2/components/escape-layers.ts`). One hover tip or help card opens at a time, and
+  tooltips close on scroll, click, Escape and unmount and ignore touch. Escape closes the uma drawer
+  and phone More sheet after dialogs, menus, selects and tips, then focuses the opener. On screens
+  up to 1024 wide and 520 tall, the header scrolls and the phone bottom nav keeps RUN reachable.
+  There the nav replaces the header's RUN and the UMA side tab, the run chip sits above the nav, and the
+  uma drawer covers the header.
+  Import race's Options box sits above the horse list with the normal gap below it.
 - Every Uma 1 or Uma 2 replacement (load, paste, JSON import, career import, Open in Compare,
-  Reset, Swap, Reset both, and the optimizer's Use the uma from this run) goes through
+  Copy, Reset, Swap, Reset both, and the optimizer's Use the uma from this run) goes through
   `applyUmaChanges` in `app-v2.tsx`, which names the replaced uma ("Uma 1 replaced.") and
   restores the exact previous uma. For a career import it also restores both hint sets, the
-  previous career, Fast Learner and opened build. No notice appears when the slot held the default
+  previous career, Fast Learner and opened build. Compare's Copy buttons in each uma header copy the
+  full build, forced skill positions included, with Undo when the target changes. No notice appears when the slot held the default
   uma or the same build. `v2/components/SaveBuildDialog.tsx` suggests a free name ("Name 2"), says inline when
   a name is used, turns Save into Replace, and Undo restores the old build with its folder and
-  notes through `v2/saved-builds.ts`. Picking an existing build in the Save menu saves in one click
-  with the replaced notice and Undo, and shows the storage error if the save fails.
+  notes through `v2/saved-builds.ts`. A new save shows `Saved "Name".` with Undo that removes it
+  unless it changed. Picking an existing build in the Save menu saves in one click with the replaced
+  notice and Undo, and shows the storage error if the save fails. Saved build cards show running
+  style and skill count, have Rename and folder Rename actions, and search matches build, uma and
+  folder names. Loading shows `Loaded "Name"`. Rename keeps data, memo, folder and saved time. Used
+  names offer Replace with Undo for both records. The Load menu lists the 5 newest builds plus All
+  saved builds and has no delete buttons. Deletes stay in the saved list with confirm and Undo.
 - `v2/session-sync.ts` merges two tabs' session edits in whole units: uma1, uma2, samples, mode,
   field and team each move as one value, and course, preset, ground, weather, season and time move
   together. No value nested inside a uma or field is merged. A tab shows only changes made by its
@@ -719,7 +730,7 @@ fields and teams the link added in storage and does not duplicate them.
   older session over a newer one. Each tab draws its own automatic seed, and an automatic seed
   alone is not an edit and does not overwrite another tab's field. The session saves on `pagehide`
   and when the tab goes hidden, and saved-build notes save on blur, when the tab hides and when the
-  Saved tab unmounts. Debounced saves take the Web Lock `umalator_v2_session_save`, so two tabs
+  Saved builds view unmounts. Debounced saves take the Web Lock `umalator_v2_session_save`, so two tabs
   that save at the same moment merge instead of overwriting each other. When storage rejects a
   session write, a warning says so and clears once a later save works. Blocked storage must not
   blank the page: all direct `localStorage` reads and writes on the load path catch, including the
@@ -1062,10 +1073,9 @@ npx wrangler secret put DISCORD_WEBHOOK  # Set real webhook URL
 **Component:** `v2/mobile-nav.tsx`
 
 **Features:**
-- Bottom navigation bar on mobile (<768px)
-- Tabs: Track, Uma, RUN, More
-- Smooth tab switching
-- Persistent across page reloads
+- Bottom bar at 768px and below: Uma, RUN, More. Track and Mode stay in the header.
+- More holds field controls and one closed Advanced disclosure for advanced and sim server settings.
+- RUN shows a red STOP with a square icon in its own mode, or a waiting label while another run finishes.
 
 ### Velocity/HP Overlay
 
@@ -1104,7 +1114,7 @@ interface VelocityOverlayProps {
 
 ## Simulation Limitations
 
-The app runs a **full field**: the tested uma plus the field's mobs (eight in the built-in fields in `umalator-global/v2/engines/globalsim/mob-presets.json`, 1 to 17 in a custom one), so position, speed and HP traces and the finish margin come from a real race, not a solo run. Compare is paired-seed (both builds over the same seeds), and the skill chart measures each skill against the baseline build. Its Win rate change column shows the net change in 1st-place rate (races gained minus races lost), with the gained and lost shares in the tooltip. The Races column gives the paired races behind each row, and a Mean cell with all margins zero says No effect in N races. A stopped chart says Stopped early and points to the Races column. Hide Owned hides the owned skill and its lower tiers, not upgrades. Skill boxes on the track are not draggable. Forced skill positions in old sessions and links still load and re-share, are ignored by the engine and do not mark results outdated. A tie is a pair of bit-identical races: with paired random streams, a seed where the builds' difference never touches the race (a skill that does not fire, or two identical builds) finishes both races at exactly the same time. Compare shows its Ties tile only when a run has one. Compare takes up to `MAX_SAMPLES` (a million, in `v2/storage.ts`) samples and is the only mode that shows the header's Samples box. The skill chart has its own Races per skill setting (`umalator_v2_chart_races` in localStorage, default 200, capped at `CHART_MAX_SEEDS`). Counts of 50 or fewer run one round with every skill getting all the races. Above 50, every skill gets 25 races first and only skills that look useful get the full count. The setting stays out of share links.
+The app runs a **full field**: the tested uma plus the field's mobs (eight in the built-in fields in `umalator-global/v2/engines/globalsim/mob-presets.json`, 1 to 17 in a custom one), so position, speed and HP traces and the finish margin come from a real race, not a solo run. Compare always uses paired random streams (both builds over the same seeds, `paired: true`), and the skill chart measures each skill against the baseline build. Its Win rate change column shows the net change in 1st-place rate (races gained minus races lost), with the gained and lost shares in the tooltip. The Races column gives the paired races behind each row, and a Mean cell with all margins zero says No effect in N races. A stopped chart says Stopped early and points to the Races column. Hide owned hides the owned skill and its lower tiers, not upgrades. Skill boxes on the track are not draggable. Forced skill positions in old sessions and links still load and re-share, are ignored by the engine and do not mark results outdated. A tie is a pair of bit-identical races: with paired random streams, a seed where the builds' difference never touches the race (a skill that does not activate, or two identical builds) finishes both races at exactly the same time. Compare shows its Ties tile only when a run has one. Compare takes up to `MAX_SAMPLES` (a million, in `v2/storage.ts`) samples and is the only mode that shows the header's Samples box. The skill chart has its own Races per skill setting (`umalator_v2_chart_races` in localStorage, default 200, capped at `CHART_MAX_SEEDS`). Counts of 50 or fewer run one round with every skill getting all the races. Above 50, every skill gets 25 races first and only skills that look useful get the full count. The setting stays out of share links. Phones show Name, Mean, Activation and SP cost in the chart and the rest in row details. Every row renders its cells, and a row skips re-render until its values, price, selection or expansion change.
 
 The caveats below are inherited from the removed single-uma solver. They have **not** been re-validated against GlobalSim, so treat them as open questions rather than current facts:
 
@@ -1162,14 +1172,13 @@ The old v1 scheme (hand-edited `?v=YYYYMMDD[x]` version queries on `bundle.js`,
   (`globalsim/skills.json`) is built before the wasm build, which trains on it.
 - `CC_BASE_PATH=/${{ github.event.repository.name }}` sets the asset prefix from the repo name,
   so a rename or a root-domain deploy needs no code change (`CC_BASE_PATH=''` = site root).
-- Cloudflare-only features build inert: `OCR_PROXY_URL` and `TURNSTILE_SITEKEY` are unset.
 - The build reads one repository variable, `GOATCOUNTER_CODE` (`vars.GOATCOUNTER_CODE`), which
   turns on the page-view counter (`v2/analytics.ts`, gc.zgo.at). `VITE_DISCORD_WEBHOOK` stays
   empty, so the feedback drawer is hidden.
 
 `ci.yml` runs on push and pull request: the engine's own `cargo test`, the wasm-vs-native byte
 parity check on the PGO wasm build, the GlobalSim suites (compact-record parity and the full-spurt judge included),
-`test:optimizer`, and the optimizer store, dismissed prompts, ui fixes, session-sync, career import, imports, skill hints, team presets, league, league acceptance, share link, skill zone, lane plan, skill drift, mechanics, base-path,
+`test:optimizer`, and the optimizer store, dismissed prompts, ui fixes, track (`test:track`), menus (`test:menu-fit`), session-sync, career import, imports, skill hints, team presets, league, league acceptance, share link, skill zone, lane plan, skill drift, mechanics, base-path,
 data sync and `uma-skill-tools` suites. It does not run `test:optimizer:slow` or `test:roster`.
 
 `sync-upstream-data.yml` runs daily and pulls the upstream game data. It pushes the result to the

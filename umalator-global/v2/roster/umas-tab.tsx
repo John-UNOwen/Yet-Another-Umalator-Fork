@@ -90,7 +90,7 @@ export function UmasTab({ state, onStateChange, onLoadToUma1, onLoadToUma2, curr
 		try {
 			const decoded = await decodeRoster(code.trim());
 			if (decoded.length === 0) {
-				setError('Could not decode — check the code and try again.');
+				setError("Couldn't read that code. Check it and try again.");
 				return;
 			}
 			onStateChange({ ...state, roster: decoded });
@@ -104,9 +104,9 @@ export function UmasTab({ state, onStateChange, onLoadToUma1, onLoadToUma2, curr
 			// bare truthiness check — only from an explicit equality comparison.
 			setNotice(written.ok === true
 				? `Imported ${decoded.length} umas.${note}`
-				: `Imported ${decoded.length} umas, but they could not be saved (${written.reason}). They'll be gone when you reload.${note}`);
+				: `Imported ${decoded.length} umas, not saved (${written.reason}). They last until you reload.${note}`);
 		} catch (e) {
-			setError('Could not decode — check the code and try again.');
+			setError("Couldn't read that code. Check it and try again.");
 		} finally {
 			setBusy(false);
 		}
@@ -127,7 +127,7 @@ export function UmasTab({ state, onStateChange, onLoadToUma1, onLoadToUma2, curr
 				// ~5MB of JSON; reading + parsing is why the button shows a pending state.
 				const decoded = parseRosterJson(await file.text());
 				if (decoded.length === 0) {
-					setError("Couldn't read that file — pick your UmaExtractor data.json.");
+					setError("Couldn't read that file. Pick your UmaExtractor data.json.");
 					return;
 				}
 				onStateChange({ ...state, roster: decoded, loaded: true });
@@ -139,9 +139,9 @@ export function UmasTab({ state, onStateChange, onLoadToUma1, onLoadToUma2, curr
 				// this project's tsconfig needs the explicit equality check to narrow the union.
 				setNotice(written.ok === true
 					? `Imported ${decoded.length} umas from ${file.name}.${note}`
-					: `Imported ${decoded.length} umas, but they could not be saved (${written.reason}). They'll be gone when you reload.${note}`);
+					: `Imported ${decoded.length} umas, not saved (${written.reason}). They last until you reload.${note}`);
 			} catch {
-				setError("Couldn't read that file — pick your UmaExtractor data.json.");
+				setError("Couldn't read that file. Pick your UmaExtractor data.json.");
 			} finally {
 				setBusy(false);
 			}
@@ -191,7 +191,7 @@ export function UmasTab({ state, onStateChange, onLoadToUma1, onLoadToUma2, curr
 		const leftOut = leftOutSkillNames(uma.skills.map(s => s.id));
 		const note = leftOut.length ? ` ${leftOutSentence(leftOut)}.` : '';
 		noticeRosterRef.current = roster;
-		setNotice(ok ? `Saved "${name}" to the Saved tab.${note}` : `Could not save "${name}" — storage may be full.${note}`);
+		setNotice(ok ? `Saved "${name}" to Saved builds.${note}` : `Could not save "${name}": browser storage is full or blocked.${note}`);
 	}, [course, roster]);
 
 	const handleLoadUma = useCallback((uma: DecodedUma, to: 1 | 2) => {
@@ -278,7 +278,7 @@ export function UmasTab({ state, onStateChange, onLoadToUma1, onLoadToUma2, curr
 				</div>
 				<span class="rosterHint">
 					Export at <a href="https://uma.guide/roster-viewer/" target="_blank" rel="noopener noreferrer">uma.guide/roster-viewer</a>.
-					A share link has no training dates or star levels and only a rough unique level. Import data.json for exact values.
+					Links lack star levels, training dates and exact unique levels. Import data.json for those.
 				</span>
 			</details>
 
@@ -293,7 +293,7 @@ export function UmasTab({ state, onStateChange, onLoadToUma1, onLoadToUma2, curr
 				</div>
 			)}
 			{needsReimport && (
-				<div class="rosterNotice">Some umas were saved before star levels were kept. Import your data.json again to get their stars and unique level.</div>
+				<div class="rosterNotice">Some umas have no star level. Import your data.json again to add it.</div>
 			)}
 
 			{roster.length > 0 && (
@@ -325,7 +325,7 @@ export function UmasTab({ state, onStateChange, onLoadToUma1, onLoadToUma2, curr
 			)}
 
 			{roster.length === 0 ? (
-				<div class="rosterEmpty">No roster imported yet. Import your UmaExtractor data.json above to browse your umas.</div>
+				<div class="rosterEmpty">No roster yet. Import your UmaExtractor data.json above.</div>
 			) : visible.length === 0 ? (
 				<div class="rosterEmpty">No umas match these filters.</div>
 			) : (

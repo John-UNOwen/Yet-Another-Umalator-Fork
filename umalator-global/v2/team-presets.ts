@@ -84,7 +84,7 @@ export function parseTeamTags(json: unknown): TeamTag[] | null {
 
 /** Why these tags can't race 3v3v3, or null: every team needs 3 runners, you included. */
 export function teamTagsProblem(tags: TeamTag[]): string | null {
-	if (tags.length !== TEAM_SIZE) return `It races 3 teams of 3, so the field needs ${FIELD_SIZE} racers.`;
+	if (tags.length !== TEAM_SIZE) return `It races 3 teams of 3, so the field needs ${FIELD_SIZE} umas.`;
 	const counts = [1, 0, 0];
 	for (const t of tags) counts[t]++;
 	if (counts.every((c) => c === TEAM_MEMBERS)) return null;

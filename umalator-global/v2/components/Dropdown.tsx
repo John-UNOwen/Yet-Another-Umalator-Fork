@@ -8,9 +8,13 @@
 
 import { h } from 'preact';
 import type { ComponentChildren } from 'preact';
-import { useState, useRef, useEffect } from 'preact/hooks';
+import { useState, useRef, useEffect, useLayoutEffect } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
 import { themePortalRoot } from './portal-root';
+import { placeMenu, effectiveZoom } from './menu-fit';
+import { menuKeyMove, usesArrows } from './menu-keys';
+
+const MENU_CONTROLS = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export interface DropdownItem {
 	id: string;
@@ -30,7 +34,14 @@ interface DropdownProps {
 	items: DropdownItem[];
 	align?: 'left' | 'right';
 	className?: string;
-	portal?: boolean;
+}
+
+interface DropdownPlacement {
+	top: number;
+	left: number;
+	width: number;
+	maxHeight: number;
+	zoom: number;
 }
 
 export function Dropdown({
@@ -38,23 +49,67 @@ export function Dropdown({
 	items,
 	align = 'left',
 	className = '',
-	portal = false
 }: DropdownProps) {
 	const [isOpen, setIsOpen] = useState(false);
+	const [placement, setPlacement] = useState<DropdownPlacement | null>(null);
+	const [zoom, setZoom] = useState(1);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const menuRef = useRef<HTMLDivElement>(null);
-	const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
+	const naturalRef = useRef<{ width: number; height: number } | null>(null);
+	const focusFirstRef = useRef(false);
 
-	// Calculate position for portal mode
-	useEffect(() => {
-		if (isOpen && portal && containerRef.current) {
-			const rect = containerRef.current.getBoundingClientRect();
-			setPosition({
-				top: rect.bottom + 4,
-				left: align === 'right' ? rect.right : rect.left
-			});
-		}
-	}, [isOpen, portal, align]);
+	const open = (byKeyboard: boolean) => {
+		focusFirstRef.current = byKeyboard;
+		naturalRef.current = null;
+		setZoom(effectiveZoom(containerRef.current));
+		setPlacement(null);
+		setIsOpen(true);
+	};
+	const close = () => {
+		setPlacement(null);
+		setIsOpen(false);
+	};
+	const focusTrigger = () => {
+		containerRef.current?.querySelector<HTMLElement>('.v2-dropdown-trigger button, .v2-dropdown-trigger [tabindex]')?.focus({ preventScroll: true });
+	};
+	const controls = () => Array.from(menuRef.current?.querySelectorAll<HTMLElement>(MENU_CONTROLS) ?? []);
+	const reposition = () => {
+		const trigger = containerRef.current;
+		const size = naturalRef.current;
+		if (!trigger || !size) return;
+		const rect = trigger.getBoundingClientRect();
+		const next = placeMenu({
+			trigger: { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right },
+			viewport: { width: window.innerWidth, height: window.innerHeight },
+			menu: size,
+			align,
+		});
+		setPlacement({ ...next, zoom });
+	};
+
+	// Measure the hidden menu first, then place it where it fits the viewport.
+	useLayoutEffect(() => {
+		if (!isOpen || placement || !menuRef.current || !containerRef.current) return;
+		const triggerRect = containerRef.current.getBoundingClientRect();
+		const menuRect = menuRef.current.getBoundingClientRect();
+		const size = { width: menuRect.width, height: menuRect.height };
+		naturalRef.current = size;
+		const next = placeMenu({
+			trigger: { top: triggerRect.top, bottom: triggerRect.bottom, left: triggerRect.left, right: triggerRect.right },
+			viewport: { width: window.innerWidth, height: window.innerHeight },
+			menu: size,
+			align,
+		});
+		setPlacement({ ...next, zoom });
+	}, [isOpen, placement, align, zoom]);
+
+	// The menu sits at the end of the page, so opening it by keyboard moves focus
+	// in. A mouse or touch leaves focus on the trigger.
+	useLayoutEffect(() => {
+		if (!isOpen || !placement || !focusFirstRef.current) return;
+		focusFirstRef.current = false;
+		controls()[0]?.focus({ preventScroll: true });
+	}, [isOpen, placement]);
 
 	// Close on outside click
 	useEffect(() => {
@@ -63,7 +118,7 @@ export function Dropdown({
 			const clickedContainer = containerRef.current?.contains(target);
 			const clickedMenu = menuRef.current?.contains(target);
 			if (!clickedContainer && !clickedMenu) {
-				setIsOpen(false);
+				close();
 			}
 		}
 		if (isOpen) {
@@ -72,39 +127,86 @@ export function Dropdown({
 		}
 	}, [isOpen]);
 
-	// Escape closes the menu and hands focus back to its trigger.
+	// Captured, so a dialog's Tab trap sees focus back on the trigger.
 	useEffect(() => {
 		if (!isOpen) return;
 		function handleKey(e: KeyboardEvent) {
-			if (e.key !== 'Escape') return;
-			setIsOpen(false);
-			containerRef.current?.querySelector<HTMLElement>('.v2-dropdown-trigger button, .v2-dropdown-trigger [tabindex]')?.focus();
+			if (e.key === 'Escape') {
+				close();
+				focusTrigger();
+				return;
+			}
+			const active = document.activeElement as HTMLElement | null;
+			const inMenu = !!active && !!menuRef.current?.contains(active);
+			if (active && active !== document.body && !inMenu && !containerRef.current?.contains(active)) return;
+			const items = controls();
+			const move = menuKeyMove({
+				key: e.key,
+				shift: e.shiftKey,
+				index: active ? items.indexOf(active) : -1,
+				count: items.length,
+				walk: !!menuRef.current?.querySelector('.v2-dropdown-custom'),
+				ownsArrows: inMenu && usesArrows(active!.tagName, (active as HTMLInputElement).type),
+			});
+			if (move === null) return;
+			if (move === 'leave') {
+				// The browser's own Tab then carries on from the trigger.
+				close();
+				focusTrigger();
+				return;
+			}
+			e.preventDefault();
+			items[move].focus({ preventScroll: true });
+			items[move].scrollIntoView({ block: 'nearest' });
 		}
-		document.addEventListener('keydown', handleKey);
-		return () => document.removeEventListener('keydown', handleKey);
+		document.addEventListener('keydown', handleKey, true);
+		return () => document.removeEventListener('keydown', handleKey, true);
 	}, [isOpen]);
 
-	// Close on scroll when using portal
+	// A portalled menu follows its trigger on scroll and resize.
 	useEffect(() => {
-		if (!isOpen || !portal) return;
+		if (!isOpen) return;
 		function handleScroll(e: Event) {
 			if (menuRef.current?.contains(e.target as Node)) return;
-			setIsOpen(false);
+			reposition();
+		}
+		function handleResize() {
+			reposition();
 		}
 		window.addEventListener('scroll', handleScroll, true);
-		return () => window.removeEventListener('scroll', handleScroll, true);
-	}, [isOpen, portal]);
+		window.addEventListener('resize', handleResize);
+		return () => {
+			window.removeEventListener('scroll', handleScroll, true);
+			window.removeEventListener('resize', handleResize);
+		};
+	}, [isOpen, align, zoom]);
+
+	const menuStyle = placement
+		? {
+			position: 'fixed',
+			top: `${placement.top / placement.zoom}px`,
+			left: `${placement.left / placement.zoom}px`,
+			right: 'auto',
+			width: `${placement.width / placement.zoom}px`,
+			maxHeight: `${placement.maxHeight / placement.zoom}px`,
+			zoom: placement.zoom,
+		}
+		: {
+			position: 'fixed',
+			top: '0px',
+			left: '0px',
+			right: 'auto',
+			maxHeight: 'none',
+			zoom,
+			// Not visibility: the items' transition would keep them unfocusable once placed.
+			opacity: 0,
+		};
 
 	const menuContent = (
 		<div
 			ref={menuRef}
 			class={`v2-dropdown-menu ${align === 'right' ? 'align-right' : ''}`}
-			style={portal && position ? {
-				position: 'fixed',
-				top: `${position.top}px`,
-				left: align === 'right' ? 'auto' : `${position.left}px`,
-				right: align === 'right' ? `${window.innerWidth - position.left}px` : 'auto'
-			} : undefined}
+			style={menuStyle as any}
 		>
 			{items.map(item => (
 				item.divider ? (
@@ -119,10 +221,12 @@ export function Dropdown({
 						type="button"
 						class={`v2-dropdown-item ${item.disabled ? 'disabled' : ''} ${item.danger ? 'danger' : ''}`}
 						onClick={() => {
-							if (!item.disabled && item.onClick) {
-								item.onClick();
-								if (!item.keepOpen) setIsOpen(false);
-							}
+							if (item.disabled || !item.onClick) return;
+							// Before the action, so a dialog it opens takes focus and
+							// gives it back to the trigger.
+							if (!item.keepOpen) focusTrigger();
+							item.onClick();
+							if (!item.keepOpen) close();
 						}}
 						disabled={item.disabled}
 					>
@@ -137,11 +241,11 @@ export function Dropdown({
 
 	return (
 		<div ref={containerRef} class={`v2-dropdown ${className}`}>
-			<div class="v2-dropdown-trigger" onClick={() => setIsOpen(!isOpen)}>
+			<div class="v2-dropdown-trigger" onClick={(e: MouseEvent) => (isOpen ? close() : open(e.detail === 0))}>
 				{trigger}
 			</div>
 
-			{isOpen && (portal ? (position && createPortal(menuContent, themePortalRoot())) : menuContent)}
+			{isOpen && createPortal(menuContent, themePortalRoot())}
 		</div>
 	);
 }

@@ -26,7 +26,7 @@ import {
 	LEAGUE_STORAGE_KEY, parseLeagueTeamData, parseLeagueTeams, loadLeagueTeams, saveLeagueTeams,
 	makeLeagueTeam, padTeamTo, leagueRivalsFromField, leagueRivalNames, leagueTeamNamesFor,
 	mergeSharedTeams, leagueTeamsFromTaggedField, leagueTeamsFromField, migrateCompareTeamLayout,
-	leagueTeamData, tickedInOrder, teamEligible,
+	leagueTeamData, tickedInOrder, restoreImportTicks, teamEligible, planTeamsFromField, leagueFieldTeamNames,
 } from './league-teams';
 import { buildLeagueRunPlan } from './engines/globalsim/league-run';
 import type { LeagueTeam } from './league-teams';
@@ -477,6 +477,42 @@ test('leagueRivalsFromField: Rival A and B rows by activeTeamTags', (t) => {
 	t.end();
 });
 
+test('planTeamsFromField groups field runners in order for any team size', (t) => {
+	const runners = Array.from({ length: 8 }, (_, i) => uma({ speed: 1000 + i }));
+	const three = planTeamsFromField(runners, 3);
+	t.equal(three.problem, null, '8 runners can make teams of 3');
+	t.deepEqual(three.teams.map((team) => team.runners.map((r) => r.runnerIndex)), [[0, 1, 2], [3, 4, 5]], 'two teams of 3 in field order');
+	t.deepEqual(three.leftOut.map((r) => r.runnerIndex), [6, 7], 'the last 2 runners are left out');
+	const four = planTeamsFromField(runners, 4);
+	t.deepEqual(four.teams.map((team) => team.runners.map((r) => r.runnerIndex)), [[0, 1, 2, 3], [4, 5, 6, 7]], 'teams of 4 from 8 runners');
+	t.equal(four.leftOut.length, 0, 'no runner is left out');
+	const one = planTeamsFromField(runners, 1);
+	t.equal(one.teams.length, 8, 'teams of 1 from 8 runners');
+	t.ok(one.teams.every((team) => team.runners.length === 1), 'one runner per team');
+	const big = planTeamsFromField(Array.from({ length: 17 }, (_, i) => uma({ speed: 1000 + i })), 3);
+	t.equal(big.teams.length, 5, '17 runners make 5 teams of 3');
+	t.deepEqual(big.leftOut.map((r) => r.runnerIndex), [15, 16], '2 runners are left out');
+	t.equal(big.teams[4].runners[2].runnerIndex, 14, 'the fifth team ends at runner 15');
+	const short = planTeamsFromField(runners.slice(0, 2), 3);
+	t.equal(short.teams.length, 0, 'a 2-runner field cannot make a team of 3');
+	t.ok(short.problem && /3/.test(short.problem) && /2/.test(short.problem), short.problem ?? 'no reason');
+	t.equal(short.leftOut.length, 2, 'both runners are left out');
+	const zero = planTeamsFromField([], 1);
+	t.ok(zero.problem !== null, 'an empty field has a reason');
+	t.equal(zero.teams.length, 0, 'no teams from an empty field');
+	t.end();
+});
+
+test('leagueFieldTeamNames numbers teams and stays unique within 60 characters', (t) => {
+	t.deepEqual(leagueFieldTeamNames('My field', 2, []), ['My field · Team 1', 'My field · Team 2']);
+	t.deepEqual(leagueFieldTeamNames('My field', 2, ['My field · Team 1']), ['My field · Team 1 (2)', 'My field · Team 2']);
+	t.deepEqual(leagueFieldTeamNames('', 1, []), ['Field · Team 1']);
+	const long = leagueFieldTeamNames('N'.repeat(80), 2, []);
+	t.ok(long.every((n) => n.length <= 60), 'names capped at 60');
+	t.ok(long[0].endsWith(' · Team 1') && long[1].endsWith(' · Team 2'), 'team label survives the cap');
+	t.end();
+});
+
 test('leagueRivalNames and leagueTeamNamesFor stay unique and within 60 characters', (t) => {
 	t.deepEqual(leagueRivalNames('My field', []), ['My field · Rival A', 'My field · Rival B']);
 	t.deepEqual(leagueRivalNames('My field', ['My field · Rival A']), ['My field · Rival A (2)', 'My field · Rival B']);
@@ -849,5 +885,18 @@ test('buildLeagueRunPlan: paired tag, clamping and bad input', (t) => {
 	const broken = leagueTeam(0);
 	broken.runners[1] = { ...broken.runners[1], speed: 0 };
 	t.throws(() => buildLeagueRunPlan({ ...PLAN_BASE, teams: [broken, leagueTeam(1), leagueTeam(2)], runnersPerTeam: 3, teamsPerRace: 3, racesPerLineup: 3, seedBase: 5 }), /can't run/, 'an invalid runner');
+	t.end();
+});
+
+test('race import Undo restores previous ticks and keeps later user ticks', (t) => {
+	const restored = restoreImportTicks(
+		['a', 'b', 'c', 'q'], ['p'], ['a', 'b', 'c'], ['n'], ['a', 'b', 'c', 'p', 'q'],
+	);
+	t.deepEqual([...restored].sort(), ['p', 'q'], 'the import ticks go back, a previously ticked team returns, later ticks stay');
+	const laterOff = restoreImportTicks(
+		['a', 'b', 'q'], ['p'], ['a', 'b', 'c'], [], ['a', 'b', 'c', 'p', 'q'],
+	);
+	t.deepEqual([...laterOff].sort(), ['p', 'q'], 'a team ticked after the import stays ticked, an import-ticked team the user unticked stays off');
+	t.deepEqual([...restoreImportTicks(['a'], [], ['a'], ['a'], [])], [], 'an added team is removed');
 	t.end();
 });

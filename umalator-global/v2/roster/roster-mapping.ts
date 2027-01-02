@@ -171,8 +171,3 @@ export function decodedUmaToUmaState(uma: DecodedUma, course: RosterCourse): Uma
 		rosterRating: uma.rank_score,
 	};
 }
-
-/** Ids in the roster that our Global data doesn't know — surfaced in the UI, not hidden. */
-export function unknownSkillCount(uma: DecodedUma): number {
-	return uma.skills.filter(s => !(String(s.id) in (skilldata as any))).length;
-}

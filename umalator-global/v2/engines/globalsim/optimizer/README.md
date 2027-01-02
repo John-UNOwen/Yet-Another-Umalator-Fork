@@ -218,9 +218,8 @@ budget: `n ≈ (2·1.96·σΔ/δ)²`. δ = 0.03 L costs ~470 paired seeds where
 retail needs ~19.9k. At the 20 m/s factor the paired median reads 0.161 L,
 which is the 0.16 L the `config.ts` sizing comments quote (and 500 gSeeds
 still covers the app-unit 472). The `config.ts` presets are sized from the
-paired column, since Stage A-G and the Skill Chart run paired. The retail
-column is what Compare traffic still runs on until the user switches on
-"Paired seeds (lower noise)".
+paired column, since Stage A-G, the Skill Chart and Compare run paired. The retail
+column is what Team mode runs on.
 
 ## Prerequisite skills spend SP and measure as free
 
@@ -278,8 +277,8 @@ marginal and the field margin match retail at 1 % (Holm, χ² and tie-corrected 
 retail-vs-retail control arm). Finish times tie in 6 of 40 000 retail races and 14 of 40 000
 paired, so index tie-breaking is not a channel between the modes.
 
-Stage A-G runs paired, and so does the Skill Chart. Compare stays retail until the "Paired
-seeds (lower noise)" switch is on. `cache.ts` namespaces search and verify per mode
+Stage A-G, the Skill Chart and Compare always run paired. Team mode runs retail.
+`cache.ts` namespaces search and verify per mode
 (`nsWithMode`), so a value measured one way is never folded into a stat from the other, and
 setupKeys carry the mode so a prepared worker is not reused across modes. Seed lists stay
 mode-independent, so search and verify seeds remain disjoint (P3). Config

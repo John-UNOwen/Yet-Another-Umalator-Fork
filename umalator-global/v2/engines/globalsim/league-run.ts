@@ -341,7 +341,7 @@ export async function runGlobalsimLeague(input: LeagueRunInput): Promise<LeagueR
 	for (const err of jobErrors) skipped += jobSeeds.get(err.jobId) ?? 0;
 	if (counted === 0) {
 		const detail = jobErrors.slice(0, 3).map((e) => `${e.jobId}: ${e.error}`).join(' | ');
-		throw new Error(`Team mode produced no results (${skipped} races failed${detail ? ` (${detail})` : ''})`);
+		throw new Error(`No results: all ${skipped} races failed${detail ? ` (${detail})` : ''}.`);
 	}
 	paint(true);
 	const ms = elapsed();

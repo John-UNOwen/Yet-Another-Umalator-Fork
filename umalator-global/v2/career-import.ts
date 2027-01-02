@@ -81,6 +81,7 @@ import { uniqueSkillForUma } from '../../components/HorseDefTypes';
 import { FAST_LEARNER_PERCENT } from './skill-chart-utils';
 import { CourseShape, CourseAptitudeGrades, CourseAptitudeState, courseGrades, courseLabel, gradesFromAptitudes } from '../../components/course-aptitudes';
 import { leftOutSkillNames } from './left-out';
+import { STRATEGY_LABELS } from './strategy-labels';
 
 /** The Hachimi dump's tag. `version` is a literal 1 with no versioning logic behind it. */
 export const CAREER_DUMP_KIND = 'hachimi-career-dump';
@@ -252,10 +253,10 @@ function collectHints(rows: CareerRow[], tips: Record<string, any> | undefined, 
 		if (level > 0) hints.set(id, level);
 	}
 	if (disagree) {
-		warnings.push(`${disagree} skill(s) have a row hint level that disagrees with their own hint discount; the discount was used.`);
+		warnings.push(`${count(disagree, 'skill')} listed two hint levels. The one matching the discount was used.`);
 	}
 	if (offLadder) {
-		warnings.push(`${offLadder} skill(s) report a hint discount that is not on the 0/10/20/30/35/40 ladder; their hint level was left unset.`);
+		warnings.push(`${count(offLadder, 'skill')} had an unknown hint discount, so no hint was set.`);
 	}
 	return { hints, sourced };
 }
@@ -330,14 +331,14 @@ function applyAptitudes(uma: Partial<UmaState>, apt: Record<string, any>, warnin
 			const g = isNum(apt[key]) ? Math.round(apt[key]) : 0;
 			if (g > best) { best = g; gradeKey = key; strategy = STYLE_NAME[code]; }
 		}
-		if (strategy) warnings.push(`Running style code ${styleCode || 'missing'} is unknown; used the best style grade instead.`);
+		if (strategy) warnings.push('Running style not readable, so the best style grade was used.');
 	}
 	if (strategy) uma.strategy = strategy;
 	if (gradeKey && isNum(apt[gradeKey])) {
 		uma.strategyAptitude = APT_LETTER[clamp(Math.round(apt[gradeKey]), 1, 8)];
 	} else if (strategy && !gradeKey) {
 		// Oonige is a race-only style: the career data has no grade column for it.
-		warnings.push(`${strategy} has no aptitude in the career data, so the strategy aptitude was left as it was.`);
+		warnings.push(`The file has no ${STRATEGY_LABELS[strategy]} grade, so the style aptitude was kept.`);
 	}
 }
 
@@ -352,11 +353,11 @@ export function applyCareerCourse(imp: CareerImport, course: CourseShape): Caree
 	const surface = picked.surface != null ? APT_LETTER[picked.surface] : null;
 	const distance = picked.distance != null ? APT_LETTER[picked.distance] : null;
 	if (surface) uma.surfaceAptitude = surface;
-	else warnings.push(`The file has no readable ${course.surface === 2 ? 'dirt' : 'turf'} grade, so the current surface aptitude was kept.`);
+	else warnings.push(`The file has no readable ${course.surface === 2 ? 'dirt' : 'turf'} grade, so the surface aptitude was kept.`);
 	if (distance) uma.distanceAptitude = distance;
 	else {
 		const kind = ['', 'sprint', 'mile', 'middle', 'long'][clamp(course.distanceType, 1, 4)];
-		warnings.push(`The file has no readable ${kind} grade, so the current distance aptitude was kept.`);
+		warnings.push(`The file has no readable ${kind} grade, so the distance aptitude was kept.`);
 	}
 	const label = courseLabel(course);
 	imp.uma = uma;
@@ -413,7 +414,16 @@ function applyMood(uma: Partial<UmaState>, motivation: unknown, warnings: string
 	if (!isNum(motivation)) return;
 	const m = Math.round(motivation);
 	if (m >= 1 && m <= 5) uma.mood = (m - 3) as UmaState['mood'];
-	else warnings.push(`Motivation ${motivation} is not a mood (1 to 5), so the mood was left as it was.`);
+	else warnings.push(`Motivation ${motivation} is not a mood (1 to 5), so the mood was kept.`);
+}
+
+const count = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`;
+
+/** A career's summary line as shown. Careers stored by older versions hold the raw style name and a longer Fast Learner note. */
+export function careerSummaryText(summary: string): string {
+	return summary
+		.replace(/(^|· )(Oonige|Nige|Senkou|Sasi|Oikomi)(?= |$)/g, (_, lead, style) => lead + STRATEGY_LABELS[style])
+		.replace(/Fast Learner: skills cost \d+% less/, 'Fast Learner');
 }
 
 /** "speed/stamina/power/guts/wisdom" for the summary, ? for one not read. */
@@ -438,7 +448,7 @@ function hintNote(hints: Map<string, number>): string {
  *  A missing array is not guessed either way, so the previous uma state stays. */
 function snapshotFastLearner(c: Record<string, any>, warnings: string[]): boolean | null {
 	if (!Array.isArray(c.chara_effect_id_array)) {
-		warnings.push('The snapshot has no chara_effect_id_array, so Fast Learner was not detected.');
+		warnings.push('The file doesn\'t say if the uma has Fast Learner.');
 		return null;
 	}
 	const ids = c.chara_effect_id_array.map((v: unknown) => Number(v)).filter((v: number) => Number.isFinite(v));
@@ -450,17 +460,17 @@ function snapshotFastLearner(c: Record<string, any>, warnings: string[]): boolea
  *  `character.charaEffectSkillPointDiscount` stores. `null` when the field is absent. */
 function dumpFastLearner(c: Record<string, any>, warnings: string[]): boolean | null {
 	if (!isNum(c.charaEffectSkillPointDiscount)) {
-		warnings.push('The dump has no character.charaEffectSkillPointDiscount, so Fast Learner was not detected.');
+		warnings.push('The file doesn\'t say if the uma has Fast Learner.');
 		return null;
 	}
 	const discount = Math.round(c.charaEffectSkillPointDiscount);
 	if (discount <= 0) return false;
 	if (discount === FAST_LEARNER_PERCENT) return true;
 	if (discount > FAST_LEARNER_PERCENT) {
-		warnings.push(`The career reports a ${discount}% skill point discount. Fast Learner (${FAST_LEARNER_PERCENT}%) was applied and the rest is not modeled.`);
+		warnings.push(`The career has ${discount}% off skills. Only Fast Learner (${FAST_LEARNER_PERCENT}%) was applied.`);
 		return true;
 	}
-	warnings.push(`The career reports a ${discount}% skill point discount, which is not Fast Learner (${FAST_LEARNER_PERCENT}%), so no Fast Learner price was applied.`);
+	warnings.push(`The career has ${discount}% off skills, which is not Fast Learner (${FAST_LEARNER_PERCENT}%), so it was ignored.`);
 	return false;
 }
 
@@ -486,7 +496,7 @@ export function convertCareerDump(obj: any, file = 'career dump'): CareerImport 
 function convertHachimiDump(dump: any, file: string): CareerImport {
 	const warnings: string[] = [];
 	if (isNum(dump.version) && dump.version !== CAREER_DUMP_VERSION) {
-		warnings.push(`Dump format version ${dump.version}; this reader knows version ${CAREER_DUMP_VERSION}.`);
+		warnings.push(`The file is version ${dump.version}, newer or older than the one supported (${CAREER_DUMP_VERSION}). Check the import.`);
 	}
 
 	const uma: Partial<UmaState> = {};
@@ -502,10 +512,10 @@ function convertHachimiDump(dump: any, file: string): CareerImport {
 		uma.outfitId = outfitId;
 		outfitKnown = !!(umas as Record<string, any>)[String(c.charaId ?? '')]?.outfits?.[outfitId];
 		if (!outfitKnown) {
-			warnings.push(`Outfit ${outfitId} is not in the local uma data; the build was imported without a portrait.`);
+			warnings.push(`Unknown outfit (${outfitId}), so the uma has no portrait.`);
 		}
 	} else {
-		warnings.push('No character.cardId in the dump, so the outfit was left as it was.');
+		warnings.push('The file names no outfit, so the outfit was kept.');
 	}
 	if (isNum(c.limitBreakCount)) {
 		// 0..4 limit breaks is 1 to 5 stars, and the star level picks which unique skill the app uses.
@@ -521,12 +531,12 @@ function convertHachimiDump(dump: any, file: string): CareerImport {
 	// ── Skills: owned / offered / unique level ───────────────────────────────
 	const { rows, sources, short } = collectRows(dump);
 	if (!sources.length) {
-		warnings.push('The dump has no skill rows: the skill-learning screen was never opened in that session, so nothing was captured.');
+		warnings.push('The file has no skills. Open the skill screen in the game before you save it.');
 	} else if (short.length === sources.length) {
 		// Every source is cut, so no list holds the whole career. One full source
 		// is enough: the merge is by skill id.
-		const detail = short.map((x) => `${x.key} ${x.rows} of ${x.count}`).join(', ');
-		warnings.push(`The dump's skill rows arrived truncated (${detail}; the writer caps its list walks at 48), so learned and offered skills may be missing. Check the uma's skills and the pool after the import.`);
+		const detail = short.map((x) => `${x.rows} of ${x.count}`).join(', ');
+		warnings.push(`The file's skill list is cut short (${detail}). Check the uma's skills and the pool.`);
 	}
 	const known = (id: string) => !!(skilldata as Record<string, any>)[id];
 	const owned: string[] = [];
@@ -551,7 +561,7 @@ function convertHachimiDump(dump: any, file: string): CareerImport {
 	if (owned.length) uma.skills = owned;
 	if (uniqueLv) uma.uniqueLv = uniqueLv;
 	if (droppedIds.length) {
-		warnings.push(`${droppedIds.length} skill id(s) in the dump are not in the local skill table and were skipped: ${leftOutSkillNames(droppedIds).join(', ')}.`);
+		warnings.push(`${count(droppedIds.length, 'unknown skill')} left out: ${leftOutSkillNames(droppedIds).join(', ')}.`);
 	}
 
 	const { hints, sourced } = collectHints(rows, dump.skillTipsObserved, warnings);
@@ -562,25 +572,25 @@ function convertHachimiDump(dump: any, file: string): CareerImport {
 	const hintsTable = dump.skillHints;
 	if (hintsTable && isNum(hintsTable.count) && isNum(hintsTable.shown) && hintsTable.count > hintsTable.shown) {
 		const blind = [...offered, ...owned].filter((id) => !sourced.has(id));
-		const head = `The dump's hint table arrived truncated (${hintsTable.shown} of ${hintsTable.count} entries; the writer caps its list walks at 48)`;
+		const head = `The file's hint list is cut short (${hintsTable.shown} of ${hintsTable.count})`;
 		warnings.push(blind.length
-			? `${head}, and ${blind.length} skill(s) have no hint level from any source.`
-			: `${head}, but every skill the career carries reported its own discount, so no hint level was lost.`);
+			? `${head}, so ${count(blind.length, 'skill')} got no hint level.`
+			: `${head}, but no hint level was lost.`);
 	}
 
 	// ── SP budget ────────────────────────────────────────────────────────────
 	const budget = isNum(dump.skillPoint) ? Math.max(0, Math.round(dump.skillPoint)) : null;
-	if (budget == null) warnings.push('Skill points were not readable, so the SP budget was left as it was.');
+	if (budget == null) warnings.push('SP not readable, so the SP budget was kept.');
 
 	const parts = [displayName(String(c.cardId ?? ''), String(c.charaId ?? ''))];
-	if (uma.strategy) parts.push(`${uma.strategy} ${uma.strategyAptitude ?? ''}`.trim());
+	if (uma.strategy) parts.push(`${STRATEGY_LABELS[uma.strategy]} ${uma.strategyAptitude ?? ''}`.trim());
 	if (statsIn) parts.push(statLine(uma));
 	if (owned.length) parts.push(`${owned.length} skill${owned.length > 1 ? 's' : ''}`);
 	if (offered.length) parts.push(`${offered.length} offered`);
 	if (budget != null) parts.push(`${budget} SP`);
 	const hinted = hintNote(hints);
 	if (hinted) parts.push(hinted);
-	if (fastLearner) parts.push(`Fast Learner: skills cost ${FAST_LEARNER_PERCENT}% less`);
+	if (fastLearner) parts.push('Fast Learner');
 
 	return {
 		file, format: 'dump', uma, aptitudes: { grades }, hints, fastLearner, budget, owned, offered, blocked: [],
@@ -607,10 +617,10 @@ function convertUmadumpCareer(snap: any, file: string): CareerImport {
 		uma.outfitId = outfitId;
 		outfitKnown = !!outfitEntry(outfitId);
 		if (!outfitKnown) {
-			warnings.push(`Outfit ${outfitId} is not in the local uma data; the build was imported without a portrait.`);
+			warnings.push(`Unknown outfit (${outfitId}), so the uma has no portrait.`);
 		}
 	} else {
-		warnings.push('No card_id in the snapshot, so the outfit was left as it was.');
+		warnings.push('The file names no outfit, so the outfit was kept.');
 	}
 	if (isNum(c.rarity)) {
 		// umadump copies the limit-break count here, so 0..4 is 1 to 5 stars.
@@ -639,7 +649,7 @@ function convertUmadumpCareer(snap: any, file: string): CareerImport {
 	if (owned.length) uma.skills = owned;
 	if (uniqueLv) uma.uniqueLv = uniqueLv;
 	if (droppedIds.length) {
-		warnings.push(`${droppedIds.length} skill id(s) in the snapshot are not in the local skill table and were skipped: ${leftOutSkillNames(droppedIds).join(', ')}.`);
+		warnings.push(`${count(droppedIds.length, 'unknown skill')} left out: ${leftOutSkillNames(droppedIds).join(', ')}.`);
 	}
 
 	const blocked: string[] = [];
@@ -651,21 +661,21 @@ function convertUmadumpCareer(snap: any, file: string): CareerImport {
 	const hints = snapshotHints(tiers, warnings);
 	const offered = snapshotPool(tiers, outfitSkillsAt(String(c.card_id ?? ''), c.talent_level, warnings), owned);
 	warnings.push(offered.length
-		? 'The Optimizer pool comes from the hint tiers in this snapshot and the skill list this outfit brings, so a skill outside both stays out of it.'
-		: 'Nothing in this snapshot names a skill the Optimizer could offer, so the pool was left as it is.');
+		? 'The pool has the hinted skills and the outfit\'s own. Other skills stay out.'
+		: 'The file names no skill to buy, so the pool was kept.');
 
 	const budget = isNum(c.skill_point) ? Math.max(0, Math.round(c.skill_point)) : null;
-	if (budget == null) warnings.push('Skill points were not readable, so the SP budget was left as it was.');
+	if (budget == null) warnings.push('SP not readable, so the SP budget was kept.');
 
 	const parts = [displayName(String(c.card_id ?? ''))];
 	if (isNum(c.turn)) parts.push(`turn ${Math.round(c.turn)}`);
-	if (uma.strategy) parts.push(`${uma.strategy} ${uma.strategyAptitude ?? ''}`.trim());
+	if (uma.strategy) parts.push(`${STRATEGY_LABELS[uma.strategy]} ${uma.strategyAptitude ?? ''}`.trim());
 	if (statsIn) parts.push(statLine(uma));
 	if (owned.length) parts.push(`${owned.length} skill${owned.length > 1 ? 's' : ''}`);
 	if (budget != null) parts.push(`${budget} SP`);
 	const hinted = hintNote(hints);
 	if (hinted) parts.push(hinted);
-	if (fastLearner) parts.push(`Fast Learner: skills cost ${FAST_LEARNER_PERCENT}% less`);
+	if (fastLearner) parts.push('Fast Learner');
 
 	return {
 		file, format: 'snapshot', uma, aptitudes: { grades }, hints, fastLearner, budget, owned,
@@ -725,7 +735,7 @@ function outfitSkillsAt(cardId: string, talentLevel: unknown, warnings: string[]
 		return list.filter(([, need]) => need <= level).map(([id]) => id);
 	}
 	if (list.some(([, need]) => need > 0)) {
-		warnings.push('The snapshot does not give the uma’s awakening level, so the pool also has the outfit skills a higher awakening level unlocks.');
+		warnings.push('Awakening level unknown, so the pool has every skill the outfit can unlock.');
 	}
 	return list.map(([id]) => id);
 }
@@ -743,7 +753,7 @@ interface HintTier {
  */
 function parseTiers(tips: unknown, warnings: string[]): HintTier[] {
 	if (!Array.isArray(tips)) {
-		warnings.push('The snapshot has no skill_tips_array, so no hint levels were imported.');
+		warnings.push('The file has no hints, so no hint levels were imported.');
 		return [];
 	}
 	const tiers: HintTier[] = [];
@@ -753,7 +763,7 @@ function parseTiers(tips: unknown, warnings: string[]): HintTier[] {
 		tiers.push({ group: Math.round(t.group_id), rarity: Math.round(t.rarity), level: Math.round(t.level) });
 	}
 	if (unreadable) {
-		warnings.push(`${unreadable} hint tier(s) in the snapshot have no readable group, rarity or level and were skipped.`);
+		warnings.push(`${count(unreadable, 'unreadable hint')} skipped.`);
 	}
 	return tiers;
 }
@@ -778,10 +788,10 @@ function snapshotHints(tiers: HintTier[], warnings: string[]): Map<string, numbe
 		for (const id of ids) if (!neverSold.has(id)) hints.set(id, level);
 	}
 	if (unknownTiers) {
-		warnings.push(`${unknownTiers} hint tier(s) in the snapshot match no skill in the local skill table.`);
+		warnings.push(`${count(unknownTiers, 'hint')} skipped: no known skill matches.`);
 	}
 	if (clamped) {
-		warnings.push(`${clamped} hint tier(s) report a level past the top of the ladder and were taken as level 5.`);
+		warnings.push(`${count(clamped, 'hint')} above the top level set to 5.`);
 	}
 	return hints;
 }
@@ -837,9 +847,9 @@ export function pickCareerDump(onError?: (message: string) => void): Promise<Car
 				const parsed = JSON.parse(await file.text());
 				imp = convertCareerDump(parsed, file.name);
 				if (!imp && isUmadumpManifest(parsed)) {
-					why = `${file.name} is the manifest of a umadump career archive. Pick one of its turns/turn_*.json files instead.`;
+					why = `${file.name} is only the career's index. Pick a file in its turns folder.`;
 				} else if (!imp) {
-					why = `${file.name} is not a career file. Pick one of the turns/turn_*.json files that umadump saves.`;
+					why = `${file.name} is not a career file. Pick one from umadump's turns folder.`;
 				}
 			} catch (e) {
 				why = `${file.name} could not be read: ${e instanceof Error ? e.message : String(e)}`;

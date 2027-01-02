@@ -419,7 +419,7 @@ export async function runGlobalsimSkillChart(input: GlobalsimSkillChartInput): P
 	// a round 2 with no survivors races no baseline it never pairs.
 	const baseBuild = buildGlobalsimChartJobs(input, BASE_KEY, input.uma, seeds1);
 	buildErrors.push(...baseBuild.errors);
-	if (!baseBuild.jobs.length) throw new Error(`GlobalSim chart baseline setup failed: ${buildErrors.join('; ') || 'no seeds'}`);
+	if (!baseBuild.jobs.length) throw new Error(`The skill chart can't race this uma: ${buildErrors.join('; ') || 'no races'}`);
 
 	// Per-skill variants (classic swap semantics) — one preparation each (×gate).
 	const variants = input.skills
@@ -481,7 +481,7 @@ export async function runGlobalsimSkillChart(input: GlobalsimSkillChartInput): P
 			r1Jobs.push(...built.jobs);
 			round1Variants.push(v);
 		}
-		if (!r1Jobs.length) throw new Error(`GlobalSim chart produced no variant jobs: ${buildErrors.join('; ') || 'no candidates'}`);
+		if (!r1Jobs.length) throw new Error(`No skill can be tested: ${buildErrors.join('; ') || 'none to test'}`);
 
 		// Baseline jobs first: pairing buffers tolerate any order, but leading
 		// with the shared preparation warms gate groups before the fan-out.
@@ -516,7 +516,7 @@ export async function runGlobalsimSkillChart(input: GlobalsimSkillChartInput): P
 
 	if (collector.totalPairs() === 0) {
 		const detail = jobErrors.slice(0, 3).map(e => `${e.jobId}: ${e.error}`).join(' | ');
-		throw new Error(`GlobalSim skill chart produced no results (${detail || buildErrors.join('; ') || 'no pairs'})`);
+		throw new Error(`No results: every race failed (${detail || buildErrors.join('; ') || 'none finished'}).`);
 	}
 	if (buildErrors.length) console.warn('[GlobalSim] chart skill(s) dropped:', buildErrors);
 	if (jobErrors.length) console.warn('[GlobalSim] chart chunk errors:', jobErrors);

@@ -83,14 +83,6 @@ export function showUndoNotice(options: UndoNoticeOptions): void {
 	setActive({ ...options, key: ++seq });
 }
 
-export function closeUndoNotice(): void {
-	const current = active;
-	if (!current) return;
-	endNotice(current);
-	runClose(current);
-	restoreSuspended();
-}
-
 interface UndoNoticeProps {
 	notice: ActiveNotice;
 	onDone: (action: boolean) => void;

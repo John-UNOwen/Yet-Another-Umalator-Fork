@@ -4,7 +4,8 @@ import { DecodedUma } from './roster-decoder';
 import { getCharInfo, decodedUmaToUmaState, aptToLetter, RosterCourse } from './roster-mapping';
 import { calcTotalSP } from './roster-sp';
 import { getSkillIcon } from '../skills';
-import { STRATEGY_LABELS } from '../uma-panel';
+import { STRATEGY_LABELS } from '../strategy-labels';
+import { BASE_PATH } from '../../../components/base-path';
 import { leftOutSkillNames } from '../left-out';
 import { LeftOutSkills } from '../components/LeftOutSkills';
 import notInGameData from '../../not-in-game.json';
@@ -27,9 +28,9 @@ function rankForStat(x: number): number {
 	return Math.floor(x / 50);
 }
 
-export function statRankStr(v: number): string {
-	return String(100 + rankForStat(v)).slice(1);
-}
+/** The stat's rank icon, whose file name ends in a two-digit number. */
+const statRankIcon = (v: number): string =>
+	`${BASE_PATH}/icons/statusrank/ui_statusrank_${String(100 + rankForStat(v)).slice(1)}.png`;
 
 const STATS: ReadonlyArray<{ label: string; key: 'speed' | 'stamina' | 'power' | 'guts' | 'wisdom' }> = [
 	{ label: 'SPD', key: 'speed' }, { label: 'STA', key: 'stamina' }, { label: 'POW', key: 'power' },
@@ -76,7 +77,7 @@ export function RosterUmaCard({ uma, course, showUma2, onLoadUma1, onLoadUma2, o
 					<div class="rosterStat" key={s.key}>
 						<span class="rosterStatLabel">{s.label}</span>
 						<span class="rosterStatValue">{uma[s.key]}</span>
-						<span class="rosterStatRank">{statRankStr(uma[s.key])}</span>
+						<img class="rosterStatRank" src={statRankIcon(uma[s.key])} alt="" loading="lazy" />
 					</div>
 				))}
 			</div>
@@ -112,7 +113,7 @@ export function RosterUmaCard({ uma, course, showUma2, onLoadUma1, onLoadUma2, o
 			<div class="rosterCardMeta">
 				<span title="Total SP spent (uniques excluded)">{sp} SP</span>
 				<span>{uma.skills.length} skills</span>
-				{uma.talent_level != null && <span>Talent {uma.talent_level}</span>}
+				{uma.talent_level != null && <span>Awakening {uma.talent_level}</span>}
 				{uma.create_time && (
 					<span title={`Trained ${uma.create_time}`}>{uma.create_time.slice(0, 10)}</span>
 				)}
@@ -122,14 +123,14 @@ export function RosterUmaCard({ uma, course, showUma2, onLoadUma1, onLoadUma2, o
 				)}
 			</div>
 
-			<div class="rosterCardLoadInfo" title="Aptitudes are selected for the currently-selected course">
+			<div class="rosterCardLoadInfo" title="Aptitudes for the selected course">
 				Loads as {STRATEGY_LABELS[mapped.strategy] ?? mapped.strategy} · {mapped.surfaceAptitude}/{mapped.distanceAptitude}/{mapped.strategyAptitude}
 			</div>
 
 			<div class="rosterCardActions">
 				<button type="button" class="v2-trainee-load-btn uma1" onClick={() => onLoadUma1(uma)}>{pickLabel ?? 'Load Uma 1'}</button>
 				{showUma2 && !pickLabel && <button type="button" class="v2-trainee-load-btn uma2" onClick={() => onLoadUma2(uma)}>Load Uma 2</button>}
-				{!pickLabel && <button type="button" class="v2-trainee-load-btn v2-trainee-move-btn" onClick={() => onPromote(uma)} title="Copy into the Saved tab">Save</button>}
+				{!pickLabel && <button type="button" class="v2-trainee-load-btn v2-trainee-move-btn" onClick={() => onPromote(uma)} title="Copy to Saved builds">Save</button>}
 			</div>
 		</div>
 	);

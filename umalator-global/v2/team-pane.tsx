@@ -8,9 +8,12 @@
  */
 
 import { h, Fragment } from 'preact';
+import { createPortal } from 'preact/compat';
 import { useState } from 'preact/hooks';
 import { ChevronDown, ChevronRight, Copy, Pencil, Plus, Trash2, Users } from 'lucide-react';
-import { Button, CustomSelect, HelpTip, NumberInput, Tooltip } from './components';
+import { Button, CustomSelect, HelpTip, Modal, NumberInput, Tooltip } from './components';
+import { themePortalRoot } from './components/portal-root';
+import type { UmaState } from './uma-state';
 import type { MobPreset } from './engines/globalsim/mobs';
 import {
 	MAX_RUNNERS_PER_TEAM, MAX_TEAMS_PER_RACE, MIN_RUNNERS_PER_TEAM, MIN_TEAMS_PER_RACE,
@@ -19,7 +22,8 @@ import {
 } from './engines/globalsim/league';
 import type { LeagueResults } from './engines/globalsim/league-run';
 import type { LeagueTeam } from './league-teams';
-import type { TeamPreset } from './team-presets';
+import { planTeamsFromField, type FieldTeamPlan } from './league-teams';
+import { mobRunnerToUma, type TeamPreset } from './team-presets';
 import { RunnerDetails, RunnerRow, runnerPortrait, type RunnerView } from './compare-details';
 import { runnerAvgPlace } from './engines/globalsim/field-stats';
 import { umaDisplayName } from './trainee-card-preview';
@@ -32,6 +36,10 @@ export interface TeamPaneProps {
 	racesPerLineup: number;
 	ticked: Set<string>;
 	results: LeagueResults | null;
+	/** Latest partial result for progress counts. */
+	live?: LeagueResults | null;
+	/** Previous run's results while a new run runs. */
+	previous?: boolean;
 	/** The teams as the run started, in results index order. */
 	roster: LeagueTeam[] | null;
 	/** Win rate change by current team id, when the run compares to one. */
@@ -63,14 +71,33 @@ function tickProblem(team: LeagueTeam, tickedCount: number, format: TeamFormat, 
 	return tickLimitProblem(tickedCount + 1, format, racesPerLineup);
 }
 
+function planRunnerName(r: { runnerIndex: number; uma: UmaState }): string {
+	const name = umaDisplayName(r.uma.outfitId, '');
+	return name ? `Runner ${r.runnerIndex + 1} (${name})` : `Runner ${r.runnerIndex + 1}`;
+}
+
 export function TeamPane(props: TeamPaneProps) {
 	const {
-		teams, format, formatNotice, racesPerLineup, ticked, results, roster, changes, running, dirty, saveError,
+		teams, format, formatNotice, racesPerLineup, ticked, results, live, previous, roster, changes, running, dirty, saveError,
 		courseLabel, fields, builtins, onFormatChange, onRacesChange, onTickToggle, onNewTeam,
 		onDuplicateTeam, onDeleteTeam, onPadTeam, onAddFromField, onEditTeam,
 	} = props;
 	const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
 	const [openRunner, setOpenRunner] = useState<RunnerView | null>(null);
+	const [preview, setPreview] = useState<{ value: string; name: string; plan: FieldTeamPlan } | null>(null);
+
+	const fieldSource = (value: string): { name: string; runners: UmaState[] } | null => {
+		if (value.startsWith('builtin:')) {
+			const key = value.slice('builtin:'.length);
+			const p = Object.prototype.hasOwnProperty.call(builtins, key) ? builtins[key] : null;
+			return p ? { name: p.name, runners: p.runners.map(mobRunnerToUma) } : null;
+		}
+		if (value.startsWith('team:')) {
+			const f = fields.find((x) => `team:${x.id}` === value);
+			return f ? { name: f.name, runners: f.runners } : null;
+		}
+		return null;
+	};
 
 	const chosen = teams.filter((t) => ticked.has(t.id));
 	const lineups = lineupCount(chosen.length, format.teamsPerRace);
@@ -78,13 +105,27 @@ export function TeamPane(props: TeamPaneProps) {
 	const issue = runProblem(chosen.length, format, racesPerLineup);
 	const fieldOptions = [
 		{ value: '', label: 'Add from field' },
-		...Object.entries(builtins).map(([value, p]) => ({ value: `builtin:${value}`, label: `${p.name} (built-in)` })),
-		...fields.map((f) => ({ value: `team:${f.id}`, label: f.name })),
+		...Object.entries(builtins).map(([value, p]) => {
+			const problem = planTeamsFromField(p.runners.map(mobRunnerToUma), format.runnersPerTeam).problem;
+			return {
+				value: `builtin:${value}`,
+				label: problem ? `${p.name} (built-in): ${problem}` : `${p.name} (built-in)`,
+				disabled: !!problem,
+			};
+		}),
+		...fields.map((f) => {
+			const problem = planTeamsFromField(f.runners, format.runnersPerTeam).problem;
+			return {
+				value: `team:${f.id}`,
+				label: problem ? `${f.name}: ${problem}` : f.name,
+				disabled: !!problem,
+			};
+		}),
 	];
 	const resultTeams = roster ?? teams;
 	const maxRacers = MAX_TEAMS_PER_RACE;
 	const racers = format.teamsPerRace * format.runnersPerTeam;
-	const summary = `${format.teamsPerRace} teams of ${format.runnersPerTeam}, ${racers} racers. ${chosen.length} ticked, ${lineups.toLocaleString('en-US')} lineup${lineups === 1 ? '' : 's'}, ${races.toLocaleString('en-US')} races.`;
+	const summary = `${format.teamsPerRace} teams of ${format.runnersPerTeam}, ${racers} umas per race. ${chosen.length} ticked, ${lineups.toLocaleString('en-US')} lineup${lineups === 1 ? '' : 's'}, ${races.toLocaleString('en-US')} races.`;
 	const chance = results ? 1 / results.teamsPerRace : 1 / format.teamsPerRace;
 	const stoppedEarly = !!results && !running && results.countedRaces < results.plannedRaces;
 
@@ -123,9 +164,9 @@ export function TeamPane(props: TeamPaneProps) {
 					<span class="v2-opt-muted">{courseLabel}</span>
 					<HelpTip ariaLabel="About team races">
 						<h4>Team race</h4>
-						<p>Every race runs {format.teamsPerRace} teams of {format.runnersPerTeam} umas, {racers} racers in all. Changing one field lowers another when the total would pass {maxRacers} racers.</p>
+						<p>Each race has {format.teamsPerRace} teams of {format.runnersPerTeam}. At most {maxRacers} umas race, so raising one number can lower the other.</p>
 						<p>Saved teams keep every uma. Umas past the first {format.runnersPerTeam} sit out.</p>
-						<p>Each lineup races its teams {racesPerLineup} times. Every group of {format.teamsPerRace} ticked teams is a lineup.</p>
+						<p>Every group of {format.teamsPerRace} ticked teams is a lineup. Each lineup runs {racesPerLineup} races.</p>
 					</HelpTip>
 				</header>
 				<div class="v2-opt-fields">
@@ -174,17 +215,25 @@ export function TeamPane(props: TeamPaneProps) {
 					</Button>
 					<CustomSelect
 						value=""
-						onChange={(v) => { if (typeof v === 'string' && v) onAddFromField(v); }}
+						onChange={(v) => {
+							if (typeof v !== 'string' || !v) return;
+							const source = fieldSource(v);
+							if (!source) return;
+							const plan = planTeamsFromField(source.runners, format.runnersPerTeam);
+							if (plan.problem) return;
+							setPreview({ value: v, name: source.name, plan });
+						}}
 						options={fieldOptions}
 						disabled={running}
 						className="v2-team-select v2-league-field-select"
+						ariaLabel="Add from field"
 					/>
 				</div>
 				{saveError && <div class="v2-team-error" role="alert">{saveError}</div>}
 				{teams.length === 0 ? (
 					<div class="v2-results-placeholder">
 						<Users size={36} />
-						<span>No teams yet. Make one, or add the rivals of a field.</span>
+						<span>No teams yet. Make one or add some from a field.</span>
 					</div>
 				) : (
 					<div class="v2-league-teams">
@@ -243,7 +292,7 @@ export function TeamPane(props: TeamPaneProps) {
 										<Button variant="secondary" size="sm" icon={<Copy size={12} />} disabled={running} onClick={() => onDuplicateTeam(team)}>
 											Duplicate
 										</Button>
-										<Button variant="danger" size="sm" icon={<Trash2 size={12} />} disabled={running} onClick={() => onDeleteTeam(team)}>
+										<Button variant="secondary" className="v2-team-delete-btn" size="sm" icon={<Trash2 size={12} />} disabled={running} onClick={() => onDeleteTeam(team)}>
 											Delete
 										</Button>
 									</div>
@@ -270,14 +319,14 @@ export function TeamPane(props: TeamPaneProps) {
 				)}
 			</section>
 
-			<section class="v2-opt-card">
+			<section class="v2-opt-card v2-team-results">
 				<header class="v2-opt-card-header">
 					<h2>Results</h2>
 					<span class="v2-opt-muted">Chance 1 in {results?.teamsPerRace ?? format.teamsPerRace} ({pct(chance)})</span>
 					{results && <HelpTip ariaLabel="About team results">
 						<h4>Team results</h4>
-						<p>Each team's win rate is its share of races won. The 95% range is a Wilson interval.</p>
-						<p>Runner numbers add up over every lineup the team raced. Open a team to see its umas.</p>
+						<p>Win rate is the share of races won. The true rate is likely inside the 95% range.</p>
+						<p>Open a team to see its umas. Their numbers cover every lineup the team raced.</p>
 					</HelpTip>}
 				</header>
 				{running && (
@@ -285,25 +334,30 @@ export function TeamPane(props: TeamPaneProps) {
 						<div class="v2-opt-progress-head">
 							<strong>Racing</strong>
 							<span class="v2-opt-muted">
-								{results ? `${results.countedRaces.toLocaleString('en-US')} of ${results.plannedRaces.toLocaleString('en-US')} races` : 'Starting...'}
+								{live ? `${live.countedRaces.toLocaleString('en-US')} of ${live.plannedRaces.toLocaleString('en-US')} races` : 'Starting...'}
 							</span>
 						</div>
 						<div
-							class={`v2-opt-progressbar${results ? '' : ' indeterminate'}`}
+							class={`v2-opt-progressbar${live ? '' : ' indeterminate'}`}
 							role="progressbar"
 							aria-valuemin={0}
 							aria-valuemax={100}
-							aria-valuenow={results ? Math.round((results.countedRaces / Math.max(1, results.plannedRaces)) * 100) : undefined}
+							aria-valuenow={live ? Math.round((live.countedRaces / Math.max(1, live.plannedRaces)) * 100) : undefined}
 						>
-							<span style={{ width: results ? `${(results.countedRaces / Math.max(1, results.plannedRaces)) * 100}%` : '100%' }} />
+							<span style={{ width: live ? `${(live.countedRaces / Math.max(1, live.plannedRaces)) * 100}%` : '100%' }} />
 						</div>
 					</>
 				)}
 				{results ? (
 					<>
+						{previous && running && (
+							<div class="v2-opt-notice" role="status">
+								Results from the previous run.
+							</div>
+						)}
 						{dirty && !running && (
 							<div class="v2-opt-notice warn" role="status">
-								The teams, format, course or conditions changed since this run, so these results are for the old setup. Press RUN to update them.
+								Setup changed since this run. Press RUN to update.
 							</div>
 						)}
 						{stoppedEarly && (
@@ -313,7 +367,7 @@ export function TeamPane(props: TeamPaneProps) {
 						)}
 						{results.droppedSkills > 0 && (
 							<div class="v2-opt-notice">
-								{results.droppedSkills} skill{results.droppedSkills === 1 ? '' : 's'} on these teams are not in the engine, so they raced without them.
+								{results.droppedSkills} skill{results.droppedSkills === 1 ? '' : 's'} can't be simulated yet, so the teams raced without {results.droppedSkills === 1 ? 'it' : 'them'}.
 							</div>
 						)}
 						<div class="v2-league-table-wrap">
@@ -324,8 +378,8 @@ export function TeamPane(props: TeamPaneProps) {
 										<th class="name">Team</th>
 										<th>Win rate</th>
 										<th>95% range</th>
-										<th>Best place</th>
-										<th>Avg place</th>
+										<th title="Average place of the team's best uma">Avg best place</th>
+										<th title="Average place of all its umas">Avg place</th>
 										<th>Races</th>
 									</tr>
 								</thead>
@@ -437,7 +491,7 @@ export function TeamPane(props: TeamPaneProps) {
 									</table>
 								</div>
 								<div class="v2-opt-muted">
-									How often the row team's best runner finished ahead of the column team's.
+									How often the row team's best uma beat the column team's.
 								</div>
 							</>
 						)}
@@ -450,6 +504,55 @@ export function TeamPane(props: TeamPaneProps) {
 				)}
 			</section>
 			<RunnerDetails runner={openRunner} onClose={() => setOpenRunner(null)} />
+			{preview && createPortal(
+				<Modal
+					isOpen
+					onClose={() => setPreview(null)}
+					title={`Add teams from "${preview.name}"`}
+					size="sm"
+					footer={
+						<div class="v2-modal-actions">
+							<Button variant="ghost" onClick={() => setPreview(null)}>Cancel</Button>
+							<Button
+								variant="primary"
+								onClick={() => {
+									const value = preview.value;
+									setPreview(null);
+									onAddFromField(value);
+								}}
+							>
+								Add {preview.plan.teams.length} team{preview.plan.teams.length === 1 ? '' : 's'}
+							</Button>
+						</div>
+					}
+				>
+					<div class="v2-team-plan">
+						<div class="v2-team-plan-list">
+							{preview.plan.teams.map((team, ti) => (
+								<div class="v2-team-plan-team" key={ti}>
+									<strong>Team {ti + 1}</strong>
+									<ul class="v2-team-plan-runners">
+										{team.runners.map((r) => (
+											<li key={r.runnerIndex}>{planRunnerName(r)}</li>
+										))}
+									</ul>
+								</div>
+							))}
+						</div>
+						{preview.plan.leftOut.length > 0 && (
+							<div class="v2-team-plan-left">
+								<strong>Left out ({preview.plan.leftOut.length})</strong>
+								<ul class="v2-team-plan-runners">
+									{preview.plan.leftOut.map((r) => (
+										<li key={r.runnerIndex}>{planRunnerName(r)}</li>
+									))}
+								</ul>
+							</div>
+						)}
+					</div>
+				</Modal>,
+				themePortalRoot(),
+			)}
 		</div>
 	);
 }

@@ -5,9 +5,6 @@
 # CC_BASE_PATH is filled from the repo name, so the Pages project works under
 # any repo name (and a root-level/custom-domain deploy just sets CC_BASE_PATH='').
 # Pages ignores _redirects/Functions, so no Cloudflare-era routing here.
-#
-# Cloudflare-dependent features build inert: empty OCR_PROXY_URL (OCR falls
-# back to a user-supplied Gemini key) and empty TURNSTILE_SITEKEY.
 name: Deploy site to GitHub Pages
 
 on:

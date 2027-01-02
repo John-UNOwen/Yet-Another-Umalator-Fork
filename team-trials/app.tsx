@@ -406,7 +406,6 @@ function Slot({ slot, onEmpty, onStrategyChange, onRemove }: SlotProps) {
 		<Dropdown
 			items={menuItems}
 			align="left"
-			portal
 			className="tt-slot-dropdown"
 			trigger={
 				<Tooltip content={tooltipContent}>

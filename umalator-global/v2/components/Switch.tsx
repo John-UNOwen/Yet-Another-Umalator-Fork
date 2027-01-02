@@ -18,6 +18,7 @@ interface SwitchProps {
 	name?: string;
 	id?: string;
 	className?: string;
+	title?: string;
 	'aria-label'?: string;
 }
 
@@ -30,12 +31,13 @@ export function Switch({
 	name,
 	id,
 	className = '',
+	title,
 	'aria-label': ariaLabel,
 }: SwitchProps) {
 	const labelNode = label && <span class="v2-switch-label">{label}</span>;
 
 	return (
-		<label class={`v2-switch ${disabled ? 'disabled' : ''} ${className}`}>
+		<label class={`v2-switch ${disabled ? 'disabled' : ''} ${className}`} title={title}>
 			{labelPosition === 'left' && labelNode}
 			<input
 				id={id}

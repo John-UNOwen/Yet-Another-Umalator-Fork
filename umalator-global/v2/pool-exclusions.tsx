@@ -19,12 +19,14 @@ export interface PoolExclusionListProps {
 	focusOn: boolean;
 	onFocusChange: (on: boolean) => void;
 	disabled?: boolean;
+	/** The closed list's one line, for the number of skills left out. */
+	summary: (leftOut: number) => string;
 	/** Extra line under the switch, e.g. when changes apply. */
 	note?: string;
 }
 
 export function PoolExclusionList(props: PoolExclusionListProps) {
-	const { excluded, included, onToggle, focusOn, onFocusChange, disabled, note } = props;
+	const { excluded, included, onToggle, focusOn, onFocusChange, disabled, summary, note } = props;
 	// The body is only rendered while the dropdown is open. A closed <details> still
 	// holds its text, and the browser's find-in-page (Ctrl+F) matches it and pops the
 	// dropdown open, so a search for a skill in the chart landed here instead.
@@ -36,14 +38,14 @@ export function PoolExclusionList(props: PoolExclusionListProps) {
 		<details class="v2-pool-exclusions" style={{ fontSize: 12 }} open={open}
 			onToggle={(ev) => setOpen((ev.currentTarget as HTMLDetailsElement).open)}>
 			<summary style={{ cursor: 'pointer', opacity: 0.8 }}>
-				{leftOut} skill{leftOut === 1 ? '' : 's'} left the pool
+				{leftOut ? summary(leftOut) : 'No skills left out'}
 				{back > 0 ? ` · ${back} put back` : ''}
 			</summary>
 			{open && <>
 			<label style={{ display: 'flex', gap: 6, alignItems: 'center', margin: '4px 0', cursor: 'pointer' }}
-				title="Leave out skills that can't activate in this race. Off simulates them too.">
+				title="Off tests them too">
 				<input type="checkbox" checked={focusOn} disabled={disabled} onChange={() => onFocusChange(!focusOn)} />
-				<span>Leave out skills that cannot fire here</span>
+				<span>Leave out skills that can't activate here</span>
 			</label>
 			{note && <div style={{ opacity: 0.7, marginBottom: 4 }}>{note}</div>}
 			<div style={{ maxHeight: 200, overflowY: 'auto', border: '1px solid rgba(128,128,128,0.3)', borderRadius: 6, padding: 4 }}>
@@ -51,12 +53,11 @@ export function PoolExclusionList(props: PoolExclusionListProps) {
 					const engine = e.kind === 'engine';
 					return (
 						<label key={e.id} class="v2-pool-exclusion" style={{ display: 'flex', gap: 6, alignItems: 'center', padding: '2px 4px', cursor: engine ? 'default' : 'pointer', opacity: engine ? 0.6 : 1 }}
-							title={engine ? 'The engine can\'t simulate this skill' : 'Include anyway'}>
+							title={engine ? 'This skill can\'t be simulated yet' : 'Include anyway'}>
 							<input type="checkbox" checked={!engine && (!focusOn || included.has(e.id))}
 								disabled={disabled || engine || !focusOn} onChange={() => onToggle(e.id)} />
 							<span style={{ flex: '0 1 auto' }}>{skillName(e.id)}</span>
 							<span style={{ flex: 1, opacity: 0.7 }}>{e.reason}</span>
-							<span style={{ opacity: 0.5 }}>{e.id}</span>
 						</label>
 					);
 				})}

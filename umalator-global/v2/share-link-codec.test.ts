@@ -90,8 +90,12 @@ const REAL_SIZED = state({
 	},
 });
 
-/** The loaded state of a link: what the sender had, plus empty parts for what the link left out. */
-const loaded = (s: any) => ({ skillHints: {}, field: {}, ...json(s) });
+/** The loaded state of a link: what the sender had, plus empty parts for what the link left out. `paired` always loads as true. */
+const loaded = (s: any) => {
+	const out = { skillHints: {}, field: {}, ...json(s) };
+	if ('paired' in out.field) out.field.paired = true;
+	return out;
+};
 
 const OLD_LINKS: [string, unknown, string][] = [
 	['gzip, everything', FULL, 'H4sIAAAAAAAACu2Wy24TMRSGX6X616fI9mQS4l1VIUCqANElysJknGA1Yw%2B%2BENJoXgHxAEjsWCHxEH0adjwC8iTpJUpRRUECKZuRx%2Bfm8%2F0%2Bo1li7JIP%2BmkFyVmfc8LUu2QrSEGYaxXfaA9ZEIJWwVnIkhBNrSEZIai6mekAyUXRI6RaccglXIoTE3NKcMY44yCEqPyxSzZ2GZI1b5M%2BeQfZI4RG61y%2BJ4rOrzZW5dMwRmjcPNfnIr9MUwyQ%2Fbycm1C5emMI0auopwtInGp75hIIlQlR2bE%2BaqKJqdLZls%2BR%2FETd2D3CVYKt7dq5FYhwZmazAPkKgrGSC1DujPHc2ZAx0bUoGCuK9YJxccgxIkycH%2BvqNMe%2FcMFE42zIjNbOErmD6zESD0v2oERL8C5E7V%2BqaOwUkpeiYISJCvFEK28zl%2BiTbjvwYgv8TeTFdeT8Cnm5onc%2F5M%2BdNVO9G%2Fnjncgf7UZ%2BfIn8cJt5ZnU7zbZduz8xNm7wMi66u7YhzS%2BlkkWbC3U1XRNNbc61B2Fi9KzK0aGj0xPD3rA%2FEMOS0Cjj895EzYImzNTCpQiJqFUNwlTFnEyl6EBovA56Y5Xq9ZiL4v3iHLRyl0tYlScIF5%2FsxbeD71%2B%2BHvz4%2FPEDCD5Zq31uemuK8hzdTdI%2B4%2FeX9Nmtgv7mDLEdem4u%2Fa%2BF3YPYBeJuCAZ%2FYrz%2F8hd1L%2F5%2BCvYg9iD%2BWRCDweC%2FADFa%2FV7kOEacOAli3VOM2rb9CVNP5UTpCwAA'],
@@ -137,6 +141,19 @@ test('compact links keep their exact text and load', async (t) => {
 	for (const [name, sent, link] of NEW_LINKS) {
 		t.equal(await serializeStateToHash(sent as any), link, `${name}: text`);
 		t.deepEqual(json(await deserializeStateFromHash(link)), loaded(sent), `${name}: state`);
+	}
+	t.end();
+});
+
+test('links with paired off load as paired, and re-share as paired', async (t) => {
+	const off = [...OLD_LINKS, ...NEW_LINKS, ...TEAM_LINKS].filter(([, sent]) => (sent as any).field?.paired === false);
+	t.ok(off.some(([, , link]) => link.startsWith('H4sI')) && off.some(([, , link]) => link.startsWith('~'))
+		&& off.some(([, , link]) => link.startsWith('u1')) && off.some(([, , link]) => link.startsWith('u2')), 'every format is covered');
+	for (const [name, , link] of off) {
+		const back = (await deserializeStateFromHash(link))!;
+		t.equal(back.field!.paired, true, `${name}: loads as paired`);
+		const again = await serializeStateToHash(back);
+		t.equal((decodeShareText(again) as any).field.paired, true, `${name}: the new link says paired`);
 	}
 	t.end();
 });

@@ -14,7 +14,7 @@ A personal fork of [TheCing/uma-tools](https://github.com/TheCing/uma-tools) (Mo
 
 The Pages deployment serves the v2 Global simulator at the site root. The repository's other tools (event tracker, skill visualizers, mechanics explorer, team trials, release timeline) are present in the source tree but not deployed here. The JP simulator and HP calculator were removed. The upstream project hosts its own set of tools at [umalator.app](https://umalator.app/).
 
-GitHub Pages has no server components, so two upstream features change. Screenshot OCR import needs your own Gemini API key (the shared proxy does not exist here), and the feedback form is hidden. Everything else runs client-side.
+GitHub Pages has no server components, so the feedback form is hidden. Everything else runs client-side, screenshot import included.
 
 ## What runs where
 
@@ -22,8 +22,8 @@ There is one engine and no engine selector: GlobalSim runs every mode. The class
 
 GlobalSim mode changes what Compare and the skill chart measure:
 
-- Every simulated race is a full field: by default nine runners, the tested uma plus eight mobs from a fixed preset (`umalator-global/v2/engines/globalsim/mob-presets.json`). A custom field holds 2 to 18. Compare races both builds over paired seeds and reports the full-field finish difference, win rate, ties, HP-out and rushing rates, and min/max/mean/median snapshots with representative replays.
-- The skill chart reports, per skill, the mean margin with a 95% CI against the baseline build, how often the skill fired, the mean margin in the races where it fired, and `Wins gained`: the share of races lost without the skill and won (1st place) with it.
+- Every simulated race is a full field: by default nine runners, the tested uma plus eight mobs from a fixed preset (`umalator-global/v2/engines/globalsim/mob-presets.json`). A custom field holds 2 to 18. Compare races both builds over paired seeds with paired random streams and reports the full-field finish difference, win rate, ties, HP-out and rushing rates, and min/max/mean/median snapshots with representative replays.
+- The skill chart reports, per skill, the mean margin with a 95% CI against the baseline build, how often the skill activated, the mean margin in the races where it activated, and `Win rate change`: wins gained minus wins lost, as a share of races.
 - Race outcomes come from the engine's own frame data, so position, speed and HP curves in the track overlay are real full-field traces.
 - Skills are gated to the engine's skill table: 751 entries (730 validated against engine v70 plus 21 supplemented, see `globalsim/skills-supplement.json`). Uncovered skills, outfits and awakenings are hidden in GlobalSim mode, and the settings panel shows how many of your skills are not yet covered.
 - The Simulation threads setting sizes the worker pool (1-32, or auto). Auto uses one fewer core than your machine reports, capped at 32.

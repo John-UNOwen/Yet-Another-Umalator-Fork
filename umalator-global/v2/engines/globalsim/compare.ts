@@ -140,8 +140,8 @@ export interface GlobalsimCompareInput {
 	skillData?: Record<string, unknown>;
 	/**
 	 * Paired random streams (engine pairedRandomStreams — see AdapterConfig.paired).
-	 * Default FALSE: Compare stays in retail/official-parity mode; the UI
-	 * toggle opts into paired draws for lower-noise deltas.
+	 * Default FALSE (retail/official parity). The app's Compare always passes
+	 * true. Team mode passes false.
 	 */
 	paired?: boolean;
 	/**
@@ -778,7 +778,7 @@ export async function runGlobalsimCompare(input: GlobalsimCompareInput): Promise
 	}
 	if (agg.n === 0) {
 		const detail = jobErrors.slice(0, 3).map(e => `${e.jobId}: ${e.error}`).join(' | ');
-		throw new Error(`GlobalSim sampling produced no results (${agg.seedErrors} seed errors${detail ? `; ${detail}` : ''})`);
+		throw new Error(`No results: every race failed${detail ? ` (${detail})` : ''}.`);
 	}
 	paint(jobErrors, { min: null, max: null, mean: null, median: null }, Date.now() - startedAt);
 

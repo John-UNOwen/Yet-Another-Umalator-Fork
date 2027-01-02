@@ -29,3 +29,15 @@ export function leftOutLabel(names: readonly string[]): string {
 export function leftOutSentence(names: readonly string[]): string {
 	return names.length ? `${leftOutLabel(names)}: ${names.join(', ')}` : '';
 }
+
+/** Names left out from the horses a race import races, including our uma in 3 teams. */
+export function raceTeamLeftOutNames<T extends { unknownSkillNames: readonly string[] }>(
+	me: T | null,
+	field: readonly T[],
+	loadMe: boolean,
+	teamsOn: boolean,
+): string[] {
+	const used = [...field];
+	if ((loadMe || teamsOn) && me && !used.includes(me)) used.push(me);
+	return [...new Set(used.flatMap((h) => h.unknownSkillNames))];
+}

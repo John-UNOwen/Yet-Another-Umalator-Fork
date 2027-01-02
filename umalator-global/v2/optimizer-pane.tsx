@@ -41,15 +41,18 @@ import type { WorkerFactory } from './engines/globalsim/pool';
 import { resolveThreadCount } from './engines/globalsim/pool';
 import { loadGlobalsimCourseIds } from './engines/globalsim/courses';
 import { applyExclusions, calculateSkillCost, FAST_LEARNER_PERCENT, hintDiscountPercent, hintLinkedIds, MAX_HINT_LEVEL, type PoolExclusion } from './skill-chart-utils';
+import { filterOptimizerPool } from './optimizer-pool';
+import { revealOnce } from './run-view';
 import { PoolExclusionList } from './pool-exclusions';
+import { UmaBrief } from './uma-brief';
 import { STRATEGY_LABELS } from './uma-panel';
-import { applyCareerCourse, pickCareerDump, type CareerImport } from './career-import';
+import { applyCareerCourse, careerSummaryText, pickCareerDump, type CareerImport } from './career-import';
 import {
 	activeCareer, budgetEdit, budgetFor, loadOptimizerRecord, NO_ADVANCED, saveOptimizerRecord,
 	storedCareerFromImport, type AdvancedSettings, type RunSnapshot, type StoredCareer, type StoredSettings,
 } from './optimizer-store';
 import { convertUmaStateForWorker } from './simulation-utils';
-import { stripForcedSkillPositions } from './run-setup';
+import { mobPresetKey, stripForcedSkillPositions } from './run-setup';
 import {
 	Badge, Button, Checkbox, CustomSelect, Dice5, HelpTip, Input, NumberInput, RotateCcw, Search, SegmentedControl, Switch, Trash2, Upload,
 } from './components';
@@ -104,6 +107,8 @@ export interface OptimizerPaneProps {
 	 *  filter (skill-chart-utils partitionPool) and the search's races read, so
 	 *  they cannot end up filtered for one style and raced for another. */
 	onStrategyChange?: (style: string) => void;
+	/** Turn Fast Learner on or off on Uma 1, and on the opened build when shown. */
+	onFastLearnerChange?: (on: boolean) => void;
 	mobPreset: MobPreset;
 	/** Fixed gate field index (app-v2 globalsimGate, "auto" is undefined): the
 	 *  optimizer races on the SAME gate the compare and chart runs use. */
@@ -122,6 +127,8 @@ export interface OptimizerPaneProps {
 	onOpenInCompare?: (addedSkillIds: string[], baseUma: any) => void;
 	/** Put the uma the shown run used back in Uma 1 (with Undo in the app). */
 	onRestoreUma?: (baseUma: any) => void;
+	/** Opens the uma the optimizer works from. */
+	onEditUma?: () => void;
 	/** A Hachimi career dump was imported: the app owns the uma and hint state, so
 	 *  it applies those (stats, aptitudes, outfit, learned skills, hint levels). */
 	onImportCareer?: (imp: CareerImport, career: StoredCareer, previousCareer: StoredCareer | null) => void;
@@ -141,11 +148,20 @@ export interface OptimizerPaneProps {
 	onRunningChange?: (running: boolean) => void;
 }
 
+interface PoolUndoSnapshot {
+	chosen: string[];
+	mustHave: string[];
+	parkedMust: string[];
+	pooled: string[];
+}
+
 /** What the app's RUN button calls while the Optimizer tab is open. */
 export interface OptimizerControl {
 	/** `seed` overrides the seed shown, for a run the app just re-rolled. */
 	run(seed?: number): void;
 	stop(): void;
+	/** Run preflight: returns and shows the blocking message. */
+	preflight(): string | null;
 	/** Undo of a career import puts back the stored career it replaced. */
 	restoreCareer(career: StoredCareer | null): void;
 }
@@ -240,9 +256,6 @@ function HintCost(props: { id: string; cost: number; hint: number; disabled: boo
 
 // ── number formatting ───────────────────────────────────────────────────────
 
-// Two significant figures, for small noise figures that fmtN prints as 0.00.
-const fmtSig = (x: number | undefined | null): string =>
-	x == null || !Number.isFinite(x) ? '—' : Math.abs(x) >= 1 ? x.toFixed(2) : x === 0 ? '0' : x.toPrecision(2);
 const fmtN = (x: number | undefined | null, d = 2): string =>
 	x != null && Number.isFinite(x) ? x.toFixed(d).replace(/^-0\.(0+)$/, '0.$1') : '—';
 const fmtPct = (x: number | undefined | null): string =>
@@ -332,9 +345,9 @@ const PRESETS: { value: EffortPreset; label: string }[] = [
 const presetLabel = (p: EffortPreset): string => PRESETS.find((x) => x.value === p)?.label ?? p;
 /** Quick picks beside the worth box: the count, what it costs, and what it buys. */
 const WORTH_PICKS: { value: number; label: string; title: string }[] = [
-	{ value: DEFAULT_WORTH_RACES, label: `Default ${DEFAULT_WORTH_RACES}`, title: 'What the pane starts on' },
-	{ value: 500, label: 'Balanced 500', title: 'Tighter numbers than Default, at more races' },
-	{ value: 1_000, label: 'Precise 1,000', title: 'More races: tighter numbers, slower run' },
+	{ value: DEFAULT_WORTH_RACES, label: `Default ${DEFAULT_WORTH_RACES}`, title: 'The default' },
+	{ value: 500, label: 'Balanced 500', title: 'More precise than Default, slower run' },
+	{ value: 1_000, label: 'Precise 1,000', title: 'Most precise, slowest run' },
 ];
 /** Until stopped is a time preset only: it has no end to count to. */
 const countPreset = (p: EffortPreset): boolean => FIXED_WORK_PRESETS.includes(p);
@@ -392,15 +405,15 @@ const LOW_ACTIVATION = 0.05;
  *  per race, the skill chart's rule). Zero reads "never", under 5% is flagged. */
 function activationCell(id: string, act: ActivationTelemetry | undefined) {
 	if (!act || act.seeds <= 0) {
-		return <span class="v2-opt-muted" title="The engine reported no activation counts for these races">—</span>;
+		return <span class="v2-opt-muted" title="Activations not counted">—</span>;
 	}
 	const fired = act.fired[id] ?? 0;
 	const races = act.seeds.toLocaleString();
 	if (fired === 0) return <span class="v2-opt-warn" title={`Never activated in ${races} races`}>never</span>;
 	const rate = fired / act.seeds;
 	return rate < LOW_ACTIVATION
-		? <span class="v2-opt-warn" title={`Fired in only ${fmtPct(rate)} of ${races} races, under 5%`}>{fmtPct(rate)}</span>
-		: <span title={`Fired in ${fmtPct(rate)} of ${races} races`}>{fmtPct(rate)}</span>;
+		? <span class="v2-opt-warn" title={`Activated in only ${fmtPct(rate)} of ${races} races`}>{fmtPct(rate)}</span>
+		: <span title={`Activated in ${fmtPct(rate)} of ${races} races`}>{fmtPct(rate)}</span>;
 }
 
 /** One skill's worth as a bar on a shared scale: the bar is the mean, the thin
@@ -408,7 +421,7 @@ function activationCell(id: string, act: ActivationTelemetry | undefined) {
  *  drawn faint: the run cannot tell that skill from no effect. */
 function WorthBar(props: { d: ContributionDiff | null; lo: number; hi: number }) {
 	const { d, lo, hi } = props;
-	if (!d) return <span class="v2-opt-muted" title="This drop was never raced, so the run holds no number for it">not measured</span>;
+	if (!d) return <span class="v2-opt-muted" title="Not raced without this skill">not measured</span>;
 	const span = hi - lo || 1;
 	const pos = (x: number) => `${(((Math.min(hi, Math.max(lo, x)) - lo) / span) * 100).toFixed(2)}%`;
 	const zero = pos(0);
@@ -451,6 +464,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 	/** Allowed skills. A must-have skill lives in `mustHave` instead. */
 	/** Only user edits in this pane write the shared optimizer record. */
 	const settingsEditedRef = useRef(false);
+	const settingsBaseRef = useRef<StoredSettings | null>(loadedSettings);
 	const markSettingsEdited = () => { settingsEditedRef.current = true; };
 	const [chosen, setChosen] = useState<Set<string>>(() => new Set(loadedSettings ? loadedSettings.chosen : props.candidates));
 	const [mustHave, setMustHave] = useState<Set<string>>(() => new Set(loadedSettings?.mustHave ?? []));
@@ -512,6 +526,10 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 	// warnings at the end, but a run whose engine cannot race may not end soon.
 	const [liveJobErrors, setLiveJobErrors] = useState<{ count: number; error: string } | null>(null);
 	const [message, setMessage] = useState<string | null>(null); // errors and hints share one line
+	useEffect(() => {
+		if (!message) return;
+		return revealOnce(() => document.querySelector('.v2-opt-notice.error'));
+	}, [message]);
 	/** Exclusion list: the master switch and the ids put back by hand. */
 	const [focusOn, setFocusOn] = useState(loadedSettings?.focusOn ?? true);
 	const [included, setIncluded] = useState<Set<string>>(() => new Set(loadedSettings?.included ?? []));
@@ -535,8 +553,11 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 	 *  selection, so a skill that career cannot buy cannot come back through
 	 *  "Allow all" or a later re-derivation of the candidate list. */
 	const candidates = useMemo(
-		() => withBack.filter((id) => (!poolFilter || poolFilter.has(id)) && !poolBlock.has(id)),
-		[withBack, poolFilter, poolBlock],
+		() => filterOptimizerPool(
+			withBack.filter((id) => (!poolFilter || poolFilter.has(id)) && !poolBlock.has(id)),
+			ownedByGroup,
+		),
+		[withBack, poolFilter, poolBlock, ownedByGroup],
 	);
 	const leftOut = excluded.length - (withBack.length - props.candidates.length);
 
@@ -615,6 +636,20 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 	// The same set for rendering: a parked must-have has no row in the pool, so the note under the
 	// pool buttons is the only place it shows, and where it can be forgotten.
 	const [parkedMust, setParkedMust] = useState<string[]>(loadedSettings?.parkedMust ?? []);
+	const poolUndoRef = useRef<PoolUndoSnapshot | null>(null);
+	const capturePool = (): PoolUndoSnapshot => ({
+		chosen: [...chosen],
+		mustHave: [...mustHave],
+		parkedMust: [...parkedMust],
+		pooled: [...pooledRef.current],
+	});
+	const restorePool = (snap: PoolUndoSnapshot) => {
+		setChosen(new Set(snap.chosen));
+		setMustHave(new Set(snap.mustHave));
+		parkedMustRef.current = new Set(snap.parkedMust);
+		setParkedMust([...snap.parkedMust]);
+		pooledRef.current = new Set(snap.pooled);
+	};
 	useEffect(() => {
 		// The app passes an empty list for a moment while it re-derives the pool
 		// (a layout change does it). Remembering that empty list would make every
@@ -708,14 +743,12 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 	}, [chosen, mustHave, ownedByGroup, hints, fastLearner, budget, reserve, evolve]);
 
 	const stop = () => {
-		// A double click on RUN lands on STOP right after the start.
-		if (Date.now() - runStartedAtRef.current < 500) return;
 		ctrlRef.current?.stop();
 	};
 
 	/** Everything a run's result depends on, to tell when shown results are out of date. */
 	const setupKey = useMemo(() => JSON.stringify({
-		uma: stripForcedSkillPositions(uma), courseId, conditions, mobPreset, fixedGate, budget, reserve, objective,
+		uma: stripForcedSkillPositions(uma), courseId, conditions, mobPreset: mobPresetKey(mobPreset), fixedGate, budget, reserve, objective,
 		hints: [...hints].filter(([, v]) => v > 0).sort(), owned: [...ownedByGroup].sort(),
 		chosen: [...chosen].sort(), must: [...mustHave].sort(),
 	}), [uma, courseId, conditions, mobPreset, fixedGate, budget, reserve, objective, hints, ownedByGroup, chosen, mustHave]);
@@ -744,6 +777,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 	// ── career import ─────────────────────────────────────────────────────────
 	const clearCareer = () => {
 		const previousCareer = career;
+		poolUndoRef.current = capturePool();
 		markSettingsEdited();
 		setCareer(null);
 		props.onClearCareer?.(previousCareer);
@@ -758,9 +792,11 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 		if (runningRef.current) return;
 		const imp = await pickCareerDump((why) => setMessage(why));
 		if (!imp) return;
+		setMessage(null);
 		applyCareerCourse(imp, props.course);
 		const stored = storedCareerFromImport(imp, outfitNow, knownSkills);
 		const previousCareer = career;
+		poolUndoRef.current = capturePool();
 		markSettingsEdited();
 		setCareer(stored);
 		props.onImportCareer?.(imp, stored, previousCareer); // outfit, stats, aptitudes, learned skills, hint levels
@@ -789,6 +825,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 		career,
 	});
 	latestSettingsRef.current = settingsNow();
+	if (!settingsEditedRef.current) settingsBaseRef.current = latestSettingsRef.current;
 
 	const persistNow = (snapshot: RunSnapshot | null) => {
 		if (pendingSaveRef.current != null) {
@@ -796,7 +833,11 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 			pendingSaveRef.current = null;
 		}
 		const settings = latestSettingsRef.current;
-		if (settings) saveOptimizerRecord(settings, snapshot);
+		if (!settings) return;
+		if (saveOptimizerRecord(settings, snapshot, undefined, settingsBaseRef.current)) {
+			settingsBaseRef.current = settings;
+			settingsEditedRef.current = false;
+		}
 	};
 
 	useEffect(() => {
@@ -805,7 +846,6 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 			return;
 		}
 		if (!settingsEditedRef.current) return;
-		settingsEditedRef.current = false;
 		if (pendingSaveRef.current != null) window.clearTimeout(pendingSaveRef.current);
 		pendingSaveRef.current = window.setTimeout(() => {
 			pendingSaveRef.current = null;
@@ -828,8 +868,58 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 		spreadNoise: advanced.spreadNoise ?? undefined,
 	});
 
+	const prepareSpace = () => {
+		const reserveUse = Math.max(0, Math.floor(Number(reserve) || 0));
+		const budgetCap = Math.max(0, Math.min(MAX_SP_BUDGET, Math.floor(Number(budget) || 0)));
+		const budgetUse = Math.max(0, budgetCap - reserveUse);
+		const runMust = [...mustHave];
+		// Must-haves are always in and reserved once, so never in a selection.
+		const space: BuildSpace = buildSpace({
+			purchasable: [...chosen, ...runMust], include: runMust, ownedByGroup, fixedIds: [], hints, fastLearner, budget: budgetUse, evolve,
+		});
+		return { reserveUse, budgetCap, budgetUse, runMust, space };
+	};
+
+	const preflightMessage = (): string | null => {
+		if (!skillData || !workerFactory) return 'Sim engine still loading.';
+		const { reserveUse, budgetCap, budgetUse, runMust, space } = prepareSpace();
+		if (reserveUse > 0 && reserveUse >= budgetCap) {
+			return `Reserve (${reserveUse.toLocaleString()} SP) covers the whole budget (${budgetCap.toLocaleString()} SP).`;
+		}
+		// Before space.error, which reports the same overrun with reserve subtracted.
+		if (space.forcedCost > budgetUse) {
+			return reserveUse
+				? `Must-haves cost ${space.forcedCost} SP, over the ${budgetUse} SP left.`
+				: `Must-haves cost ${space.forcedCost} SP, over the ${budgetUse} SP budget.`;
+		}
+		if (space.error) return space.error;
+		if (space.options.length === 0 && !runMust.length) {
+			return 'No skill in the pool can be bought.';
+		}
+		if (!runMust.length && space.options.every((o) => o.cost > budgetUse)) {
+			const cheapest = Math.min(...space.options.map((o) => o.cost));
+			return `Cheapest skill costs ${cheapest.toLocaleString()} SP, over the ${budgetUse.toLocaleString()} SP to spend.`;
+		}
+		if (!course) return 'Course data unavailable.';
+		return null;
+	};
+
+	const preflight = (): string | null => {
+		const msg = preflightMessage();
+		if (msg) {
+			setMessage(msg);
+			revealOnce(() => document.querySelector('.v2-opt-notice.error'));
+		}
+		return msg;
+	};
+
 	const run = async (seedOverride?: number) => {
 		if (runningRef.current || !skillData || !workerFactory) return;
+		const pre = preflightMessage();
+		if (pre) {
+			setMessage(pre);
+			return;
+		}
 		runningRef.current = true;
 		runStartedAtRef.current = Date.now();
 		setRunning(true);
@@ -842,46 +932,15 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 		evRef.current?.dispose();
 		evRef.current = null;
 
-		const reserveUse = Math.max(0, Math.floor(Number(reserve) || 0));
-		const budgetCap = Math.max(0, Math.min(MAX_SP_BUDGET, Math.floor(Number(budget) || 0)));
-		const budgetUse = Math.max(0, budgetCap - reserveUse);
+		const { reserveUse, runMust, space } = prepareSpace();
 		const runLeftOut = leftOut;
-		const runMust = [...mustHave];
 		const runHints = new Map(hints);
 		const runOwned = new Map(ownedByGroup);
 		const runFastLearner = fastLearner;
 		const seedUse = Math.floor(Number(seedOverride ?? seed) || 0);
 		const setupKeyRun = setupKey;
 		const umaRun = uma;
-		// Must-have skills are locks: always in, their cost reserved once
-		// (space.ts include), so they never appear in a build's `selection`.
-		const space: BuildSpace = buildSpace({
-			purchasable: [...chosen, ...runMust], include: runMust, ownedByGroup, fixedIds: [], hints, fastLearner: runFastLearner, budget: budgetUse, evolve,
-		});
 		setWarnings(space.warnings);
-		const fail = (msg: string) => {
-			setMessage(msg);
-			runningRef.current = false; setRunning(false);
-		};
-		if (reserveUse > 0 && reserveUse >= budgetCap) {
-			return fail(`Keep in reserve (${reserveUse.toLocaleString()} SP) is at or above the SP budget (${budgetCap.toLocaleString()} SP), so there is no SP to spend.`);
-		}
-		// Before space.error: buildSpace reports the same case as "locked skills
-		// cost N SP > budget B", where B is already the budget less the reserve.
-		if (space.forcedCost > budgetUse) {
-			return fail(reserveUse
-				? `The must-have skills cost ${space.forcedCost} SP, more than the ${budgetUse} SP left after the ${reserveUse} SP reserve.`
-				: `The must-have skills cost ${space.forcedCost} SP, more than the ${budgetUse} SP budget.`);
-		}
-		if (space.error) return fail(space.error);
-		if (space.options.length === 0 && !runMust.length) {
-			return fail('No skill in the pool can be bought (already owned, purple, or outside the active table), so there is nothing to search.');
-		}
-		if (!runMust.length && space.options.every((o) => o.cost > budgetUse)) {
-			const cheapest = Math.min(...space.options.map((o) => o.cost));
-			return fail(`The cheapest allowed skill costs ${cheapest.toLocaleString()} SP, more than the ${budgetUse.toLocaleString()} SP to spend, so there is nothing to buy.`);
-		}
-		if (!course) return fail('Course data unavailable.');
 		// Counted only past the checks above, so a run that stops at once with a message is not one.
 		track('optimizer-run');
 
@@ -905,7 +964,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 			const courseIds = await loadGlobalsimCourseIds();
 			if (!courseIds) {
 				throw new Error(
-					`GlobalSim course table unavailable (/globalsim/courses.json). Run \`node umalator-global/build.mjs\` once to generate the GlobalSim assets.`,
+					"Course data didn't load. Reload the page.",
 				);
 			}
 			const conds: ChartRaceConditions = {
@@ -1085,7 +1144,16 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 	if (props.controlRef) props.controlRef.current = {
 		run: (s) => { void run(s); },
 		stop,
-		restoreCareer: (next) => { markSettingsEdited(); setCareer(next); },
+		preflight,
+		restoreCareer: (next) => {
+			markSettingsEdited();
+			setCareer(next);
+			const pool = poolUndoRef.current;
+			if (pool) {
+				poolUndoRef.current = null;
+				restorePool(pool);
+			}
+		},
 	};
 
 	// ── guards ────────────────────────────────────────────────────────────────
@@ -1095,9 +1163,10 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 				<div class="v2-opt-card v2-opt-empty">
 					<div class="v2-results-placeholder">
 						<Wand2 size={40} />
-						<h2>Skill Optimizer</h2>
-						<p>The GlobalSim engine is still loading. The optimizer needs the skill table and the engine workers.</p>
+						<h2>Skill optimizer</h2>
+						<p>Loading the race engine…</p>
 					</div>
+					{message && <div class="v2-opt-notice error" role="alert">{message}</div>}
 				</div>
 			</div>
 		);
@@ -1105,6 +1174,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 	const exclusionList = (
 		<PoolExclusionList
 			excluded={excluded} included={included}
+			summary={(n) => `${n} skill${n === 1 ? '' : 's'} left out of the pool`}
 			onToggle={(id) => {
 				markSettingsEdited();
 				setIncluded((prev) => {
@@ -1126,7 +1196,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 	// An imported career reports the skills its skill screen offered, and the hint
 	// names that count. Without one, the run's option space is the pool in play.
 	const wideHint = wideCareerHint(preset, activeCareerNow ? activeCareerNow.offered.length : optionCount, !!activeCareerNow);
-	const fieldName = mobPreset?.name ? (/field$/i.test(mobPreset.name) ? mobPreset.name : `${mobPreset.name} field`) : `${mobPreset.runners.length + 1}-racer field`;
+	const fieldName = mobPreset?.name ? (/field$/i.test(mobPreset.name) ? mobPreset.name : `${mobPreset.name} field`) : `${mobPreset.runners.length + 1}-uma field`;
 	const setAdv = (k: keyof AdvancedSettings) => (v: number | null) => {
 		markSettingsEdited();
 		setAdvanced((a) => ({ ...a, [k]: v }));
@@ -1137,16 +1207,67 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 	return (
 		<EvolveContext.Provider value={evolve}>
 		<div class="v2-optimizer">
+			<div class="v2-opt-top">
+				<UmaBrief uma={uma} onEdit={() => props.onEditUma?.()} />
+				<div class="v2-opt-import">
+					<Button size="sm" variant="secondary" icon={<Upload size={14} />} disabled={running} onClick={importCareer}
+						title="Load a umadump career: uma, SP, hints and skill pool">
+						Import career
+					</Button>
+					<HelpTip ariaLabel="How to get a career file">
+						<h4>Get your career file</h4>
+						<ol>
+							<li>
+								Download <a href="https://github.com/Werseter/umadump/releases/latest" target="_blank" rel="noopener noreferrer">umadump</a>, run <code>umadump-gui.exe</code> and click Start.
+							</li>
+							<li>Open your career in the game while umadump is running.</li>
+							<li>In umadump, click Open output folder to see where the files are.</li>
+							<li>
+								Click Import career here and pick the newest file in <code>career_data</code>, then your career's folder, then <code>turns</code>.
+							</li>
+						</ol>
+						<p class="v2-help-tip-note">This fills in your uma, SP, skill hints and skill pool.</p>
+					</HelpTip>
+					<Switch
+						checked={fastLearner}
+						disabled={running}
+						onChange={(v) => props.onFastLearnerChange?.(v)}
+						label="Fast Learner"
+						title="Skills cost 10% less"
+						className="v2-opt-fl"
+					/>
+				</div>
+			</div>
+			{activeCareerNow && (
+				<div class="v2-opt-career v2-opt-career-top">
+					<div class="v2-opt-career-row">
+						<span>{careerSummaryText(activeCareerNow.summary).replace(/(?:^| · )Fast Learner(?= ·|$)/, '')}</span>
+						<Button size="sm" variant="ghost" disabled={running}
+							title="Clear pool limits, SP budget and hints. Uma 1 stays."
+							onClick={clearCareer}>Clear career</Button>
+						{activeCareerNow.note && <span class="v2-opt-muted"> · {activeCareerNow.note}</span>}
+					</div>
+					{poolFilter && <span class="v2-opt-muted">Pool: {activeCareerNow.format === 'snapshot' ? "what that career could buy" : 'what that career offered'}.</span>}
+					{blockedOut > 0 && <span class="v2-opt-muted"> · {blockedOut} skill{blockedOut === 1 ? '' : 's'} it can't learn left out.</span>}
+					{activeCareerNow.warnings.length > 0 && (
+						<details class="v2-opt-inline-details">
+							<summary>{activeCareerNow.warnings.length} import note{activeCareerNow.warnings.length > 1 ? 's' : ''}</summary>
+							<ul>{activeCareerNow.warnings.map((w) => <li>{w}</li>)}</ul>
+						</details>
+					)}
+					{props.onRenderCareerFix?.(activeCareerNow, (next) => { markSettingsEdited(); setCareer(next); })}
+				</div>
+			)}
 			{props.buildInUma1 && (
 				<div class="v2-opt-notice" role="status">
-					Uma 1 now has the build you opened. The optimizer still works from your uma as it was before that build.
+					Uma 1 has the opened build. The optimizer still uses your uma from before it.
 				</div>
 			)}
 			{/* ── Setup ── */}
 			<section class="v2-opt-card v2-opt-setup">
 				<header class="v2-opt-card-header">
-					<h2>Skill Optimizer</h2>
-					<span class="v2-opt-subtitle">Finds the skills worth buying with your SP, raced against the {fieldName}.</span>
+					<h2>Skill optimizer</h2>
+					<span class="v2-opt-subtitle">Finds the best skills for your SP against the {fieldName}.</span>
 				</header>
 				<div class="v2-opt-fields">
 					<NumberInput label="SP budget" value={budget} min={0} max={MAX_SP_BUDGET} step={50} suffix="SP" disabled={running}
@@ -1158,24 +1279,24 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 						<label class="v2-input-label">Running style</label>
 						<CustomSelect value={String(uma.strategy)} disabled={running}
 							options={Object.entries(STRATEGY_LABELS).map(([v, l]) => ({ value: v, label: l as string }))}
-							onChange={(v) => props.onStrategyChange?.(String(v))} />
+							onChange={(v) => props.onStrategyChange?.(String(v))} ariaLabel="Running style" />
 					</div>
 					<div class="v2-input-field">
 						<label class="v2-input-label">Goal</label>
 						<CustomSelect value={objective} disabled={running}
 							options={GOALS.map((g) => ({ value: g.id, label: g.label }))}
-							onChange={(v) => { markSettingsEdited(); setObjective(v as ObjectiveKind); }} />
+							onChange={(v) => { markSettingsEdited(); setObjective(v as ObjectiveKind); }} ariaLabel="Goal" />
 					</div>
 					<NumberInput label="Builds shown" value={buildsShown} min={L.buildsShown.min} max={L.buildsShown.max} step={1} disabled={running}
 						helperText="Best builds checked and listed"
 						onChange={(v) => { markSettingsEdited(); setBuildsShown(v ?? 5); }} />
 					<div class="v2-opt-worth-group">
-						<NumberInput label="Races per skill worth" value={worthRaces} min={L.contribSeeds.min} max={L.contribSeeds.max} step={100} disabled={running}
-							helperText={`Typically ±${fmtN(WORTH_SPREAD_L / Math.sqrt(Math.max(1, worthRaces)), 2)} L per skill`}
+						<NumberInput label="Races per skill" value={worthRaces} min={L.contribSeeds.min} max={L.contribSeeds.max} step={100} disabled={running}
+							helperText={`Worth is accurate to about ±${fmtN(WORTH_SPREAD_L / Math.sqrt(Math.max(1, worthRaces)), 2)} L`}
 							onChange={(v) => chooseWorthRaces(v ?? DEFAULT_WORTH_RACES)} />
 						<div class="v2-input-field v2-opt-worth-picks">
 							<span class="v2-input-label">Quick picks</span>
-							<SegmentedControl<number> value={worthRaces} size="sm" ariaLabel="Races per skill worth quick picks"
+							<SegmentedControl<number> value={worthRaces} size="sm" ariaLabel="Races per skill quick picks"
 								options={WORTH_PICKS.map((p) => ({ ...p, disabled: running }))}
 								onChange={chooseWorthRaces} />
 						</div>
@@ -1201,7 +1322,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 								]}
 								onChange={chooseMode} />
 							<div class="v2-input-helper">
-								{effortMode === 'count' ? 'Same work on any PC, so the wait depends on this one' : 'The search stops when the time is up'}
+								{effortMode === 'count' ? 'Same races on any PC, but the time varies' : 'The search stops when the time is up'}
 							</div>
 						</div>
 					)}
@@ -1225,7 +1346,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 					<Switch checked={wideSearch} disabled={running} onChange={(v) => { markSettingsEdited(); setWideSearch(v); }}
 						label={<span title="Spread the starting builds further apart. Give the run more time.">Wider search</span>} />
 					<Switch checked={useBook} disabled={running} onChange={(v) => { markSettingsEdited(); setUseBook(v); }}
-						label={<span title="Start from saved builds for this race, then save this run's. Fixed work only saves.">Use saved builds{usableBuilds ? ` (${usableBuilds})` : ''}</span>} />
+						label={<span title="Start from past builds for this race, then add this run's. Fixed work only adds.">Use past builds{usableBuilds ? ` (${usableBuilds})` : ''}</span>} />
 				</div>
 
 				<details class="v2-opt-advanced">
@@ -1233,7 +1354,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 					<div class="v2-opt-fields">
 						<NumberInput label="Smallest gain" value={advanced.deltaMinL} allowEmpty precision={3}
 							min={L.deltaMinL.min} max={L.deltaMinL.max} step={0.01} suffix="L" placeholder={String(cfgNow.deltaMinL)} disabled={running}
-							helperText="Smaller gains are not chased. Lower finds more, but each takes more races to prove"
+							helperText="Ignores smaller gains. Lower finds more but needs more races"
 							onChange={setAdv('deltaMinL')} />
 						<NumberInput label="Checking races" value={advanced.verifySeeds} allowEmpty
 							min={L.verifySeeds.min} max={L.verifySeeds.max} step={500} placeholder={String(verifyCfg.gSeedsMin)} disabled={running}
@@ -1244,7 +1365,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 						<NumberInput label="Shake-ups per start" value={advanced.kicksPerStart} allowEmpty
 							min={L.kicksPerStart.min} max={L.kicksPerStart.max} step={1}
 							placeholder={String(Number.isFinite(cfgNow.kicks) ? cfgNow.kicks : KICKS_PER_VISIT)} disabled={running}
-							helperText="Random swaps that try to escape a peak"
+							helperText="Random swaps to get unstuck"
 							onChange={setAdv('kicksPerStart')} />
 						<NumberInput label="Grow shake-ups after" value={advanced.kickGrowAfter} allowEmpty
 							min={L.kickGrowAfter.min} max={L.kickGrowAfter.max} step={1} suffix="fails" placeholder={String(KICK_GROW_AFTER)}
@@ -1256,7 +1377,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 							onChange={setAdv('spreadMinDiff')} />
 						<NumberInput label="Shuffle strength" value={advanced.spreadNoise} allowEmpty precision={2}
 							min={L.spreadNoise.min} max={L.spreadNoise.max} step={0.25} placeholder={String(SPREAD_NOISE)}
-							disabled={running || !wideSearch} helperText="Wider search only: noise on shuffled starts"
+							disabled={running || !wideSearch} helperText="Wider search only: how random the starts are"
 							onChange={setAdv('spreadNoise')} />
 						<NumberInput label="Seed" value={seed} step={1} disabled={running} className="v2-opt-seed"
 							helperText={Number.isFinite(cfgNow.timeBudgetMs)
@@ -1272,18 +1393,18 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 							}
 							onChange={(v) => setSeed(v ?? 0)} />
 						<div class="v2-input-field">
-							<label class="v2-input-label">Saved builds</label>
+							<label class="v2-input-label">Past builds</label>
 							<div class="v2-opt-inline v2-opt-input-row">
 								<span class="v2-opt-muted">{savedBuilds} saved{usableBuilds < savedBuilds ? `, ${usableBuilds} usable with this pool and budget` : ''}</span>
 								<Button size="sm" variant="ghost" disabled={running || !savedBuilds || !bk} icon={<Trash2 size={14} />}
 									onClick={() => { if (bk) { clearBook(bk); setBookTick((t) => t + 1); } }}>Forget</Button>
 							</div>
-							<div class="v2-input-helper">For this race. Timed runs start from them when "Use saved builds" is on</div>
+							<div class="v2-input-helper">For this race. Timed runs start from them when "Use past builds" is on</div>
 						</div>
 					</div>
 					{advancedChanged && (
 						<Button size="sm" variant="ghost" icon={<RotateCcw size={14} />} disabled={running}
-							onClick={() => { markSettingsEdited(); setAdvanced(NO_ADVANCED); }}>Back to the preset's values</Button>
+							onClick={() => { markSettingsEdited(); setAdvanced(NO_ADVANCED); }}>Reset to preset</Button>
 					)}
 				</details>
 			</section>
@@ -1293,36 +1414,16 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 				<header class="v2-opt-card-header">
 					<h3>Skill pool</h3>
 					<span class="v2-opt-subtitle">
-						{chosen.size} allowed · {mustHave.size} must have{hintedInPool ? ` · ${hintedInPool} hinted` : ''}{fastLearner ? ' · Fast Learner 10% off' : ''} · {allowedCost.toLocaleString()} SP to buy every allowed skill
+						{chosen.size} allowed · {mustHave.size} must have{hintedInPool ? ` · ${hintedInPool} hinted` : ''}{fastLearner ? ' · Fast Learner 10% off' : ''} · {allowedCost.toLocaleString()} SP for all allowed
 						{mustHave.size ? ` · must-haves cost ${mustCost.toLocaleString()} SP` : ''} · {spendable.toLocaleString()} SP to spend
 					</span>
 				</header>
 				{mustCost > spendable && (
-					<div class="v2-opt-notice warn">The must-have skills cost more than the SP left after the reserve.</div>
+					<div class="v2-opt-notice warn">Must-haves cost more than the SP left after the reserve.</div>
 				)}
 				<div class="v2-opt-toolbar">
 					<Input value={filter} placeholder="Filter skills…" iconLeft={<Search size={14} />} disabled={running}
 						className="v2-opt-filter" onInput={setFilter} />
-					<div class="v2-opt-import">
-						<Button size="sm" variant="secondary" icon={<Upload size={14} />} disabled={running} onClick={importCareer}
-							title="Load a umadump career: uma, SP, hints and skill pool">
-							Import career
-						</Button>
-						<HelpTip ariaLabel="How to get a career file">
-							<h4>Get your career file</h4>
-							<ol>
-								<li>
-									Download <a href="https://github.com/Werseter/umadump/releases/latest" target="_blank" rel="noopener noreferrer">umadump</a>, run <code>umadump-gui.exe</code> and click Start.
-								</li>
-								<li>Open your career in the game while umadump is running.</li>
-								<li>In umadump, click Open output folder to see where the files are.</li>
-								<li>
-									Click Import career here and pick the newest file in <code>career_data</code>, then your career's folder, then <code>turns</code>.
-								</li>
-							</ol>
-							<p class="v2-help-tip-note">This fills in your uma, SP, skill hints and skill pool.</p>
-						</HelpTip>
-					</div>
 					<Button size="sm" variant="ghost" disabled={running}
 						onClick={() => { markSettingsEdited(); setChosen((prev) => new Set([...prev, ...filtered.filter((id) => !mustHave.has(id))])); }}>Allow all</Button>
 					<Button size="sm" variant="ghost" disabled={running}
@@ -1333,39 +1434,22 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 							setMustHave((prev) => new Set([...prev].filter((id) => !shown.has(id))));
 						}}>None</Button>
 					{props.onResetHints && hintedInPool > 0 && (
-						<Button size="sm" variant="ghost" disabled={running} title="Set every hint level back to none (also clears the Skill tab's hints)"
+						<Button size="sm" variant="ghost" disabled={running} title="Clear every hint level, here and in Skill mode"
 							onClick={props.onResetHints}>Clear hints</Button>
 					)}
 				</div>
 				{parkedMust.length > 0 && (
 					<div class="v2-opt-muted" style={{ fontSize: 12, margin: '4px 0', display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
 						<span>
-							{parkedMust.length} must-have{parkedMust.length > 1 ? 's' : ''} out of this pool ({parkedMust.map(skillName).join(', ')}),
-							{' '}marked must-have again if a later pool has {parkedMust.length > 1 ? 'them' : 'it'}.
+							Must-have{parkedMust.length > 1 ? 's' : ''} not in this pool: {parkedMust.map(skillName).join(', ')}.
+							{' '}{parkedMust.length > 1 ? 'They return' : 'It returns'} if a later pool has {parkedMust.length > 1 ? 'them' : 'it'}.
 						</span>
 						<Button size="sm" variant="ghost" disabled={running}
 							onClick={() => { markSettingsEdited(); parkedMustRef.current.clear(); setParkedMust([]); }}>Forget</Button>
 					</div>
 				)}
-				{activeCareerNow && (
-					<div class="v2-opt-career">
-						<span>{activeCareerNow.summary}</span>
-						<Button size="sm" variant="ghost" disabled={running} title="Forget this career: the pool goes back to every skill the app offers"
-							onClick={clearCareer}>Clear career</Button>
-						{activeCareerNow.note && <span class="v2-opt-muted"> · {activeCareerNow.note}</span>}
-						{poolFilter && <span class="v2-opt-muted"> · pool limited to {activeCareerNow.format === 'snapshot' ? "what that career could buy" : 'what that career was offering'}</span>}
-						{blockedOut > 0 && <span class="v2-opt-muted"> · {blockedOut} skill(s) that career cannot learn are out of the pool</span>}
-						{activeCareerNow.warnings.length > 0 && (
-							<details class="v2-opt-inline-details">
-								<summary>{activeCareerNow.warnings.length} import note{activeCareerNow.warnings.length > 1 ? 's' : ''}</summary>
-								<ul>{activeCareerNow.warnings.map((w) => <li>{w}</li>)}</ul>
-							</details>
-						)}
-						{props.onRenderCareerFix?.(activeCareerNow, (next) => { markSettingsEdited(); setCareer(next); })}
-					</div>
-				)}
 				{candidates.length === 0 ? (
-					<div class="v2-opt-muted">No candidate skills for this uma and course, so there is nothing to optimize.</div>
+					<div class="v2-opt-muted">No skills to optimize for this uma and course.</div>
 				) : (
 					<div class="v2-opt-pool-list">
 						{grouped.map(({ kind, skills }) => (
@@ -1376,7 +1460,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 									return (
 										<div class={`v2-opt-skill ${st}`} key={id}>
 											<SkillImg id={id} />
-											<span class="v2-opt-skill-name" title={id}>{boughtName(evolve, id)}</span>
+											<span class="v2-opt-skill-name" title={boughtName(evolve, id)}>{boughtName(evolve, id)}</span>
 											<HintCost id={id} cost={cost} hint={hints.get(id) ?? 0} disabled={running} fastLearner={fastLearner}
 												onChange={props.onHintChange && ((lv) => props.onHintChange!(id, lv))} />
 											<SegmentedControl<PoolState> value={st} size="sm" ariaLabel={`${skillName(id)}: off, allow or must have`}
@@ -1407,7 +1491,7 @@ export function OptimizerPane(props: OptimizerPaneProps) {
 						: <div class="v2-opt-muted">Starting the engine…</div>}
 					{liveJobErrors && (
 						<div class="v2-opt-notice error" role="alert">
-							Engine jobs failed {liveJobErrors.count}× so far. Latest: {liveJobErrors.error}
+							{liveJobErrors.count} batch{liveJobErrors.count === 1 ? '' : 'es'} of races failed. Latest: {liveJobErrors.error}
 						</div>
 					)}
 					<div class="v2-opt-muted">Press STOP to end the run early and check what it has found.</div>
@@ -1492,8 +1576,7 @@ function ProgressView(props: { progress: LiveProgress; objective: ObjectiveKind;
 			)}
 			{progress.etaCapped && Number.isFinite(limitMs) && (
 				<div class="v2-opt-muted">
-					The search will likely run into its {fmtEstimate(limitMs)} time limit, then check the best builds.
-					A longer limit would let it try more.
+					The {fmtEstimate(limitMs)} limit will likely cut the search short. A longer one would try more.
 				</div>
 			)}
 			{progress.best && (
@@ -1528,13 +1611,13 @@ function OptimizerResults(props: {
 	const bestSet = new Set(best?.build.selection ?? []);
 	// A timed run priced in races reports count mode, since the race budget is
 	// what bounded it, so the footnote names the conversion and its budget.
-	const modeLabel = result.timeAsRaces?.converted ? 'Timed, priced in races'
+	const modeLabel = result.timeAsRaces?.converted ? 'Timed'
 		: result.run?.mode === 'count' ? 'Fixed work' : 'Timed';
 	const budgetLabel = result.run?.raceBudget != null ? ` · ${result.run.raceBudget.toLocaleString()} search races` : '';
 	const st = result.starts;
 	const startsNote = !st ? null
 		: st.distinct < st.asked
-			? `${st.distinct} of the ${st.asked} starting builds asked for were different builds${st.ran < st.distinct ? `, and the search ended after ${st.ran} of them` : ''}.`
+			? `Only ${st.distinct} of ${st.asked} starting builds were different${st.ran < st.distinct ? `, and the search ended after ${st.ran} of them` : ''}.`
 			: st.ran < st.distinct ? `The search ended after ${st.ran} of ${st.distinct} starting builds.` : null;
 
 	// Win rate and top-3 rate can only rank builds that sometimes win or place.
@@ -1562,22 +1645,20 @@ function OptimizerResults(props: {
 				<div class="v2-opt-muted">Restored from a run on {fmtWhen(snapshot.ranAt)}.</div>
 			)}
 			{previous && (
-				<div class="v2-opt-notice" role="status">These results are from the previous run. The new run is still going.</div>
+				<div class="v2-opt-notice" role="status">Results from the previous run.</div>
 			)}
 			{allZero && (
 				<div class="v2-opt-notice warn" role="status">
-					<strong>No build {objective === 'p1' ? 'won' : 'placed in the top 3 in'} a single race against this field.</strong>{' '}
-					{Number.isFinite(bestLead) ? `The best one still finished ${fmtN(Math.abs(bestLead), 1)} lengths behind the winner. ` : ''}
-					That is normal at the end of a career with nothing bought yet, but it means the {goal.short.toLowerCase()} cannot tell
-					these builds apart.{' '}
+					<strong>No build {objective === 'p1' ? 'won' : 'placed in the top 3 in'} a race against this field.</strong>{' '}
+					{Number.isFinite(bestLead) ? `The best finished ${fmtN(Math.abs(bestLead), 1)} lengths behind the winner on average. ` : ''}
 					{result.rankedByLead
-						? <>So they are ordered by how much ground they gain instead, as <strong>Margin vs winner</strong> would rank them.</>
-						: <>So they are a tie, not a ranking. Set the goal to <strong>Margin vs winner</strong> to rank builds by how much ground they gain.</>}
+						? <>They are ranked by <strong>Margin vs winner</strong> instead.</>
+						: <>They are tied. Set the goal to <strong>Margin vs winner</strong> to rank them.</>}
 				</div>
 			)}
 			{stale && (
 				<div class="v2-opt-notice warn" role="status">
-					Settings changed since this run, so these results are for the old setup. Press RUN to update them.
+					Setup changed since this run. Press RUN to update.
 					{umaChanged && props.onRestoreUma && (
 						<div style={{ marginTop: '6px' }}>
 							<Button size="sm" variant="secondary" onClick={() => props.onRestoreUma!(snapshot.uma)}>
@@ -1589,7 +1670,7 @@ function OptimizerResults(props: {
 			)}
 			{startsNote && <div class="v2-opt-muted">{startsNote}</div>}
 			{result.stoppedEarly && (
-				<div class="v2-opt-notice warn">Stopped early: the builds were only checked on a short run of new races.</div>
+				<div class="v2-opt-notice warn">Stopped early: builds were checked on fewer races.</div>
 			)}
 			{mustHave.length > 0 && (
 				<div class="v2-opt-must">
@@ -1599,7 +1680,7 @@ function OptimizerResults(props: {
 			)}
 			{tieByCheaper && (
 				<div class="v2-opt-muted">
-					Builds tied with #1 cannot be told apart on {goal.label.toLowerCase()}, so #1 is the cheapest of them.
+					#1 is the cheapest of the tied builds.
 				</div>
 			)}
 			{buyingNothing && (
@@ -1623,7 +1704,7 @@ function OptimizerResults(props: {
 								<span class="v2-opt-build-rank">#{i + 1}</span>
 								{i === 0 && <Badge variant="primary" size="sm">Recommended</Badge>}
 								{i > 0 && row.tiedWithBest && (
-									<Badge variant="neutral" size="sm" outline title="Can't be told apart from #1 (95% interval holds 0)">
+									<Badge variant="neutral" size="sm" outline title="Too close to #1 to call">
 										Tie with #1
 									</Badge>
 								)}
@@ -1665,8 +1746,8 @@ function OptimizerResults(props: {
 				{result.run
 					? `${modeLabel} · ${presetLabel(result.run.preset)}${result.run.seed != null ? ` · seed ${result.run.seed}` : ''}${budgetLabel} · `
 					: ''}
-				{result.verificationSeeds.toLocaleString()} checking races per build · race noise σΔ {fmtSig(result.noise.sigmaDeltaLead)} L
-				{leftOut > 0 ? ` · ${leftOut} skill${leftOut === 1 ? '' : 's'} left the pool before the search` : ''}
+				{result.verificationSeeds.toLocaleString()} checking races per build
+				{leftOut > 0 ? ` · ${leftOut} skill${leftOut === 1 ? '' : 's'} left out of the pool` : ''}
 			</div>
 		</section>
 	);
@@ -1715,7 +1796,7 @@ function BuildBreakdown(props: {
 	const lo = Math.min(0, ...ends);
 	const hi = Math.max(0, ...ends, 0.1);
 	if (!row.build.selection.length) {
-		return <div class="v2-opt-breakdown v2-opt-muted">Build #{rank} adds no skills, so there is nothing to break down.</div>;
+		return <div class="v2-opt-breakdown v2-opt-muted">Build #{rank} adds no skills.</div>;
 	}
 	return (
 		<div class="v2-opt-breakdown">
@@ -1734,8 +1815,8 @@ function BuildBreakdown(props: {
 						<tr>
 							<th>Skill</th>
 							<th class="num">SP</th>
-							<th class="num" title="Share of races where the skill fired. Under 5% is flagged">Fires</th>
-							<th title="Lengths lost without this skill. Bar: mean, line: 95% range, faint: no clear effect">Worth if dropped</th>
+							<th class="num" title="Share of races where it activated. Under 5% is flagged">Activation</th>
+							<th title="Lengths lost without this skill. Bar: mean, line: 95% range, faint: no clear effect">Worth</th>
 							<th class="num" title="Worth per 100 SP spent on the skill">Per 100 SP</th>
 						</tr>
 					</thead>
@@ -1746,7 +1827,7 @@ function BuildBreakdown(props: {
 									<div class="v2-opt-skill-cell">
 										<SkillImg id={id} />
 										<span>{boughtName(evolve, id)}</span>
-										{activationCountSkill(id) && <span class="v2-opt-muted" title="Fires only after other skills, so this rate is measured, not predicted">*</span>}
+										{activationCountSkill(id) && <span class="v2-opt-muted" title="Activates only after other skills, so this rate is measured, not predicted">*</span>}
 									</div>
 								</td>
 								<td class="num">{cost}</td>
@@ -1759,8 +1840,8 @@ function BuildBreakdown(props: {
 				</table>
 			</div>
 			<div class="v2-opt-footnote">
-				Worth is measured on the same races with and without the skill. Skills overlap, so the worths do not add up to the build's total.
-				{row.build.selection.some(activationCountSkill) ? ' * fires only after other skills have, so its rate comes from races.' : ''}
+				Worth compares the same races with and without the skill. Skills overlap, so worths don't add up.
+				{row.build.selection.some(activationCountSkill) ? ' * activates only after other skills, so its rate comes from races.' : ''}
 			</div>
 		</div>
 	);

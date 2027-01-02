@@ -8,7 +8,7 @@
  */
 
 import { h } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Modal } from './Modal';
 import { Button } from './Button';
 import type { UmaState } from '../uma-state';
@@ -17,6 +17,7 @@ import {
 	saveBuild,
 	savedBuildNames,
 	undoBuildReplace,
+	undoNewBuild,
 } from '../saved-builds';
 import { showUndoNotice, UNDO_NOTICE_MS } from './UndoNotice';
 
@@ -44,12 +45,16 @@ export function SaveBuildDialog({
 	const [error, setError] = useState('');
 	const inputRef = useRef<HTMLInputElement>(null);
 
-	useEffect(() => {
+	useLayoutEffect(() => {
 		if (!isOpen) return;
 		const names = savedBuildNames();
 		setSavedNames(names);
 		setError('');
 		setName(freeBuildName(defaultName, names));
+	}, [isOpen, defaultName]);
+
+	useEffect(() => {
+		if (!isOpen) return;
 		// The name changes after the dialog opens, so select it once it is set.
 		const timer = window.setTimeout(() => {
 			const el = inputRef.current;
@@ -67,7 +72,7 @@ export function SaveBuildDialog({
 		if (!trimmed) return;
 		const result = saveBuild(trimmed, uma, folder);
 		if (!result.ok) {
-			setError('Could not save: the browser refused to store it (storage full or blocked).');
+			setError('Could not save: browser storage is full or blocked.');
 			return;
 		}
 		if (result.replaced) {
@@ -81,6 +86,16 @@ export function SaveBuildDialog({
 					onSaved?.();
 				},
 			});
+		} else if (result.savedAt !== undefined) {
+			const savedAt = result.savedAt;
+			showUndoNotice({
+				text: `Saved "${trimmed}".`,
+				actionLabel: 'Undo',
+				timeout: UNDO_NOTICE_MS,
+				onAction: () => {
+					if (undoNewBuild(trimmed, savedAt, uma)) onSaved?.();
+				},
+			});
 		}
 		setSavedNames(savedBuildNames());
 		onSaved?.();
@@ -91,7 +106,7 @@ export function SaveBuildDialog({
 		<Modal
 			isOpen={isOpen}
 			onClose={onClose}
-			title="Save Build"
+			title="Save build"
 			size="sm"
 			footer={
 				<div class="v2-modal-actions">
@@ -108,7 +123,7 @@ export function SaveBuildDialog({
 			}
 		>
 			<div class="v2-save-modal-content">
-				<label class="v2-input-label" for="v2-save-build-name">Build Name</label>
+				<label class="v2-input-label" for="v2-save-build-name">Build name</label>
 				<input
 					ref={inputRef}
 					id="v2-save-build-name"
@@ -123,7 +138,7 @@ export function SaveBuildDialog({
 				/>
 				{used && (
 					<div class="v2-save-used" role="status">
-						"{trimmed}" is already saved. Saving will replace it.
+						"{trimmed}" will be replaced.
 					</div>
 				)}
 				{error && <div class="v2-save-error" role="alert">{error}</div>}

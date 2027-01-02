@@ -308,21 +308,3 @@ export function FeedbackDrawer({ isOpen, onClose, webhookUrl }: FeedbackDrawerPr
 		</>
 	);
 }
-
-/**
- * Toggle button component for when drawer is closed
- * Can be used externally to trigger the drawer
- */
-export function FeedbackToggle({ onClick }: { onClick: () => void }) {
-	return (
-		<button
-			type="button"
-			class="v2-feedback-toggle"
-			onClick={onClick}
-			aria-label="Send feedback"
-		>
-			<MessageSquare size={18} />
-			<span>Feedback</span>
-		</button>
-	);
-}

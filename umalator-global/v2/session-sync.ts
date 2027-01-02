@@ -38,6 +38,12 @@ export function sameSession(a: SessionState | null, b: SessionState | null): boo
 	return sameValue(a, b);
 }
 
+/** Lists by id, with this tab's entries first and stored entries it lacks after. */
+export function mergeListsById<T extends { id: string }>(ours: readonly T[], theirs: readonly T[]): T[] {
+	const seen = new Set(ours.map((x) => x.id));
+	return [...ours, ...theirs.filter((x) => !seen.has(x.id))];
+}
+
 const UNIT_KEYS = ['samples', 'mode', 'uma1', 'uma2', 'field', 'team'] as const;
 const CONTEXT_KEYS = ['courseId', 'selectedPresetId', 'ground', 'weather', 'season', 'time'] as const;
 

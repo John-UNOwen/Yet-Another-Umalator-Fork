@@ -33,7 +33,7 @@
  * from Thorough's at the user's starting builds and race count.
  */
 
-import type { AggregationKind, EffortMode, EffortPreset, ObjectiveKind } from './types';
+import type { EffortMode, EffortPreset, ObjectiveKind } from './types';
 import { countDMaxIters, timeAsRacesOn } from './timeAsRaces';
 
 export interface EffortConfig {
@@ -566,8 +566,6 @@ export const BANDIT_RUNG_MIN_SEEDS = 8 * CHUNK_SIZE;
  *  Carlo on the real rung schedule 150 → 350 → 550 → 825 → batchCap with
  *  σΔ 0.17–0.205 L) brings it back to 1.9–2.4%, power at δ_min ≈ 94%. */
 export const SEQ_ADOPT_Z = 2.4;
-/** Successive-halving ladder inside bandit batches (§9). */
-export const BANDIT_LADDER = [50, 100, 200, 400, 800, 1600, 3200];
 /** Stage E acquisition κ (predicted gain + κ·SE). */
 export const KAPPA = 1.5;
 /** Pruning optimism factor (alpha-beta cutoff with error bars). */
@@ -638,5 +636,3 @@ export function forkRacesEnabled(effort?: EffortConfig): boolean {
 /** Defaults the pane pre-selects. Margin vs winner is the goal every measured
  *  A/B in the plan uses, so a new run starts on the same one. */
 export const DEFAULT_OBJECTIVE: ObjectiveKind = 'meanLead';
-export const DEFAULT_AGGREGATION: AggregationKind = 'mean';
-export const DEFAULT_EFFORT: EffortPreset = 'standard';

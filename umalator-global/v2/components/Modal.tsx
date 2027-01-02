@@ -11,6 +11,8 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
 import { X } from 'lucide-react';
 import { useBackdropClose } from './backdrop';
+import { MENU_LAYERS, layerWasOpen } from './escape-layers';
+import { lockPageScroll } from './scroll-lock';
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 let modalSeq = 0;
@@ -19,7 +21,6 @@ let modalSeq = 0;
 // answers Escape and keeps Tab inside it.
 const openStack: string[] = [];
 const isTop = (id: string) => openStack[openStack.length - 1] === id;
-let scrollLocks = 0;
 
 interface ModalProps {
 	isOpen: boolean;
@@ -62,6 +63,8 @@ export function Modal({
 		const first = panel?.querySelector<HTMLElement>(FOCUSABLE);
 		const target = chosen ?? field ?? first ?? panel;
 		target?.focus();
+		// A hidden field takes no focus, and Escape only works from inside the dialog.
+		if (panel && !panel.contains(document.activeElement)) panel.focus();
 		if (target && target === field && (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) {
 			target.select();
 		}
@@ -97,24 +100,24 @@ export function Modal({
 	// Close on escape
 	useEffect(() => {
 		function handleEscape(e: KeyboardEvent) {
-			if (e.key !== 'Escape' || !closeOnEscape || !isTop(titleId)) return;
+			if (e.key !== 'Escape' || e.defaultPrevented || !closeOnEscape || !isTop(titleId)) return;
+			// An open menu, picker or help card closes on its own. A tooltip doesn't count.
+			if (layerWasOpen(e, MENU_LAYERS)) return;
 			// Escape in a picker portaled outside this dialog closes that picker only.
 			const t = e.target as Node | null;
 			const panel = panelRef.current;
 			if (panel && t instanceof Node && t !== document.body && !panel.contains(t)) return;
+			// One press closes one dialog, whatever order the handlers run in.
+			e.preventDefault();
 			onClose();
 		}
 		if (isOpen) {
 			document.addEventListener('keydown', handleEscape);
-			scrollLocks++;
-			document.body.style.overflow = 'hidden';
-			return () => {
-				document.removeEventListener('keydown', handleEscape);
-				// An outer dialog still open keeps the page from scrolling.
-				if (--scrollLocks === 0) document.body.style.overflow = '';
-			};
+			return () => document.removeEventListener('keydown', handleEscape);
 		}
 	}, [isOpen, closeOnEscape, onClose]);
+
+	useEffect(() => (isOpen ? lockPageScroll() : undefined), [isOpen]);
 
 	if (!isOpen) return null;
 

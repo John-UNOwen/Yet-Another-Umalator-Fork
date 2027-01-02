@@ -26,6 +26,20 @@ export interface SetupSnapshot {
 	session: SessionState;
 	hints: Record<string, number>;
 	hintSets?: StoredHints;
+	/** The setup the pending link left, so a second link can tell later edits apart. */
+	left?: SetupSnapshot;
+	/** The original setup saved under a newer edit, one level only. */
+	older?: SetupSnapshot;
+	/** True when this stored backup is the promoted older setup. */
+	earlier?: boolean;
+}
+
+function plainSnapshot(snapshot: SetupSnapshot): SetupSnapshot {
+	return {
+		session: snapshot.session,
+		hints: snapshot.hints,
+		...(snapshot.hintSets ? { hintSets: snapshot.hintSets } : {}),
+	};
 }
 
 function cleanHints(raw: unknown): Record<string, number> {
@@ -45,7 +59,7 @@ function cleanHintSets(raw: unknown): StoredHints | undefined {
 	let career: StoredHints['career'] = null;
 	if (careerRaw && typeof careerRaw === 'object' && !Array.isArray(careerRaw)) {
 		const c = careerRaw as Record<string, unknown>;
-		if (typeof c.outfitId === 'string' && c.outfitId && Array.isArray(c.hints)) {
+		if (typeof c.outfitId === 'string' && Array.isArray(c.hints)) {
 			career = { outfitId: c.outfitId, hints: c.hints as [string, number][] };
 		}
 	}
@@ -58,7 +72,16 @@ function parseSnapshot(value: unknown): SetupSnapshot | null {
 	const session = parseSessionValue(json.session);
 	if (!session) return null;
 	const hintSets = cleanHintSets(json.hintSets);
-	return { session, hints: cleanHints(json.hints), ...(hintSets ? { hintSets } : {}) };
+	const left = json.left ? parseSnapshot(json.left) : null;
+	const older = json.older ? parseSnapshot(json.older) : null;
+	return {
+		session,
+		hints: cleanHints(json.hints),
+		...(hintSets ? { hintSets } : {}),
+		...(json.earlier === true ? { earlier: true } : {}),
+		...(left ? { left: plainSnapshot(left) } : {}),
+		...(older ? { older: plainSnapshot(older) } : {}),
+	};
 }
 
 export function savePreviousSetup(snapshot: SetupSnapshot): void {
@@ -96,10 +119,33 @@ function stripSeed(snapshot: SetupSnapshot): SetupSnapshot {
 /** Equal setups, ignoring the seed a tab draws on its own. */
 export function setupEqual(a: SetupSnapshot, b: SetupSnapshot): boolean {
 	const plain = (snapshot: SetupSnapshot) => {
-		const { hintSets: _sets, ...rest } = stripSeed(snapshot);
+		const { hintSets: _sets, left: _left, older: _older, earlier: _earlier, ...rest } = stripSeed(snapshot);
 		return rest;
 	};
 	return sameValue(plain(a), plain(b));
+}
+
+/**
+ * The backup to store when a link opens over `current`. Null keeps the old one.
+ * An edit since the last link replaces the backup and keeps the first one as older.
+ */
+export function backupForLink(current: SetupSnapshot, existing: SetupSnapshot | null): SetupSnapshot | null {
+	if (existing) {
+		const anchor = existing.left ?? existing;
+		if (setupEqual(current, anchor)) return null;
+	}
+	if (isUntouchedDefault(current)) return null;
+	const plain = plainSnapshot(current);
+	if (!existing) return plain;
+	const older = existing.older ? plainSnapshot(existing.older) : plainSnapshot(existing);
+	return { ...plain, older };
+}
+
+/** Remember what the link left behind without replacing the backup itself. */
+export function rememberLinkLeft(left: SetupSnapshot): void {
+	const existing = loadPreviousSetup();
+	if (!existing) return;
+	savePreviousSetup({ ...existing, left: plainSnapshot(left) });
 }
 
 function defaultUma(uma: SessionState['uma1']): boolean {
@@ -119,7 +165,6 @@ export function isUntouchedDefault(snapshot: SetupSnapshot): boolean {
 	if (Object.keys(snapshot.hints).length > 0) return false;
 	if ((snapshot.hintSets?.hints.length ?? 0) > 0 || (snapshot.hintSets?.career?.hints.length ?? 0) > 0) return false;
 	const f = s.field ?? {};
-	if (f.paired === true) return false;
 	if (f.layout !== undefined && f.layout !== 'mob') return false;
 	if (f.gate !== undefined && f.gate !== 'auto') return false;
 	if (f.preset !== undefined && f.preset !== 'default') return false;

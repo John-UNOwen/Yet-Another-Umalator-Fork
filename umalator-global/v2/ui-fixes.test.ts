@@ -3,9 +3,14 @@ import { buildHistogramBins, histogramBarSegments } from './histogram';
 import { staminaAdvice, staminaAdviceText, STAMINA_EARLY_METRES, STAMINA_RECOMMENDATION } from './stamina-guidance';
 import { hidesOwnedSkill, noEffectText, showsNoEffect, winRateChangeCell, winRateChangeOf } from './chart-fixes';
 import { compareDisplayTallies, skillActivationNote } from './compare-display';
-import { compareRunKey, stripForcedSkillPositions } from './run-setup';
+import { applyCourseGradesToOpened, applyFastLearnerToOpened, compareResultsStale, compareRunKey, mobPresetKey, stripFastLearner, stripForcedSkillPositions, withCourseGrades, withFastLearner } from './run-setup';
+import { leftOutSentence, raceTeamLeftOutNames } from './left-out';
 import { h2hOutcome, teamResultsKey, newLeagueTally, addLeagueRace } from './engines/globalsim/league';
 import { addCompareFieldSeed, addFieldRecord, addOwnRecord, addRunnerRace, newFieldTally, newRunnerTally } from './engines/globalsim/field-stats';
+import { filterOptimizerPool } from './optimizer-pool';
+import { presets, presetLabel } from './presets';
+import { rectOverlapsBand } from './run-view';
+import { outfitTitle, UNKNOWN_OUTFIT } from './outfit-title';
 
 test('histogram splits sign counts and marks ties neutral', (t) => {
 	const ties = buildHistogramBins([0, 0, 0]);
@@ -124,7 +129,7 @@ test('compare display tallies use both h2h races and keep activation races', (t)
 	t.deepEqual(skillActivationNote(200, 200), { text: 'share of 200 races', title: '' }, 'same race base needs no help');
 	t.deepEqual(skillActivationNote(200, 400), {
 		text: 'share of 200 races',
-		title: 'Head-to-head counts skills in one race of each mirrored pair.',
+		title: 'Head-to-head counts skills in half the races.',
 	}, 'head-to-head explains the primary-race count');
 	t.end();
 });
@@ -160,18 +165,31 @@ test('rushing event stays out of runner skill tallies', (t) => {
 	t.end();
 });
 
-test('run setup keys ignore forced positions but include run settings', (t) => {
+test('run setup keys ignore forced positions, names and seeds', (t) => {
 	const a = { speed: 1500, forcedSkillPositions: { '200331': '500' } };
 	const b = { speed: 1500, forcedSkillPositions: {} };
 	t.deepEqual(stripForcedSkillPositions(a), { speed: 1500 }, 'strips forced positions');
 	t.deepEqual(a.forcedSkillPositions, { '200331': '500' }, 'does not mutate the source');
-	const base = (u: any, samples = 10, seed = 1, paired = false) => ({
-		base: [stripForcedSkillPositions(u)], samples, seed, paired,
+	const base = (u: any, samples = 10) => ({
+		base: [stripForcedSkillPositions(u)], samples,
 	});
 	t.equal(compareRunKey(base(a)), compareRunKey(base(b)), 'forced positions do not change the key');
 	t.notEqual(compareRunKey(base(b, 10)), compareRunKey(base(b, 11)), 'samples matter');
-	t.notEqual(compareRunKey(base(b, 10, 1)), compareRunKey(base(b, 10, 2)), 'seed matters');
-	t.notEqual(compareRunKey(base(b, 10, 1, false)), compareRunKey(base(b, 10, 1, true)), 'paired setting matters');
+	const runKey = compareRunKey(base(b, 10));
+	t.notOk(compareResultsStale(runKey, runKey, 7, true, 99), 'an auto seed ignores the seed shown');
+	t.notOk(compareResultsStale(runKey, runKey, 7, false, 7), 'the same manual seed stays current');
+	t.ok(compareResultsStale(runKey, runKey, 7, false, 8), 'a different manual seed marks results stale');
+	t.ok(compareResultsStale(runKey, compareRunKey(base(b, 11)), 7, true, 7), 'a changed setup marks results stale with auto seed on');
+	t.notOk(compareResultsStale(null, runKey, 7, false, 8), 'no run is not stale');
+
+	const fieldA = { name: 'Field A', runners: [{ speed: 1500 }] };
+	const fieldB = { name: 'Renamed field', runners: [{ speed: 1500 }] };
+	const fieldC = { name: 'Field A', runners: [{ speed: 1600 }] };
+	t.deepEqual(mobPresetKey(fieldA), mobPresetKey(fieldB), 'a field name leaves the run key');
+	t.notDeepEqual(mobPresetKey(fieldA), mobPresetKey(fieldC), 'runner changes stay in the run key');
+	const key = (p: any) => compareRunKey({ base: [mobPresetKey(p)], samples: 10 });
+	t.equal(key(fieldA), key(fieldB), 'renaming a custom field does not make results stale');
+	t.notEqual(key(fieldA), key(fieldC), 'changing a custom field does');
 
 	const team = (forced: Record<string, string>) => ({
 		courseId: 10506, ground: 1, weather: 1, season: 4, time: 2,
@@ -189,5 +207,88 @@ test('team h2h colour only clears 50% at 95%', (t) => {
 	t.equal(h2hOutcome(149, 300), null, '49.7% after 300 races stays neutral');
 	t.equal(h2hOutcome(150, 300), null, 'a tie stays neutral');
 	t.equal(h2hOutcome(0, 0), null, 'no races has no colour');
+	t.end();
+});
+
+test('optimizer pool hides learned and harmful skills', (t) => {
+	const owned = new Map([['20033', '200331']]);
+	t.deepEqual(filterOptimizerPool(['200331', '200332', '200333', '200341'], owned), ['200341'],
+		'the learned skill and its lower tier are gone, and so is the harmful x skill');
+	const lower = new Map([['20033', '200332']]);
+	t.deepEqual(filterOptimizerPool(['200331', '200332', '200333'], lower), ['200331'],
+		'an upgrade above the learned tier is still for sale');
+	t.deepEqual(filterOptimizerPool(['200013', '200341'], new Map()), ['200341'],
+		'a harmful x skill is never listed');
+	t.end();
+});
+
+test('predicted presets show their expected date', (t) => {
+	const predicted = presets.find((p) => p.confirmed === false)!;
+	const confirmed = presets.find((p) => p.confirmed === true)!;
+	t.equal(presetLabel(predicted), `CM ${predicted.id}: ${predicted.name} (expected ${predicted.date})`);
+	t.equal(presetLabel(confirmed), `CM ${confirmed.id}: ${confirmed.name}`);
+	t.end();
+});
+
+test('the visible band tells an off-screen target from an in-view one', (t) => {
+	const band = { top: 140, bottom: 780 };
+	t.notOk(rectOverlapsBand({ top: 40, bottom: 120 }, band), 'above the band');
+	t.ok(rectOverlapsBand({ top: 130, bottom: 200 }, band), 'partly under the header');
+	t.ok(rectOverlapsBand({ top: 400, bottom: 500 }, band), 'inside');
+	t.notOk(rectOverlapsBand({ top: 790, bottom: 900 }, band), 'below the bottom bar');
+	t.end();
+});
+
+test('an outfit the app does not know gets a title, not a crash', (t) => {
+	t.notEqual(outfitTitle('100201'), UNKNOWN_OUTFIT, 'a known outfit keeps its title');
+	for (const id of ['100299', '999901', '', '1', '__proto__', 'constructor']) t.equal(outfitTitle(id), UNKNOWN_OUTFIT, JSON.stringify(id));
+	t.end();
+});
+
+test('3 teams list our uma left-out skills even when it is not loaded into Uma 1', (t) => {
+	const me = { unknownSkillNames: ['Unknown A'] };
+	const others = [{ unknownSkillNames: ['Unknown B'] }, { unknownSkillNames: [] }];
+	t.deepEqual(raceTeamLeftOutNames(me, others, false, true), ['Unknown B', 'Unknown A'], 'our uma is in team 1 without loadMe');
+	t.deepEqual(raceTeamLeftOutNames(me, others, true, true), ['Unknown B', 'Unknown A'], 'and is listed once with loadMe');
+	t.deepEqual(raceTeamLeftOutNames(me, others, false, false), ['Unknown B'], 'a field import without loading leaves our uma out');
+	t.deepEqual(raceTeamLeftOutNames(me, [me, ...others], true, true), ['Unknown A', 'Unknown B'], 'a duplicate horse is listed once');
+	t.equal(leftOutSentence(raceTeamLeftOutNames(me, others, false, true)), '2 skills left out: Unknown B, Unknown A');
+	t.end();
+});
+
+test('course grades reach the opened build and its base together', (t) => {
+	const opened = {
+		base: { speed: 1300, surfaceAptitude: 'A', distanceAptitude: 'A', skills: ['200331'] },
+		built: { speed: 1300, surfaceAptitude: 'A', distanceAptitude: 'A', skills: ['200331', '200332'] },
+	};
+	const next = applyCourseGradesToOpened(opened, 'S', 'B')!;
+	t.equal(next.base.surfaceAptitude, 'S', 'base surface updated');
+	t.equal(next.base.distanceAptitude, 'B', 'base distance updated');
+	t.deepEqual(next.built, withCourseGrades(opened.built, 'S', 'B'), 'built matches Uma 1 after the fix');
+	t.equal(opened.base.surfaceAptitude, 'A', 'the previous object is not mutated');
+	t.equal(applyCourseGradesToOpened(null, 'S', 'B'), null, 'no opened build stays null');
+	t.end();
+});
+
+test('Fast Learner prices only and follows the opened build', (t) => {
+	const off: { speed: number; surfaceAptitude: string; distanceAptitude: string; skills: string[]; fastLearner?: boolean; forcedSkillPositions?: Record<string, string> } = { speed: 1500, surfaceAptitude: 'A', distanceAptitude: 'A', skills: ['200331'] };
+	const on = withFastLearner(off, true);
+	t.equal(on.fastLearner, true, 'turn on stores true');
+	t.notOk('fastLearner' in off, 'the source stays unchanged');
+	t.notOk('fastLearner' in withFastLearner(on, false), 'turn off removes the field');
+	const compareKey = (u: any) => compareRunKey({ base: [stripFastLearner(stripForcedSkillPositions(u))], samples: 10 });
+	t.equal(compareKey(off), compareKey(on), 'Fast Learner leaves Compare and the skill chart key');
+	t.notEqual(JSON.stringify(stripForcedSkillPositions(off)), JSON.stringify(stripForcedSkillPositions(on)), 'the optimizer setup key sees Fast Learner');
+
+	const opened = { base: { ...off }, built: { ...off, skills: ['200331', '200332'] } };
+	const next = applyFastLearnerToOpened(opened, true)!;
+	t.equal(next.base.fastLearner, true, 'the opened base gets Fast Learner');
+	t.equal(next.built.fastLearner, true, 'the opened build gets Fast Learner');
+	t.deepEqual(next.built, withFastLearner(opened.built, true), 'the built uma still matches Uma 1');
+	t.notOk('fastLearner' in opened.base, 'the previous object is not mutated');
+	const cleared = applyFastLearnerToOpened(next, false)!;
+	t.notOk('fastLearner' in cleared.base, 'turning off removes it from the base');
+	t.notOk('fastLearner' in cleared.built, 'turning off removes it from the built uma');
+	t.equal(applyFastLearnerToOpened(null, true), null, 'no opened build stays null');
 	t.end();
 });

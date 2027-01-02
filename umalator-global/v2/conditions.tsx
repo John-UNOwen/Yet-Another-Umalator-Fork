@@ -51,11 +51,6 @@ interface CompactConditionsProps {
 		layout?: FieldLayout;
 		setLayout?: (v: FieldLayout) => void;
 		showLayout?: boolean;
-		/** Paired random streams (engine pairedRandomStreams); shown only in
-		 *  Compare mode. Off = retail (official parity), on = lower-noise deltas. */
-		paired?: boolean;
-		setPaired?: (v: boolean) => void;
-		showPaired?: boolean;
 	};
 }
 
@@ -63,14 +58,11 @@ interface CompactConditionsProps {
 export type FieldLayout = 'mob' | 'h2h';
 
 export const LAYOUT_OPTIONS: { value: FieldLayout; label: string; title: string }[] = [
-	{ value: 'mob', label: 'Mob field', title: 'Each build races alone against the field' },
-	{ value: 'h2h', label: 'Head-to-head', title: 'Both umas in one race with the field, so they can block and debuff each other' },
+	{ value: 'mob', label: 'Separate races', title: 'Each uma races the field on its own' },
+	{ value: 'h2h', label: 'Head-to-head', title: 'Both umas in one race, so they can block and debuff each other' },
 ];
 
-const gateOptions = (fieldSize: number) => [
-	{ value: 'auto', label: 'Gate: Auto (per seed)' },
-	...Array.from({ length: fieldSize }, (_, g) => ({ value: g, label: `Gate ${g + 1}` })),
-];
+/** Header field controls; the gate lives in Advanced. */
 
 /** Ground + weather/season/time icon selectors only (no GlobalSim field controls). */
 interface ConditionGroupsProps {
@@ -101,6 +93,7 @@ export function ConditionGroups({
 				onChange={(val) => setGround(val as number)}
 				options={GROUND_OPTIONS}
 				className="v2-ground-select"
+				ariaLabel="Ground"
 			/>
 			<div class="v2-icon-group">
 				{[1, 2, 3, 4].map((w) => (
@@ -108,6 +101,8 @@ export function ConditionGroups({
 						<button
 							type="button"
 							class={weather === w ? 'selected' : ''}
+							aria-pressed={weather === w}
+							aria-label={WEATHER_LABELS[w - 1]}
 							onClick={() => setWeather(w)}
 						>
 							<img
@@ -126,6 +121,8 @@ export function ConditionGroups({
 							type="button"
 							// Season 5 is the cherry-blossom spring an imported race can carry.
 							class={season === s || (season === 5 && s === 1) ? 'selected' : ''}
+							aria-pressed={season === s || (season === 5 && s === 1)}
+							aria-label={SEASON_LABELS[s - 1]}
 							onClick={() => setSeason(s)}
 						>
 							<img
@@ -143,6 +140,8 @@ export function ConditionGroups({
 						<button
 							type="button"
 							class={time === t ? 'selected' : ''}
+							aria-pressed={time === t}
+							aria-label={TIME_LABELS[t - 2]}
 							onClick={() => setTime(t)}
 						>
 							<img
@@ -158,7 +157,7 @@ export function ConditionGroups({
 	);
 }
 
-/** GlobalSim mob-field controls (mob preset, gate, compare layout + paired-seeds toggles). */
+/** Header field controls: Edit field, Field select, Compare layout. */
 export function GlobalsimFieldControls({
 	globalsimField,
 }: {
@@ -185,12 +184,7 @@ export function GlobalsimFieldControls({
 				onChange={(val) => globalsimField.setPreset(val as string)}
 				options={globalsimField.presets}
 				className="v2-field-preset-select"
-			/>
-			<CustomSelect
-				value={globalsimField.gate}
-				onChange={(val) => globalsimField.setGate(val as number | 'auto')}
-				options={gateOptions(globalsimField.fieldSize)}
-				className="v2-field-gate-select"
+				ariaLabel="Field"
 			/>
 			{globalsimField.showLayout && globalsimField.layout && globalsimField.setLayout && (
 				<div class="v2-mode-toggle v2-field-layout-toggle" role="group" aria-label="Layout">
@@ -206,22 +200,6 @@ export function GlobalsimFieldControls({
 						</button>
 					))}
 				</div>
-			)}
-			{globalsimField.showPaired && globalsimField.setPaired && (
-				<Tooltip
-					content="Both builds share random draws, so noise drops ~10×. Off matches the game's draws."
-					position="bottom"
-				>
-					<label class="v2-switch v2-field-paired-toggle">
-						<input
-							type="checkbox"
-							checked={globalsimField.paired === true}
-							onChange={() => globalsimField.setPaired(!(globalsimField.paired === true))}
-						/>
-						<span class="v2-switch-slider" />
-						<span class="v2-switch-label">Paired seeds (lower noise)</span>
-					</label>
-				</Tooltip>
 			)}
 		</div>
 	);

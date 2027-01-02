@@ -41,7 +41,7 @@ const WASM_SIMD_PROBE = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96
 function ocrUnsupportedReason(): string | null {
 	const simd = typeof WebAssembly !== 'undefined' && (() => { try { return WebAssembly.validate(WASM_SIMD_PROBE); } catch { return false; } })();
 	if (typeof OffscreenCanvas === 'undefined' || !simd) {
-		return 'This browser cannot run the screenshot reader. It needs iOS Safari 16.4, Chrome 91 or Firefox 105 or newer. You can still enter the build by hand.';
+		return "This browser can't read screenshots. Use Safari 16.4, Chrome 91, Firefox 105 or newer.";
 	}
 	return null;
 }
@@ -334,7 +334,7 @@ export function OCRModal({ isOpen, onClose, onConfirm }: OCRModalProps) {
 
 	const load = useCallback(() => {
 		const state = validateAndParseUmaJson(draft);
-		if (!state) setError('That build did not pass validation. Check the stats and the aptitudes.');
+		if (!state) setError('Not loaded: check the stats and aptitudes.');
 		else {
 			onConfirm(state, leftOutSkills);
 			onClose();
@@ -363,14 +363,12 @@ export function OCRModal({ isOpen, onClose, onConfirm }: OCRModalProps) {
 	);
 
 	return (
-		<Modal isOpen={isOpen} onClose={onClose} title="Import from Screenshot" footer={footer} size="xl" className="v2-ocr-modal">
+		<Modal isOpen={isOpen} onClose={onClose} title="Import from screenshot" footer={footer} size="xl" className="v2-ocr-modal">
 			{phase === 'ask' ? (
 				<div class="v2-ocr-section">
-					<label class="v2-ocr-label">Recognition models</label>
+					<label class="v2-ocr-label">One-time download</label>
 					<p>
-						Nothing is installed on this site for reading screenshots yet. About {(downloadBytes! / 1048576).toFixed(1)} MB of
-						PP-OCR models are fetched once, checked against their published checksums, and kept for next time. Reading happens on this
-						device either way.
+						Reading screenshots needs about {(downloadBytes! / 1048576).toFixed(1)} MB, once. Your screenshots stay on this device.
 					</p>
 				</div>
 			) : phase === 'work' ? (
@@ -409,7 +407,7 @@ export function OCRModal({ isOpen, onClose, onConfirm }: OCRModalProps) {
 							) : (
 								<div class="v2-ocr-dropzone-content">
 									<Upload size={32} className="v2-ocr-dropzone-icon" />
-									<span>Click to select, drag & drop, or paste. Two shots of one dialog, or a scrolled list, are combined.</span>
+									<span>Click, drop or paste. Several screenshots of one uma are combined.</span>
 								</div>
 							)}
 						</div>
@@ -479,6 +477,7 @@ function Review({ merged, missing, leftOut, pairs, notes, draft, skills, statEdi
 									}}
 									options={outfit.outfits.map((o) => ({ value: o.id, label: o.title }))}
 									className="v2-ocr-select-outfit"
+									ariaLabel="Outfit"
 								/>
 							)}
 						</div>
@@ -504,35 +503,35 @@ function Review({ merged, missing, leftOut, pairs, notes, draft, skills, statEdi
 									{merged.stats[label].value === null && statEdits?.[label] === undefined && (
 										<span class="v2-ocr-review-value" style={{ color: 'var(--color-warning)' }}>not read, default shown</span>
 									)}
-									{note && !note.agreed && <span title={`The digit reader saw ${note.masked.join(' ')} in the box for “${note.text}”`}><AlertTriangle size={14} /></span>}
+									{note && !note.agreed && <span title={`Check this: read as “${note.text}”, then as ${note.masked.join(' ')}`}><AlertTriangle size={14} /></span>}
 									{merged.stats[label].other.length > 0 && <span class="v2-ocr-review-value">other shot said {merged.stats[label].other.join(', ')}</span>}
 								</div>
 							);
 						})}
 						<div class="v2-ocr-review-item">
 							<span class="v2-ocr-review-key">Surface:</span>
-							<CustomSelect value={draft.surfaceAptitude} onChange={(v) => setSurface(v as Grade)} options={APTITUDE_OPTIONS} className="v2-ocr-select-small" />
+							<CustomSelect value={draft.surfaceAptitude} onChange={(v) => setSurface(v as Grade)} options={APTITUDE_OPTIONS} className="v2-ocr-select-small" ariaLabel="Surface" />
 						</div>
 						<div class="v2-ocr-review-item">
 							<span class="v2-ocr-review-key">Distance:</span>
-							<CustomSelect value={draft.distanceAptitude} onChange={(v) => setDistance(v as Grade)} options={APTITUDE_OPTIONS} className="v2-ocr-select-small" />
+							<CustomSelect value={draft.distanceAptitude} onChange={(v) => setDistance(v as Grade)} options={APTITUDE_OPTIONS} className="v2-ocr-select-small" ariaLabel="Distance" />
 						</div>
 						<div class="v2-ocr-review-item">
-							<span class="v2-ocr-review-key">Strategy:</span>
-							<CustomSelect value={draft.strategy} onChange={(v) => edit('strategy', String(v) as Strategy)} options={STRATEGY_OPTIONS} className="v2-ocr-select-strategy" />
+							<span class="v2-ocr-review-key">Style:</span>
+							<CustomSelect value={draft.strategy} onChange={(v) => edit('strategy', String(v) as Strategy)} options={STRATEGY_OPTIONS} className="v2-ocr-select-strategy" ariaLabel="Running style" />
 						</div>
 						<div class="v2-ocr-review-item">
 							<span class="v2-ocr-review-key">Style apt:</span>
-							<CustomSelect value={draft.strategyAptitude} onChange={(v) => setAptitude(styleAptitudeOf(draft.strategy), v as Grade)} options={APTITUDE_OPTIONS} className="v2-ocr-select-small" />
+							<CustomSelect value={draft.strategyAptitude} onChange={(v) => setAptitude(styleAptitudeOf(draft.strategy), v as Grade)} options={APTITUDE_OPTIONS} className="v2-ocr-select-small" ariaLabel="Style aptitude" />
 						</div>
 						<div class="v2-ocr-review-item">
 							<span class="v2-ocr-review-key">Stars:</span>
-							<CustomSelect value={String(draft.starCount)} onChange={(v) => edit('starCount', Number(v))} options={[1, 2, 3, 4, 5].map((n) => ({ value: String(n), label: String(n) }))} className="v2-ocr-select-small" />
-							<span class="v2-ocr-review-value">the dialog does not show this</span>
+							<CustomSelect value={String(draft.starCount)} onChange={(v) => edit('starCount', Number(v))} options={[1, 2, 3, 4, 5].map((n) => ({ value: String(n), label: String(n) }))} className="v2-ocr-select-small" ariaLabel="Stars" />
+							<span class="v2-ocr-review-value">not on the screenshot</span>
 						</div>
 						<div class="v2-ocr-review-item">
 							<span class="v2-ocr-review-key">Unique lv:</span>
-							<CustomSelect value={String(draft.uniqueLv)} onChange={(v) => edit('uniqueLv', Number(v))} options={[1, 2, 3, 4, 5, 6].map((n) => ({ value: String(n), label: String(n) }))} className="v2-ocr-select-small" />
+							<CustomSelect value={String(draft.uniqueLv)} onChange={(v) => edit('uniqueLv', Number(v))} options={[1, 2, 3, 4, 5, 6].map((n) => ({ value: String(n), label: String(n) }))} className="v2-ocr-select-small" ariaLabel="Unique level" />
 						</div>
 						<div class="v2-ocr-review-item v2-ocr-review-skills">
 							<span class="v2-ocr-review-key">Skills ({merged.skills.length}):</span>
@@ -548,7 +547,7 @@ function Review({ merged, missing, leftOut, pairs, notes, draft, skills, statEdi
 											</label>
 											{s.box && <Crop url={shotOf(pairs, s)} box={s.box} />}
 											{skillOptions(s).length > 1 ? (
-												<CustomSelect value={picked} onChange={(v) => setSkill(key, { pick: String(v) })} options={skillOptions(s)} className="v2-ocr-select-small" />
+												<CustomSelect value={picked} onChange={(v) => setSkill(key, { pick: String(v) })} options={skillOptions(s)} className="v2-ocr-select-small" ariaLabel="Skill" />
 											) : (
 												<span class="v2-ocr-review-value">{NAME_OF.get(picked) ?? picked}</span>
 											)}
@@ -559,7 +558,7 @@ function Review({ merged, missing, leftOut, pairs, notes, draft, skills, statEdi
 								})}
 							</div>
 						</div>
-						{missing.length > 0 && <div class="v2-ocr-review-item"><span class="v2-ocr-review-value">Not read, set them in the panel after importing: {missing.join(', ')}</span></div>}
+						{missing.length > 0 && <div class="v2-ocr-review-item"><span class="v2-ocr-review-value">Not read, set after importing: {missing.join(', ')}</span></div>}
 						{leftOut.length > 0 && (
 							<div class="v2-ocr-review-item">
 								<span class="v2-ocr-review-value" style={{ color: 'var(--color-warning)' }}>

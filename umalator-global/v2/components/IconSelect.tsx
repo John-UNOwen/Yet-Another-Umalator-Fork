@@ -12,11 +12,21 @@ import { useState, useRef, useEffect, useLayoutEffect } from 'preact/hooks';
 import { ChevronDown } from 'lucide-react';
 import { themePortalRoot } from './portal-root';
 import { Tooltip } from './Tooltip';
+import { placeMenu, effectiveZoom, type MenuRect } from './menu-fit';
 
 interface DropdownPosition {
 	top: number;
 	left: number;
 	width: number;
+	maxHeight: number;
+	zoom: number;
+}
+
+interface OpenState {
+	zoom: number;
+	trigger: MenuRect;
+	minWidth: number;
+	horizontal: boolean;
 }
 
 export interface IconOption {
@@ -33,6 +43,7 @@ interface IconSelectProps {
 	iconSize?: number;  // Size of icons in pixels (height when autoWidth)
 	horizontal?: boolean;  // Layout options horizontally
 	autoWidth?: boolean;  // If true, icons have auto width with fixed height
+	ariaLabel?: string;
 }
 
 export function IconSelect({
@@ -42,28 +53,69 @@ export function IconSelect({
 	className = '',
 	iconSize = 24,
 	horizontal = true,
-	autoWidth = false
+	autoWidth = false,
+	ariaLabel,
 }: IconSelectProps) {
-	const [isOpen, setIsOpen] = useState(false);
+	const [open, setOpen] = useState<OpenState | null>(null);
 	const [position, setPosition] = useState<DropdownPosition | null>(null);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const triggerRef = useRef<HTMLButtonElement>(null);
 	const dropdownRef = useRef<HTMLDivElement>(null);
+	const naturalRef = useRef<{ width: number; height: number } | null>(null);
 
 	const selectedOption = options.find(opt => opt.value === value);
+	const valueLabel = selectedOption?.label || String(value);
+	// The trigger's name carries both what the select is and what it shows.
+	const accessibleName = ariaLabel ? `${ariaLabel}: ${valueLabel}` : valueLabel;
+	const isOpen = open !== null;
 
-	// Calculate dropdown position when opening
-	useLayoutEffect(() => {
-		if (isOpen && triggerRef.current) {
-			const rect = triggerRef.current.getBoundingClientRect();
-			const isMobile = window.innerWidth <= 768;
-			setPosition({
-				top: rect.bottom + 4,
-				left: rect.left,
-				width: isMobile ? 0 : (horizontal ? Math.max(rect.width, options.length * (iconSize + 8) + 16) : rect.width)
-			});
+	const openMenu = () => {
+		const trigger = triggerRef.current;
+		if (!trigger) return;
+		const rect = trigger.getBoundingClientRect();
+		const zoom = effectiveZoom(trigger);
+		const isMobile = window.innerWidth <= 768;
+		const localWidth = isMobile ? 0 : (horizontal ? Math.max(rect.width / zoom, options.length * (iconSize + 8) + 16) : rect.width / zoom);
+		naturalRef.current = null;
+		setPosition(null);
+		setOpen({ zoom, trigger: { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right }, minWidth: localWidth, horizontal: horizontal && localWidth > 0 });
+	};
+	const close = () => {
+		setOpen(null);
+		setPosition(null);
+	};
+	const reposition = () => {
+		const trigger = triggerRef.current;
+		const size = naturalRef.current;
+		if (!trigger || !open || !size || !position) return;
+		const rect = trigger.getBoundingClientRect();
+		if (rect.bottom < 0 || rect.top > window.innerHeight) {
+			setOpen(null);
+			setPosition(null);
+			return;
 		}
-	}, [isOpen, horizontal, options.length, iconSize]);
+		const next = placeMenu({
+			trigger: { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right },
+			viewport: { width: window.innerWidth, height: window.innerHeight },
+			menu: size,
+			align: 'left',
+		});
+		setPosition({ ...next, zoom: position.zoom });
+	};
+
+	// Measure the hidden list, then place it where it fits the viewport.
+	useLayoutEffect(() => {
+		if (!open || position || !dropdownRef.current) return;
+		const rect = dropdownRef.current.getBoundingClientRect();
+		naturalRef.current = { width: rect.width, height: rect.height };
+		const next = placeMenu({
+			trigger: open.trigger,
+			viewport: { width: window.innerWidth, height: window.innerHeight },
+			menu: { width: rect.width, height: rect.height },
+			align: 'left',
+		});
+		setPosition({ ...next, zoom: open.zoom });
+	}, [open, position]);
 
 	// Close on outside click
 	useEffect(() => {
@@ -72,7 +124,7 @@ export function IconSelect({
 			const clickedContainer = containerRef.current?.contains(target);
 			const clickedDropdown = dropdownRef.current?.contains(target);
 			if (!clickedContainer && !clickedDropdown) {
-				setIsOpen(false);
+				close();
 			}
 		}
 		if (isOpen) {
@@ -84,7 +136,10 @@ export function IconSelect({
 	// Close on escape
 	useEffect(() => {
 		function handleEscape(e: KeyboardEvent) {
-			if (e.key === 'Escape') setIsOpen(false);
+			if (e.key === 'Escape') {
+				close();
+				triggerRef.current?.focus();
+			}
 		}
 		if (isOpen) {
 			document.addEventListener('keydown', handleEscape);
@@ -94,10 +149,20 @@ export function IconSelect({
 
 	useEffect(() => {
 		if (!isOpen) return;
-		function handleScroll() { setIsOpen(false); }
+		function handleScroll(e: Event) {
+			if (dropdownRef.current?.contains(e.target as Node)) return;
+			reposition();
+		}
+		function handleResize() {
+			reposition();
+		}
 		window.addEventListener('scroll', handleScroll, true);
-		return () => window.removeEventListener('scroll', handleScroll, true);
-	}, [isOpen]);
+		window.addEventListener('resize', handleResize);
+		return () => {
+			window.removeEventListener('scroll', handleScroll, true);
+			window.removeEventListener('resize', handleResize);
+		};
+	}, [isOpen, position]);
 
 	// Keyboard shortcut: type a letter/number to select matching option
 	const handleKeyDown = (e: KeyboardEvent) => {
@@ -109,16 +174,33 @@ export function IconSelect({
 		}
 	};
 
-	const dropdownContent = isOpen && position && createPortal(
+	const style = open
+		? position
+			? {
+				position: 'fixed',
+				top: `${position.top / position.zoom}px`,
+				left: `${position.left / position.zoom}px`,
+				width: `${position.width / position.zoom}px`,
+				maxHeight: `${position.maxHeight / position.zoom}px`,
+				zoom: position.zoom,
+				overflowX: open.horizontal ? 'auto' : undefined,
+			}
+			: {
+				position: 'fixed',
+				top: '0px',
+				left: '0px',
+				minWidth: open.minWidth > 0 ? `${open.minWidth}px` : undefined,
+				maxHeight: 'none',
+				zoom: open.zoom,
+				visibility: 'hidden',
+			}
+		: undefined;
+
+	const dropdownContent = open && createPortal(
 		<div
 			ref={dropdownRef}
-			class={`v2-icon-select-dropdown ${(horizontal && position.width > 0) ? 'horizontal' : 'vertical'}`}
-			style={{
-				position: 'fixed',
-				top: `${position.top}px`,
-				left: `${position.left}px`,
-				...(position.width > 0 ? { minWidth: `${position.width}px` } : {})
-			}}
+			class={`v2-icon-select-dropdown ${open.horizontal ? 'horizontal' : 'vertical'}`}
+			style={style as any}
 		>
 			{options.map(option => (
 				<Tooltip key={option.value} content={option.label || ''} position="bottom" delay={200}>
@@ -127,7 +209,7 @@ export function IconSelect({
 						class={`v2-icon-select-option ${option.value === value ? 'selected' : ''}`}
 						onClick={() => {
 							onChange(option.value);
-							setIsOpen(false);
+							close();
 						}}
 					>
 						<img
@@ -153,7 +235,10 @@ export function IconSelect({
 						ref={triggerRef}
 						type="button"
 						class="v2-icon-select-trigger"
-						onClick={() => setIsOpen(!isOpen)}
+						aria-haspopup="listbox"
+						aria-expanded={isOpen}
+						aria-label={accessibleName}
+						onClick={() => (isOpen ? close() : openMenu())}
 						onKeyDown={handleKeyDown}
 					>
 						{selectedOption && (

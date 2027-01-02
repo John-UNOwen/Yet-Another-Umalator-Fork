@@ -11,11 +11,10 @@ import { useState, useMemo, useCallback, useRef, useEffect } from 'preact/hooks'
 import { createPortal } from 'preact/compat';
 
 import { CustomSelect, IconSelect, Dropdown, Tooltip, useBackdropClose } from './components';
-import { useConfirmPrompt } from './components/ConfirmDialog';
 import { themePortalRoot } from './components/portal-root';
 import { SaveBuildDialog } from './components/SaveBuildDialog';
 import { showUndoNotice, UNDO_NOTICE_MS } from './components/UndoNotice';
-import { deleteBuild, restoreBuildRecord, saveBuild } from './saved-builds';
+import { restoreBuildRecord, saveBuild } from './saved-builds';
 import { SkillsSection } from './skills';
 import {
 	getSavedSlotNames,
@@ -28,7 +27,7 @@ import {
 } from './storage';
 import type { ImportCandidate } from './storage';
 import { ImportPickerModal } from './import-picker';
-import { ChevronRight, Save, Upload, Download, Copy, Clipboard, Trash2, RotateCcw, Camera, LayoutGrid, Columns2, X } from 'lucide-react';
+import { ChevronRight, Save, Upload, Download, Copy, Clipboard, Eraser, FolderOpen, Camera, LayoutGrid, Columns2, X } from 'lucide-react';
 import { OCRModal } from './ocr-modal';
 import { attachImportMeta, takeImportMeta } from './import-meta';
 import { courseAptitudeFix } from './career-import';
@@ -43,9 +42,11 @@ import { skillGroups } from './skill-chart-utils';
 import notInGame from '../not-in-game.json';
 import { BASE_PATH, resolveBase } from '../../components/base-path';
 import { randomMobIconUrl } from './icon-urls';
+import { UNKNOWN_OUTFIT, outfitTitle } from './outfit-title';
 import { track } from './analytics';
 import type { CourseAptitudeState, CourseShape } from '../../components/course-aptitudes';
 import { leftOutSentence } from './left-out';
+import { STRATEGY_LABELS } from './strategy-labels';
 
 // ============================================
 // UNIQUE SKILL CALCULATION
@@ -121,15 +122,12 @@ interface UmaPortraitProps {
 	globalsimSkillIds?: ReadonlySet<string> | null;
 }
 
-// Outfit values may be a string (epithet) or an object with an epithet property
-function outfitName(o: any): string { return typeof o === 'string' ? o : o.epithet; }
-
 // Build search index
 const umaAltIds = Object.keys(umas).flatMap(id => Object.keys((umas as any)[id].outfits));
 const umaNamesForSearch: Record<string, string> = {};
 umaAltIds.forEach(id => {
 	const u = (umas as any)[id.slice(0, 4)];
-	umaNamesForSearch[id] = (outfitName(u.outfits[id]) + ' ' + u.name[1]).toUpperCase().replace(/\./g, '');
+	umaNamesForSearch[id] = (outfitTitle(id) + ' ' + u.name[1]).toUpperCase().replace(/\./g, '');
 });
 
 function searchNames(query: string): string[] {
@@ -153,6 +151,7 @@ export function UmaPortrait({ outfitId, onSelect, hideNotInGame = false, rosterR
 	}, [isSearchOpen]);
 
 	const uma = outfitId ? (umas as any)[outfitId.slice(0, 4)] : null;
+	const portrait = outfitId ? resolveBase((icons as any)[outfitId]) : undefined;
 	const suggestions = useMemo(() => {
 		let results = searchNames(searchQuery);
 		if (hideNotInGame && !showUnreleased && notInGame.outfits.length > 0) {
@@ -198,10 +197,18 @@ export function UmaPortrait({ outfitId, onSelect, hideNotInGame = false, rosterR
 		} else if (e.key === 'Enter' && len > 0) {
 			e.preventDefault();
 			handleSelect(suggestions[current < 0 ? 0 : current]);
-		} else if (e.key === 'Escape') {
-			setIsSearchOpen(false);
 		}
 	}, [suggestions, activeIdx, handleSelect]);
+
+	// On the document, so the drawer under the search still sees it open and stays.
+	useEffect(() => {
+		if (!isSearchOpen) return;
+		const onEscape = (e: KeyboardEvent) => {
+			if (e.key === 'Escape' && !e.isComposing) setIsSearchOpen(false);
+		};
+		document.addEventListener('keydown', onEscape);
+		return () => document.removeEventListener('keydown', onEscape);
+	}, [isSearchOpen]);
 
 	// Scroll active item into view
 	useEffect(() => {
@@ -224,9 +231,9 @@ export function UmaPortrait({ outfitId, onSelect, hideNotInGame = false, rosterR
 				}}
 			>
 				<img
-					src={outfitId ? resolveBase((icons as any)[outfitId]) : randomMob}
+					src={portrait || randomMob}
 					alt={uma?.name[1] || 'Select character'}
-					class={outfitId ? undefined : 'v2-uma-portrait-placeholder'}
+					class={portrait ? undefined : 'v2-uma-portrait-placeholder'}
 				/>
 				<div class="v2-uma-portrait-badge">
 					<img src={`${BASE_PATH}/icons/utx_ico_umamusume_00.png`} alt="" />
@@ -236,16 +243,16 @@ export function UmaPortrait({ outfitId, onSelect, hideNotInGame = false, rosterR
 			<div class="v2-uma-info">
 				{uma ? (
 					<>
-						<span class="v2-uma-epithet">{outfitName(uma.outfits[outfitId])}</span>
+						<span class="v2-uma-epithet">{outfitTitle(outfitId)}</span>
 						<span class="v2-uma-name">{uma.name[1]}</span>
 						{rosterRating != null && (
-							<span class="v2-uma-rating" title="Rating of the trained uma this was loaded from (Umas tab)">
+							<span class="v2-uma-rating" title="Rating of the roster uma this came from">
 								Rating {rosterRating}
 							</span>
 						)}
 					</>
 				) : (
-					<span class="v2-uma-placeholder">Click portrait to select</span>
+					<span class="v2-uma-placeholder">{outfitId ? UNKNOWN_OUTFIT : 'Click portrait to select'}</span>
 				)}
 			</div>
 
@@ -288,7 +295,7 @@ export function UmaPortrait({ outfitId, onSelect, hideNotInGame = false, rosterR
 										onClick={() => handleSelect(oid)}
 									>
 										<img src={resolveBase((icons as any)[oid])} alt="" loading="lazy" />
-										<span class="v2-uma-search-epithet">{outfitName(u.outfits[oid])}</span>
+										<span class="v2-uma-search-epithet">{outfitTitle(oid)}</span>
 										<span class="v2-uma-search-name">{u.name[1]}</span>
 									</li>
 								);
@@ -411,6 +418,7 @@ export function AptitudeSelect({ value, onChange, label }: AptitudeSelectProps) 
 				options={APTITUDE_OPTIONS}
 				iconSize={22}
 				horizontal={true}
+				ariaLabel={label}
 			/>
 		</div>
 	);
@@ -444,6 +452,7 @@ export function MoodSelect({ value, onChange }: MoodSelectProps) {
 				iconSize={20}
 				horizontal={true}
 				autoWidth={true}
+				ariaLabel="Mood"
 			/>
 		</div>
 	);
@@ -453,17 +462,10 @@ export function MoodSelect({ value, onChange }: MoodSelectProps) {
 // STRATEGY SELECT
 // ============================================
 
-const STRATEGIES: { value: Strategy; label: string }[] = [
-	{ value: 'Oonige', label: 'Runaway' },
-	{ value: 'Nige', label: 'Front Runner' },
-	{ value: 'Senkou', label: 'Pace Chaser' },
-	{ value: 'Sasi', label: 'Late Surger' },
-	{ value: 'Oikomi', label: 'End Closer' },
-];
+const STRATEGIES = (Object.keys(STRATEGY_LABELS) as Strategy[])
+	.map(value => ({ value, label: STRATEGY_LABELS[value] }));
 
-/** Display labels keyed by UmaState.strategy, derived so there's one source of truth. */
-export const STRATEGY_LABELS: Record<string, string> =
-	Object.fromEntries(STRATEGIES.map(s => [s.value, s.label]));
+export { STRATEGY_LABELS };
 
 interface StrategySelectProps {
 	value: Strategy;
@@ -481,6 +483,7 @@ export function StrategySelect({ value, onChange }: StrategySelectProps) {
 				onChange={v => onChange(v as Strategy)}
 				options={options}
 				className="v2-strategy-select"
+				ariaLabel="Running style"
 			/>
 		</div>
 	);
@@ -576,6 +579,8 @@ interface V2UmaPanelProps {
 	 *  = classic behavior. Gates the outfit list and the skill picker (decision D5). */
 	globalsimSkillIds?: ReadonlySet<string> | null;
 	headerActions?: preact.ComponentChildren;
+	/** Opens saved builds in the Umas tab. */
+	onOpenAllSaved?: () => void;
 }
 
 interface UmaImportNotice {
@@ -583,7 +588,7 @@ interface UmaImportNotice {
 	aptitudes?: CourseAptitudeState;
 }
 
-export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title = 'Umamusume', courseDistance, course, hideNotInGame = false, wideSkills = false, setWideSkills, globalsimSkillIds, headerActions }: V2UmaPanelProps) {
+export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title = 'Umamusume', courseDistance, course, hideNotInGame = false, wideSkills = false, setWideSkills, globalsimSkillIds, headerActions, onOpenAllSaved }: V2UmaPanelProps) {
 	const [savedSlots, setSavedSlots] = useState<string[]>([]);
 	const [importNotice, setImportNotice] = useState<UmaImportNotice | null>(null);
 	const [panelNotice, setPanelNotice] = useState<string | null>(null);
@@ -591,7 +596,6 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 	const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
 	const [saveModalName, setSaveModalName] = useState('');
 	const [saveError, setSaveError] = useState('');
-	const { ask: askConfirm, dialog: confirmDialog } = useConfirmPrompt();
 	const [pickerCandidates, setPickerCandidates] = useState<ImportCandidate[] | null>(null);
 	const [ocrPortalHost, setOcrPortalHost] = useState<Element | null>(null);
 	const panelRef = useRef<HTMLDivElement>(null);
@@ -681,7 +685,7 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 	// Save handlers
 	const handleSaveNew = useCallback(() => {
 		const uma = state.outfitId ? (umas as any)[state.outfitId.slice(0, 4)] : null;
-		const defaultName = uma?.name?.[1] || 'Horse';
+		const defaultName = uma?.name?.[1] || 'Uma';
 		setSaveModalName(defaultName);
 		setSaveError('');
 		setIsSaveModalOpen(true);
@@ -691,7 +695,7 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 		setSaveError('');
 		const result = saveBuild(slotName, state);
 		if (!result.ok) {
-			setSaveError('Could not save: the browser refused to store it (storage full or blocked).');
+			setSaveError('Could not save: browser storage is full or blocked.');
 			return;
 		}
 		refreshSlots();
@@ -709,31 +713,6 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 		}
 	}, [state, refreshSlots]);
 
-	const handleDeleteSlot = useCallback((slotName: string) => {
-		askConfirm({
-			promptId: 'delete-saved-build',
-			title: 'Delete build?',
-			message: `Delete "${slotName}"? Its notes are removed too.`,
-			confirmLabel: 'Delete',
-			danger: true,
-			onConfirm: () => {
-				const result = deleteBuild(slotName);
-				if (!result.ok || !result.removed) return;
-				const removed = result.removed;
-				refreshSlots();
-				showUndoNotice({
-					text: `"${slotName}" deleted.`,
-					actionLabel: 'Undo',
-					timeout: UNDO_NOTICE_MS,
-					onAction: () => {
-						restoreBuildRecord(slotName, removed);
-						refreshSlots();
-					},
-				});
-			},
-		});
-	}, [askConfirm, refreshSlots]);
-
 	const handleDownloadJson = useCallback(() => {
 		downloadHorseJson(state);
 	}, [state]);
@@ -742,7 +721,7 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 		const success = await copyHorseToClipboard(state);
 		// The clipboard can refuse (no permission, an insecure page): say so
 		// instead of failing silently.
-		if (!success) setPanelNotice('Could not copy the build: the browser blocked clipboard access.');
+		if (!success) setPanelNotice('Could not copy: the browser blocked the clipboard.');
 		else setPanelNotice(null);
 	}, [state]);
 
@@ -750,6 +729,7 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 	const handleLoadSlot = useCallback((slotName: string) => {
 		const loaded = loadHorseSlot(slotName);
 		if (loaded && onLoad) {
+			setPanelNotice(`Loaded "${slotName}".`);
 			onLoad(loaded);
 		}
 	}, [onLoad]);
@@ -758,7 +738,7 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 		setPanelNotice(null);
 		const { candidates, skipped } = await importHorseJsonMulti(course);
 		if (skipped.length > 0) {
-			setPanelNotice(`Skipped ${skipped.length} file(s) that weren't valid uma JSON: ${skipped.join(', ')}`);
+			setPanelNotice(`Skipped ${skipped.length} unreadable file${skipped.length === 1 ? '' : 's'}: ${skipped.join(', ')}`);
 		}
 		if (candidates.length === 0) return;
 		if (candidates.length === 1) {
@@ -783,7 +763,7 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 	const handleOCRConfirm = useCallback((umaState: UmaState, leftOut: string[] = []) => {
 		const parsed = validateAndParseUmaJson(umaState);
 		if (!parsed) {
-			setPanelNotice('The screenshot read has a value the simulator cannot use (check the stats, mood and aptitudes), so it was not loaded.');
+			setPanelNotice('Not loaded: check the stats, mood and aptitudes.');
 			return;
 		}
 		setPanelNotice(null);
@@ -858,7 +838,7 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 			},
 			{
 				id: 'ocr',
-				label: 'Import from screenshot (OCR)',
+				label: 'Import from screenshot',
 				icon: <Camera size={14} />,
 				onClick: openOCR,
 			},
@@ -871,31 +851,25 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 				label: 'Saved builds:',
 				disabled: true,
 			});
-			savedSlots.forEach(name => {
+			savedSlots.slice(0, 5).forEach(name => {
 				items.push({
 					id: `load-${name}`,
 					label: name,
 					onClick: () => handleLoadSlot(name),
-					suffix: (
-						<Tooltip content="Delete" position="left">
-							<button
-								class="v2-load-menu-delete"
-								aria-label={`Delete saved build ${name}`}
-								onClick={(e) => {
-									e.stopPropagation();
-									handleDeleteSlot(name);
-								}}
-							>
-								<Trash2 size={12} />
-							</button>
-						</Tooltip>
-					),
 				});
 			});
+			if (onOpenAllSaved) {
+				items.push({
+					id: 'all-saved-builds',
+					label: 'All saved builds',
+					icon: <LayoutGrid size={14} />,
+					onClick: onOpenAllSaved,
+				});
+			}
 		}
 
 		return items;
-	}, [savedSlots, handleImportJson, handlePasteFromClipboard, handleLoadSlot, handleDeleteSlot, openOCR]);
+	}, [savedSlots, handleImportJson, handlePasteFromClipboard, handleLoadSlot, openOCR, onOpenAllSaved]);
 
 	// The theme root keeps light and glass variables. Inside the fixed drawer the overlay is
 	// trapped under the sticky header and mobile nav, so move it out of that stacking context.
@@ -935,7 +909,7 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 						<Dropdown
 							trigger={
 								<button class="v2-uma-action-btn" aria-label="Load build">
-									<Upload size={14} />
+									<FolderOpen size={14} />
 								</button>
 							}
 							items={loadMenuItems}
@@ -945,14 +919,14 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 					{onReset && (
 						<Tooltip content="Reset" position="bottom">
 							<button class="v2-uma-action-btn" aria-label="Reset this uma" onClick={onReset}>
-								<RotateCcw size={14} />
+								<Eraser size={14} />
 							</button>
 						</Tooltip>
 					)}
 					{onResetAll && (
 						<Tooltip content="Reset both umas" position="bottom">
-							<button class="v2-uma-action-btn" aria-label="Reset both umas" onClick={onResetAll}>
-								<Trash2 size={14} />
+							<button class="v2-uma-action-btn v2-uma-reset-both" aria-label="Reset both umas" onClick={onResetAll}>
+								<Eraser size={14} /><span aria-hidden="true">×2</span>
 							</button>
 						</Tooltip>
 					)}
@@ -1042,7 +1016,7 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 			})()} defaultOpen={true} headerAction={
 				<span
 					class="v2-collapsible-layout-toggle"
-					title={wideSkills ? 'Wide layout (2 columns)' : 'Compact layout (3 columns)'}
+					title={wideSkills ? '2 columns' : '3 columns'}
 					onClick={(e: MouseEvent) => { e.stopPropagation(); setWideSkills?.(!wideSkills); }}
 				>
 					{wideSkills ? <LayoutGrid size={14} /> : <Columns2 size={14} />}
@@ -1098,8 +1072,6 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 				onClose={() => setIsSaveModalOpen(false)}
 				onSaved={refreshSlots}
 			/>
-
-			{confirmDialog}
 		</div>
 	);
 }

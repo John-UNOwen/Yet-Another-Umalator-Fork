@@ -3,7 +3,7 @@ import { join } from 'path';
 import { GoogleGenAI, Type } from '@google/genai';
 
 // gemini-3.5-flash: current GA model with a free tier. Replaced gemini-2.5-flash, retired
-// for new users ~2026-06. Keep in sync with components/GeminiOCR.ts.
+// for new users ~2026-06.
 const MODEL = 'gemini-3.5-flash';
 
 const RESPONSE_SCHEMA = {

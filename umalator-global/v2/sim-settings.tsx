@@ -3,8 +3,8 @@
  * Compact inline controls for simulation parameters.
  *
  * Split into two pieces so the app can place them differently:
- *  - SimCommonControls  → always visible in the header (Samples in Compare, Seed, In-Game Only)
- *  - SimAdvancedControls → the collapsible "Advanced" strip (threads, sim server, notices)
+ *  - SimCommonControls  → always visible in the header (Samples in Compare, In-game only)
+ *  - SimAdvancedControls → the collapsible "Advanced" strip (seed, gate, threads, sim server, notices)
  * SimulationSettings keeps both stacked for the mobile settings drawer.
  *
  * Copyright (c) 2026 TheCing (https://github.com/TheCing/uma-tools)
@@ -24,10 +24,6 @@ import { needsGestureFor } from './engines/globalsim/simLink';
 interface SimCommonProps {
 	samples: number;
 	setSamples: (v: number) => void;
-	seed: number;
-	setSeed: (v: number) => void;
-	autoSeed: boolean;
-	setAutoSeed: (v: boolean) => void;
 	/** Samples applies to Compare only. The chart and optimizer size their own races. */
 	showSamples?: boolean;
 	hideNotInGame: boolean;
@@ -40,6 +36,15 @@ interface SimAdvancedProps {
 	/** GlobalSim worker count ('auto' = every core − 1 for the UI, up to MAX_THREADS; explicit 1..MAX_THREADS; persisted by pool.ts). */
 	threads?: 'auto' | number;
 	setThreads?: (v: 'auto' | number) => void;
+	/** The race seed and its randomize / auto-reroll buttons. */
+	seed?: number;
+	setSeed?: (v: number) => void;
+	autoSeed?: boolean;
+	setAutoSeed?: (v: boolean) => void;
+	/** Fixed gate or Auto, plus the number of racers in the field. */
+	gate?: number | 'auto';
+	setGate?: (v: number | 'auto') => void;
+	fieldSize?: number;
 	/** Local sim server (CPU offload). */
 	simServer?: {
 		url: string;
@@ -60,34 +65,24 @@ interface SimAdvancedProps {
 	};
 	/** The last finished sim run, for the measured speed line. */
 	lastJob?: LastJob | null;
+	/** Count of changed advanced settings for the phone disclosure. */
+	advancedChanged?: number;
 }
 
 type SimSettingsProps = SimCommonProps & SimAdvancedProps;
 
-/** Always-visible sim parameters: Samples (Compare only), Seed (+ reroll/auto), In-Game Only. */
+/** Always-visible sim parameters: Samples (Compare only) and In-game only. */
 export function SimCommonControls({
 	samples,
 	setSamples,
-	seed,
-	setSeed,
-	autoSeed,
-	setAutoSeed,
 	hideNotInGame,
 	setHideNotInGame,
 	showSamples = true,
 }: SimCommonProps) {
-	// An empty or half-typed box keeps the last value instead of jumping to a
-	// default: clearing Samples used to load 500, and clearing Seed loaded 0.
+	// Empty or partial input keeps the last value, not the default.
 	const handleSamplesChange = (e: Event) => {
 		const val = parseInt((e.target as HTMLInputElement).value);
 		if (Number.isFinite(val)) setSamples(Math.max(1, Math.min(MAX_SAMPLES, val)));
-	};
-	const handleSeedChange = (e: Event) => {
-		const val = parseInt((e.target as HTMLInputElement).value);
-		if (Number.isFinite(val)) setSeed(Math.max(0, Math.min(0xFFFFFFFF, val)));
-	};
-	const randomizeSeed = () => {
-		setSeed(Math.floor(Math.random() * 0xFFFFFFFF));
 	};
 
 	return (
@@ -105,38 +100,6 @@ export function SimCommonControls({
 					/>
 				</label>
 			)}
-			<label class="v2-sim-label">
-				Seed
-				<div class="v2-sim-seed-row">
-					<input
-						type="number"
-						class="v2-sim-input v2-sim-seed-input"
-						value={seed}
-						onInput={handleSeedChange}
-					/>
-					<Tooltip content="Randomize seed" position="bottom">
-						<button
-							type="button"
-							class="v2-sim-seed-btn"
-							aria-label="Randomize seed"
-							onClick={randomizeSeed}
-						>
-							<Shuffle size={14} />
-						</button>
-					</Tooltip>
-					<Tooltip content="Auto-reroll seed on every run" position="bottom">
-						<button
-							type="button"
-							class={`v2-sim-seed-btn ${autoSeed ? 'active' : ''}`}
-							aria-label="Auto-reroll seed on every run"
-							aria-pressed={autoSeed}
-							onClick={() => setAutoSeed(!autoSeed)}
-						>
-							<Dices size={14} />
-						</button>
-					</Tooltip>
-				</div>
-			</label>
 			<Tooltip content="Only show skills and outfits currently in the Global game" position="bottom">
 				<label class="v2-switch">
 					<input
@@ -145,21 +108,35 @@ export function SimCommonControls({
 						onChange={() => setHideNotInGame(!hideNotInGame)}
 					/>
 					<span class="v2-switch-slider" />
-					<span class="v2-switch-label">In-Game Only</span>
+					<span class="v2-switch-label">In-game only</span>
 				</label>
 			</Tooltip>
 		</div>
 	);
 }
 
-/** Collapsible advanced strip: Sim threads, Sim server (url/token/check) and notices. */
+/** Advanced strip: seed, gate, threads, server, notices. */
 export function SimAdvancedControls({
 	globalsimUncoveredCount,
 	threads,
 	setThreads,
+	seed,
+	setSeed,
+	autoSeed,
+	setAutoSeed,
+	gate,
+	setGate,
+	fieldSize,
 	simServer,
 	lastJob,
 }: SimAdvancedProps) {
+	const handleSeedChange = (e: Event) => {
+		const val = parseInt((e.target as HTMLInputElement).value);
+		if (Number.isFinite(val) && setSeed) setSeed(Math.max(0, Math.min(0xFFFFFFFF, val)));
+	};
+	const randomizeSeed = () => {
+		if (setSeed) setSeed(Math.floor(Math.random() * 0xFFFFFFFF));
+	};
 	// The lane plan follows the server's own verdict: native threads, device,
 	// measured launch cost, or the refusal that keeps it closed.
 	const lanePlan = simServer
@@ -177,19 +154,74 @@ export function SimAdvancedControls({
 		? null
 		: simServer.online
 			? simServer.tokenRejected
-				? 'Sim server connected, but it rejected the token. Enter the token it was started with, then press Check.'
-				: `Sim server connected: ${simServer.cores ?? 'all'} cores. Workers run outside the browser tab; Auto now uses every core with no tab-memory cost.`
+				? 'Wrong token. Enter the one the server was started with, then press Check.'
+				: `Sim server connected. Auto uses all ${simServer.cores ? `${simServer.cores} ` : ''}cores.`
 			: simServer.engineError
-				? `Sim server is running but has no engine, so simulations stay in the browser (${simServer.engineError}). Restart it with sim-server.bat, which downloads the engine, then press Check.`
+				? `The sim server has no engine (${simServer.engineError}). Restart sim-server.bat to download it, then press Check.`
 			: simServer.access === 'denied'
-				? "Chrome blocked this page from reaching your local server. Allow Local network in this site's settings, then press Check."
+				? "Chrome blocked the sim server. Allow Local network in this site's settings, then press Check."
 				: simServer.access === 'prompt' && needsGestureFor(simServer.url)
-					? 'Press Check to use your local sim server. Chrome asks once for permission to reach it.'
-					: 'No sim server found. It is optional: simulations run in this browser tab. To run them outside the tab, start sim-server.bat from the repository, then press Check.';
+					? 'Press Check, then allow access to your sim server.'
+					: 'No sim server found (optional). Start sim-server.bat from the GitHub repo, then press Check.';
 	return (
 		<div class="v2-sim-advanced">
+			{setSeed && (
+				<label class="v2-setting">
+					<Tooltip content="Same seed, same results" position="bottom">
+						<span class="v2-setting-label">Seed</span>
+					</Tooltip>
+					<div class="v2-sim-seed-row">
+						<input
+							type="number"
+							class="v2-sim-input v2-sim-seed-input"
+							value={seed}
+							onInput={handleSeedChange}
+						/>
+						<Tooltip content="Randomize seed" position="bottom">
+							<button
+								type="button"
+								class="v2-sim-seed-btn"
+								aria-label="Randomize seed"
+								onClick={randomizeSeed}
+							>
+								<Shuffle size={14} />
+							</button>
+						</Tooltip>
+						{setAutoSeed && (
+							<Tooltip content="New seed every run" position="bottom">
+								<button
+									type="button"
+									class={`v2-sim-seed-btn ${autoSeed ? 'active' : ''}`}
+									aria-label="New seed every run"
+									aria-pressed={autoSeed}
+									onClick={() => setAutoSeed(!autoSeed)}
+								>
+									<Dices size={14} />
+								</button>
+							</Tooltip>
+						)}
+					</div>
+				</label>
+			)}
+
+			{setGate && (
+				<label class="v2-setting">
+					<span class="v2-setting-label">Gate</span>
+					<select
+						class="v2-select v2-select-sm v2-field-gate-select"
+						value={String(gate ?? 'auto')}
+						onChange={(e) => setGate(e.currentTarget.value === 'auto' ? 'auto' : Number(e.currentTarget.value))}
+					>
+						<option value="auto">Random</option>
+						{Array.from({ length: fieldSize ?? 0 }, (_, g) => (
+							<option key={g} value={String(g)}>Gate {g + 1}</option>
+						))}
+					</select>
+				</label>
+			)}
+
 			{setThreads && (
-				<Tooltip content="Sim workers. Auto uses every CPU core but one" position="bottom">
+				<Tooltip content="CPU cores to use. Auto leaves one free" position="bottom">
 					<label class="v2-setting">
 						<span class="v2-setting-label">Sim threads</span>
 						<select
@@ -228,7 +260,7 @@ export function SimAdvancedControls({
 							onInput={(e) => simServer.setToken(e.currentTarget.value)}
 						/>
 					</label>
-					<button class="v2-button v2-sim-server-check" onClick={simServer.check}>Check</button>
+					<button class="v2-button v2-button-secondary v2-sim-server-check" onClick={simServer.check}>Check</button>
 				</div>
 			)}
 
@@ -246,22 +278,30 @@ export function SimAdvancedControls({
 				<span class="v2-globalsim-notice v2-sim-last-job">{jobLine}</span>
 			)}
 
-			<span class="v2-globalsim-notice">
-				Compare, skill chart and the optimizer run the GlobalSim full-field engine (full field, margin in lengths). The skill chart's Win rate change is the net change in 1st-place rate: races gained minus races lost.
-				{typeof globalsimUncoveredCount === 'number' && globalsimUncoveredCount > 0 && (
-					` ${globalsimUncoveredCount} in-game skill${globalsimUncoveredCount === 1 ? ' is' : 's are'} not yet supported by GlobalSim.`
-				)}
-			</span>
+			{typeof globalsimUncoveredCount === 'number' && globalsimUncoveredCount > 0 && (
+				<span class="v2-globalsim-notice">
+					{globalsimUncoveredCount} in-game skill{globalsimUncoveredCount === 1 ? '' : 's'} can't be simulated yet.
+				</span>
+			)}
 		</div>
 	);
 }
 
-/** Mobile settings drawer: common + advanced stacked. */
+/** Phone drawer: common controls, then closed Advanced. */
 export function SimulationSettings(props: SimSettingsProps) {
+	const changed = props.advancedChanged ?? 0;
 	return (
 		<div class="v2-sim-settings">
 			<SimCommonControls {...props} />
-			<SimAdvancedControls {...props} />
+			<details class="v2-mobile-advanced">
+				<summary
+					aria-label={changed ? `Advanced, ${changed} changed` : undefined}
+				>
+					Advanced
+					{changed > 0 && <span class="v2-advanced-badge" aria-hidden="true">{changed}</span>}
+				</summary>
+				<SimAdvancedControls {...props} />
+			</details>
 		</div>
 	);
 }

@@ -68,7 +68,7 @@ export function setRunnersPerTeam(prev: TeamFormat, value: number): { format: Te
 	const teamsPerRace = Math.min(before.teamsPerRace, Math.max(MIN_TEAMS_PER_RACE, maxTeams));
 	const format = { runnersPerTeam, teamsPerRace };
 	const notice = teamsPerRace !== before.teamsPerRace
-		? `Teams per race lowered to ${teamsPerRace} so ${runnersPerTeam} umas per team fit in ${MAX_FIELD_SIZE} racers.`
+		? `Teams per race lowered to ${teamsPerRace}: at most ${MAX_FIELD_SIZE} umas race.`
 		: null;
 	return { format, notice };
 }
@@ -81,7 +81,7 @@ export function setTeamsPerRace(prev: TeamFormat, value: number): { format: Team
 	const runnersPerTeam = Math.min(before.runnersPerTeam, Math.max(MIN_RUNNERS_PER_TEAM, maxRunners));
 	const format = { runnersPerTeam, teamsPerRace };
 	const notice = runnersPerTeam !== before.runnersPerTeam
-		? `Umas per team lowered to ${runnersPerTeam} so ${teamsPerRace} teams fit in ${MAX_FIELD_SIZE} racers.`
+		? `Umas per team lowered to ${runnersPerTeam}: at most ${MAX_FIELD_SIZE} umas race.`
 		: null;
 	return { format, notice };
 }

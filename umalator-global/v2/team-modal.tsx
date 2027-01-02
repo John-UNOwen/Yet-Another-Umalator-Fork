@@ -30,6 +30,7 @@ import {
 } from './team-presets';
 import { validateAndParseUmaJson } from './storage';
 import { loadTeamPresets } from './team-presets';
+import { mergeListsById } from './session-sync';
 import { FieldLayout, LAYOUT_OPTIONS } from './conditions';
 
 type Layout = FieldLayout;
@@ -81,6 +82,8 @@ export function TeamModal(props: TeamModalProps) {
 		isOpen, onClose, builtins, teams, onTeamsChange, fieldId, onFieldChange,
 		gate, setGate, layout, setLayout, uma1, uma2, onImportRace,
 	} = props;
+	const teamsRef = useRef(teams);
+	teamsRef.current = teams;
 
 	const team = isTeamId(fieldId) ? teams.find((t) => teamFieldId(t) === fieldId) ?? null : null;
 	const builtin = team ? null : isBuiltinField(builtins, fieldId) ? builtins[fieldId] : builtins.default;
@@ -102,10 +105,44 @@ export function TeamModal(props: TeamModalProps) {
 	const [umasView, setUmasView] = useState<UmasView>('saved');
 	const [clip, setClip] = useState<UmaState | null>(null);
 	const [notice, setNotice] = useState('');
+	const editorRef = useRef<HTMLDivElement>(null);
+	const prevSelRef = useRef<Sel>(null);
 	const { ask: askConfirm, dialog: confirmDialog } = useConfirmPrompt();
 
 	useEffect(() => { setSel(null); setSwapping(false); setNotice(''); }, [fieldId, isOpen]);
 	useEffect(() => { setSwapping(false); }, [sel]);
+
+	// Bring the editor into view and focus it when a runner sits below the fold.
+	useEffect(() => {
+		const prev = prevSelRef.current;
+		prevSelRef.current = sel;
+		if (sel === null || prev === sel) return;
+		const editor = editorRef.current;
+		if (!editor) return;
+		const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+		const body = editor.closest('.v2-modal-body') as HTMLElement | null;
+		if (body) {
+			const er = editor.getBoundingClientRect();
+			const br = body.getBoundingClientRect();
+			const inView = er.top >= br.top - 1 && er.top < br.bottom - 40;
+			if (!inView) editor.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+		}
+		editor.focus({ preventScroll: true });
+	}, [sel]);
+
+	const backToGrid = useCallback(() => {
+		if (sel === null) return;
+		const editor = editorRef.current;
+		const body = editor?.closest('.v2-modal-body') as HTMLElement | null;
+		const cell = body?.querySelector<HTMLElement>(`[data-cell="${sel}"]`) ?? null;
+		if (!cell || !body) return;
+		const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+		const cr = cell.getBoundingClientRect();
+		const br = body.getBoundingClientRect();
+		const inView = cr.top >= br.top && cr.bottom <= br.bottom;
+		if (!inView) cell.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
+		cell.focus({ preventScroll: true });
+	}, [sel]);
 
 	const options = useMemo(() => [
 		...Object.entries(builtins).map(([value, p]) => ({ value, label: `${p.name} (built-in)` })),
@@ -118,11 +155,19 @@ export function TeamModal(props: TeamModalProps) {
 	}, [team, teams, onTeamsChange]);
 
 	const restoreFieldRecord = useCallback((record: TeamPreset, index: number, wasSelected: boolean) => {
-		const current = loadTeamPresets();
-		const at = current.findIndex((t) => t.id === record.id);
+		const memory = teamsRef.current;
+		const current = mergeListsById(memory, loadTeamPresets());
 		const copy = JSON.parse(JSON.stringify(record)) as TeamPreset;
-		if (at >= 0) current[at] = copy;
-		else current.splice(Math.min(Math.max(index, 0), current.length), 0, copy);
+		const at = current.findIndex((t) => t.id === record.id);
+		if (at >= 0 && memory.some((t) => t.id === record.id)) {
+			current[at] = copy;
+		} else {
+			const rest = current.filter((t) => t.id !== record.id);
+			rest.splice(Math.min(Math.max(index, 0), rest.length), 0, copy);
+			onTeamsChange(rest);
+			if (wasSelected) onFieldChange(teamFieldId(record));
+			return;
+		}
 		onTeamsChange(current);
 		if (wasSelected) onFieldChange(teamFieldId(record));
 	}, [onTeamsChange, onFieldChange]);
@@ -158,7 +203,7 @@ export function TeamModal(props: TeamModalProps) {
 		const same = (a: UmaState, b: UmaState) => sameRunners([validateAndParseUmaJson(a)!], [validateAndParseUmaJson(b)!]);
 		const lost = runners.slice(next - 1).some((u, i) => !same(u, fill[(next - 1 + i) % fill.length]));
 		const warnings = [
-			lost ? (next === size - 1 ? `Runner ${runners.length} is removed.` : `Runners ${next} to ${runners.length} are removed.`) : '',
+			lost ? (next === size - 1 ? `Runner ${runners.length} is removed from "${team.name}".` : `Runners ${next} to ${runners.length} are removed from "${team.name}".`) : '',
 		].filter(Boolean);
 		const previous = JSON.parse(JSON.stringify(team)) as TeamPreset;
 		const index = teams.findIndex((t) => t.id === team.id);
@@ -168,7 +213,7 @@ export function TeamModal(props: TeamModalProps) {
 			if (typeof sel === 'number' && sel >= next - 1) setSel(null);
 			if (next >= size) return;
 			showUndoNotice({
-				text: `Field "${team.name}" changed to ${next} racers.`,
+				text: `Field "${team.name}" resized to ${next}.`,
 				actionLabel: 'Undo',
 				timeout: UNDO_NOTICE_MS,
 				onAction: () => restoreFieldRecord(previous, index, wasSelected),
@@ -181,7 +226,7 @@ export function TeamModal(props: TeamModalProps) {
 		askConfirm({
 			promptId: 'resize-field',
 			title: 'Remove runners?',
-			message: `Change "${team.name}" to ${next} racers? ${warnings.join(' ')}`,
+			message: warnings.join(' '),
 			confirmLabel: 'Remove runners',
 			danger: true,
 			onConfirm: apply,
@@ -195,7 +240,7 @@ export function TeamModal(props: TeamModalProps) {
 		askConfirm({
 			promptId: 'delete-field',
 			title: 'Delete field?',
-			message: `Delete "${team.name}"? Its runners are removed and the field goes back to Default.`,
+			message: `"${team.name}" is deleted, and Default takes its place.`,
 			confirmLabel: 'Delete',
 			danger: true,
 			onConfirm: () => {
@@ -360,7 +405,7 @@ export function TeamModal(props: TeamModalProps) {
 		if (typeof sel !== 'number') return;
 		setRunner(sel, { ...u, forcedSkillPositions: {} });
 		const next = sel + 1 < runners.length ? sel + 1 : null;
-		setNotice(next !== null ? `Runner ${sel + 1} set. Pick runner ${next + 1} next, or choose another cell.` : `Runner ${sel + 1} set.`);
+		setNotice(next !== null ? `Runner ${sel + 1} set. Now pick runner ${next + 1}.` : `Runner ${sel + 1} set.`);
 		setSel(next);
 	}, [sel, setRunner, runners.length]);
 
@@ -401,7 +446,7 @@ export function TeamModal(props: TeamModalProps) {
 		<Modal isOpen={isOpen} onClose={onClose} title="Edit field" size="xl" className="v2-team-modal">
 			{confirmDialog}
 			<div class="v2-team-toolbar">
-				<CustomSelect value={fieldId} onChange={(v) => onFieldChange(v as string)} options={options} className="v2-team-select" />
+				<CustomSelect value={fieldId} onChange={(v) => onFieldChange(v as string)} options={options} className="v2-team-select" ariaLabel="Field" />
 				<div class="v2-team-actions">
 					<Button variant="secondary" size="sm" onClick={handleNew} icon={<Plus size={12} />}>New</Button>
 					<Button variant="secondary" size="sm" onClick={handleDuplicate} icon={<Copy size={12} />}>Duplicate</Button>
@@ -421,20 +466,20 @@ export function TeamModal(props: TeamModalProps) {
 				</div>
 			) : (
 				<div class="v2-team-note">
-					Built-in field, read-only. Duplicate it to make your own, or change its racers to get a copy of that size.
+					Built-in field. Duplicate it or change its size to get your own copy.
 				</div>
 			)}
 
 			<div class="v2-team-settings">
 				<div class="v2-team-setting">
-					<span class="v2-team-setting-label">Racers</span>
-					<CustomSelect value={size} onChange={(v) => handleResize(Number(v))} options={SIZE_OPTIONS} className="v2-team-size-select" />
+					<span class="v2-team-setting-label">Field size</span>
+					<CustomSelect value={size} onChange={(v) => handleResize(Number(v))} options={SIZE_OPTIONS} className="v2-team-size-select" ariaLabel="Field size" />
 				</div>
 				<div class="v2-team-setting">
 					<span class="v2-team-setting-label">Gate</span>
 					<div class="v2-mode-toggle v2-field-layout-toggle" role="group" aria-label="Gate">
 						<button type="button" class={fixed ? 'active' : ''} onClick={() => { if (!fixed) setGate(0); }}>Fixed</button>
-						<button type="button" class={!fixed ? 'active' : ''} onClick={() => setGate('auto')}>Auto (per seed)</button>
+						<button type="button" class={!fixed ? 'active' : ''} onClick={() => setGate('auto')}>Random</button>
 					</div>
 				</div>
 				<div class="v2-team-setting">
@@ -448,10 +493,10 @@ export function TeamModal(props: TeamModalProps) {
 			</div>
 			<p class="v2-team-hint">
 				{fixed
-					? 'The grid is the starting order: you start in your cell and each runner in theirs.'
-					: 'Your gate is drawn for each seed; the runners fill the other gates in this order.'}
-				{h2h && ' Head-to-head puts Uma 2 in the gate after yours, and runner ' + runners.length + ' sits out. Each seed is raced twice, once as shown and once with you and Uma 2 trading gates, and the margin averages both. It applies to Compare; the skill chart and optimizer race the mob field.'}
-				{size > FIELD_SIZE && ' Bigger fields take longer to run: 18 racers take about twice as long as 9.'}
+					? 'The grid is the starting order.'
+					: 'You get a random gate each race. Runners fill the rest in this order.'}
+				{h2h && ' Head-to-head (Compare only): Uma 2 takes the next gate and runner ' + runners.length + ' sits out. Each race runs twice, with your two gates swapped.'}
+				{size > FIELD_SIZE && ' A field of 18 takes about twice as long as 9.'}
 			</p>
 			{props.saveError && (
 				<div class="v2-team-error" role="alert">{props.saveError}</div>
@@ -460,7 +505,7 @@ export function TeamModal(props: TeamModalProps) {
 				<div class="v2-team-error" role="alert">This field can't run: {props.teamErrors.join(' ')}</div>
 			)}
 			{props.droppedSkills > 0 && (
-				<div class="v2-team-warning">{props.droppedSkills} skill{props.droppedSkills === 1 ? '' : 's'} of this field are not in the engine yet, so its runners race without them.</div>
+				<div class="v2-team-warning">{props.droppedSkills} skill{props.droppedSkills === 1 ? '' : 's'} can't be simulated yet, so runners race without {props.droppedSkills === 1 ? 'it' : 'them'}.</div>
 			)}
 
 			<div class={`v2-team-grid${drag ? ' is-dragging' : ''}`}>
@@ -482,13 +527,22 @@ export function TeamModal(props: TeamModalProps) {
 			)}
 
 			{sel !== null && (
-				<div class="v2-team-editor">
+				<div
+					class="v2-team-editor"
+					ref={editorRef}
+					tabIndex={-1}
+					role="region"
+					aria-label={sel === 'you' ? 'Your editor' : `Runner ${sel + 1} editor`}
+				>
 					<div class="v2-team-editor-header">
 						<strong>
 							{sel === 'you' ? 'You (Uma 1)' : `Runner ${sel + 1}`}
 							{fixed && sel !== 'you' && cells.indexOf(sel) >= 0 && ` · Gate ${cells.indexOf(sel) + 1}`}
 						</strong>
 						<div class="v2-team-actions">
+							<Button variant="secondary" size="sm" onClick={backToGrid} icon={<LayoutGrid size={12} />}>
+								Back to grid
+							</Button>
 							{(sel !== 'you' ? editable : fixed) && (
 								<Button variant={swapping ? 'primary' : 'secondary'} size="sm" onClick={() => setSwapping(!swapping)} icon={<ArrowLeftRight size={12} />}>
 									{swapping ? 'Tap a cell…' : 'Swap'}
@@ -509,8 +563,8 @@ export function TeamModal(props: TeamModalProps) {
 					{notice && <div class="v2-team-notice" role="status">{notice}</div>}
 					{sel === 'you' ? (
 						<p class="v2-team-hint">
-							This is the uma you test. Edit it in Configure Uma.
-							{fixed ? ' Swap moves your gate.' : ' Switch the gate to Fixed to choose where you start.'}
+							This is the uma you test. Change it in Edit umas.
+							{fixed ? ' Swap moves your gate.' : ' Set Gate to Fixed to choose your start.'}
 						</p>
 					) : !editable ? (
 						<div class="v2-team-readonly">
@@ -521,7 +575,7 @@ export function TeamModal(props: TeamModalProps) {
 						<>
 							<div class="v2-uma-tabs v2-team-tabs">
 								<button type="button" class={tab === 'edit' ? 'active' : ''} onClick={() => setTab('edit')}><Pencil size={14} /> Edit</button>
-								<button type="button" class={`v2-uma-tab-umas ${tab === 'umas' ? 'active' : ''}`} onClick={() => setTab('umas')}><LayoutGrid size={14} /> Umas</button>
+								<button type="button" class={`v2-uma-tab-umas ${tab === 'umas' ? 'active' : ''}`} onClick={() => setTab('umas')}><LayoutGrid size={14} /> My umas</button>
 							</div>
 							<div class="v2-team-editor-body">
 								{tab === 'edit' && selRunner && (
@@ -535,6 +589,7 @@ export function TeamModal(props: TeamModalProps) {
 										courseDistance={props.courseDistance}
 										hideNotInGame={props.hideNotInGame}
 										globalsimSkillIds={props.globalsimSkillIds}
+										onOpenAllSaved={() => { setTab('umas'); setUmasView('saved'); }}
 									/>
 								)}
 								{tab === 'umas' && (
@@ -571,7 +626,7 @@ export function TeamModal(props: TeamModalProps) {
 			)}
 			{sel === null && (
 				<p class="v2-team-hint v2-team-pick-hint">
-					{editable ? 'Choose a runner to edit it, fill it from Umas, or swap it. Drag a runner onto another cell to trade places (press and hold on a touch screen).' : 'Choose a cell to see its runner.'}
+					{editable ? 'Pick a runner to edit it. Drag one onto another to swap them (press and hold on touch).' : 'Pick a cell to see its runner.'}
 				</p>
 			)}
 		</Modal>

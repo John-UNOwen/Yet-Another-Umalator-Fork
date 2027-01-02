@@ -6,12 +6,14 @@
 (globalThis as any).CC_GLOBAL = true;
 
 import test from 'tape';
-import { mergeSession, sameSession, sameValue } from './session-sync';
+import { mergeListsById, mergeSession, sameSession, sameValue } from './session-sync';
 import {
+	backupForLink,
 	clearPreviousSetup,
 	isUntouchedDefault,
 	loadPreviousSetup,
 	PREVIOUS_SETUP_KEY,
+	rememberLinkLeft,
 	savePreviousSetup,
 	setupEqual,
 	type SetupSnapshot,
@@ -19,9 +21,12 @@ import {
 import {
 	deleteBuild,
 	freeBuildName,
+	renameBuild,
 	restoreBuildRecord,
 	saveBuild,
 	undoBuildReplace,
+	undoBuildRename,
+	undoNewBuild,
 } from './saved-builds';
 import {
 	createFolder,
@@ -30,11 +35,12 @@ import {
 	getFolderDeleteSnapshot,
 	getFolders,
 	getHorseSlots,
+	moveSlotToFolder,
 	restoreFolder,
 	saveHorseSlot,
 	updateSlotMemo,
 } from './storage';
-import type { SessionState } from './storage';
+import { parseSessionValue, type SessionState } from './storage';
 import { defaultUmaState } from './uma-state';
 import { DEFAULT_PRESET } from './presets';
 import { DEFAULT_TEAM_FORMAT, RACES_PER_LINEUP_DEFAULT } from './engines/globalsim/league';
@@ -71,7 +77,7 @@ function session(over: Partial<SessionState> = {}): SessionState {
 		mode: 'compare',
 		uma1: uma(),
 		uma2: uma(),
-		field: { seed: 7, paired: false, layout: 'mob', gate: 'auto', preset: 'default' },
+		field: { seed: 7, paired: true, layout: 'mob', gate: 'auto', preset: 'default' },
 		team: {
 			runnersPerTeam: DEFAULT_TEAM_FORMAT.runnersPerTeam,
 			teamsPerRace: DEFAULT_TEAM_FORMAT.teamsPerRace,
@@ -81,6 +87,60 @@ function session(over: Partial<SessionState> = {}): SessionState {
 		...over,
 	};
 }
+
+test('mergeListsById keeps this tab list and adds stored entries it lacks', t => {
+	const merged = mergeListsById(
+		[{ id: 'a', value: 'mine' }, { id: 'b', value: 'mine' }],
+		[{ id: 'a', value: 'stored' }, { id: 'c', value: 'stored' }],
+	);
+	t.deepEqual(merged, [
+		{ id: 'a', value: 'mine' },
+		{ id: 'b', value: 'mine' },
+		{ id: 'c', value: 'stored' },
+	], 'memory wins a shared id and stored-only entries follow');
+	t.end();
+});
+
+test('a second link keeps the original setup as older', t => {
+	const original: SetupSnapshot = { session: session({ uma1: uma({ speed: 1550 }) }), hints: {} };
+	const left: SetupSnapshot = { session: session({ uma1: uma({ speed: 1600 }) }), hints: {} };
+	const edited: SetupSnapshot = { session: session({ uma1: uma({ speed: 1700 }) }), hints: {} };
+	const later: SetupSnapshot = { session: session({ uma1: uma({ speed: 1800 }) }), hints: {} };
+	t.equal(backupForLink(left, { ...original, left }), null, 'the setup the link left keeps the old backup');
+	const second = backupForLink(edited, { ...original, left })!;
+	t.deepEqual(second.session.uma1, edited.session.uma1, 'an edit becomes the newest backup');
+	t.deepEqual(second.older!.session.uma1, original.session.uma1, 'and the original setup stays as older');
+	t.equal(second.older!.older, undefined, 'older has no deeper nesting');
+	const third = backupForLink(later, { ...second, left: edited })!;
+	t.deepEqual(third.session.uma1, later.session.uma1, 'a later edit becomes newest');
+	t.deepEqual(third.older!.session.uma1, original.session.uma1, 'a third edited link keeps the original as older');
+	const old = backupForLink(edited, original)!;
+	t.deepEqual(old.older!.session.uma1, original.session.uma1, 'an old backup without a link record is kept as older');
+	t.equal(backupForLink(original, original), null, 'nothing changed keeps the backup');
+	t.equal(backupForLink({ session: session(), hints: {} }, null), null, 'the untouched default is not backed up');
+	t.ok(setupEqual({ ...original, left, older: edited, earlier: true }, original), 'the extra setup fields do not change equality');
+
+	g.localStorage = fakeStorage();
+	savePreviousSetup({ ...second, left: edited });
+	rememberLinkLeft(left);
+	const stored = loadPreviousSetup()!;
+	t.deepEqual(stored.session, edited.session, 'remembering the link keeps the backup');
+	t.deepEqual(stored.left!.session, left.session, 'and stores what this link left');
+	t.deepEqual(stored.older!.session, original.session, 'and keeps older');
+
+	g.localStorage.setItem(PREVIOUS_SETUP_KEY, JSON.stringify({
+		...original, earlier: true, left: { ...edited, older: later }, older: { ...edited, left, older: later },
+	}));
+	const loaded = loadPreviousSetup()!;
+	t.equal(loaded.earlier, true, 'the earlier marker loads');
+	t.deepEqual(loaded.older!.session, edited.session, 'older loads');
+	t.equal(loaded.older!.older, undefined, 'anything deeper than older is stripped');
+	t.equal(loaded.older!.left, undefined, 'older does not keep a link record');
+	t.equal(loaded.left!.older, undefined, 'left does not keep older');
+	g.localStorage.setItem(PREVIOUS_SETUP_KEY, JSON.stringify({ ...original, older: { bad: true } }));
+	t.equal(loadPreviousSetup()!.older, undefined, 'an invalid older record is ignored');
+	t.end();
+});
 
 test('mergeSession keeps edits made on different units', t => {
 	const base = session();
@@ -114,11 +174,11 @@ test('mergeSession treats field, team and the course block as whole units', t =>
 	} as Partial<SessionState>);
 	const theirs = session({
 		weather: 2,
-		field: { seed: 7, paired: false, layout: 'h2h', gate: 1, preset: 'default' },
+		field: { seed: 7, paired: true, layout: 'h2h', gate: 1, preset: 'default' },
 		team: { runnersPerTeam: 3, teamsPerRace: 3, racesPerLineup: 800, ticked: ['b', 'c'] },
 	} as Partial<SessionState>);
 	const merged = mergeSession(base, ours, theirs);
-	t.deepEqual(merged.field, ours.field, 'our changed field wins whole, with our seed and paired flag');
+	t.deepEqual(merged.field, ours.field, 'our changed field wins whole, with our seed');
 	t.deepEqual(merged.team, ours.team, 'our changed team format wins whole, with our ticks');
 	t.equal(merged.weather, ours.weather, 'our course change takes the whole course block');
 	t.equal(merged.courseId, 10506, 'our course stays with our conditions');
@@ -165,8 +225,8 @@ test('the previous setup is stored, read back and cleared', t => {
 });
 
 test('setupEqual ignores the seed but not real differences', t => {
-	const a: SetupSnapshot = { session: session({ field: { seed: 1, preset: 'default', gate: 'auto', layout: 'mob', paired: false } }), hints: {} };
-	const b: SetupSnapshot = { session: session({ field: { seed: 2, preset: 'default', gate: 'auto', layout: 'mob', paired: false } }), hints: {} };
+	const a: SetupSnapshot = { session: session({ field: { seed: 1, preset: 'default', gate: 'auto', layout: 'mob', paired: true } }), hints: {} };
+	const b: SetupSnapshot = { session: session({ field: { seed: 2, preset: 'default', gate: 'auto', layout: 'mob', paired: true } }), hints: {} };
 	t.ok(setupEqual(a, b), 'a different seed is still the same setup');
 	const c: SetupSnapshot = { session: session({ uma1: uma({ speed: 1501 }) }), hints: {} };
 	t.notOk(setupEqual(a, c), 'a different uma differs');
@@ -177,13 +237,33 @@ test('setupEqual ignores the seed but not real differences', t => {
 
 test('isUntouchedDefault spots the starting setup', t => {
 	t.ok(isUntouchedDefault({ session: session(), hints: {} }), 'the default session is untouched');
-	t.ok(isUntouchedDefault({ session: session({ field: { seed: 99, paired: false, layout: 'mob', gate: 'auto', preset: 'default' } }), hints: {} }), 'a random seed is still untouched');
+	t.ok(isUntouchedDefault({ session: session({ field: { seed: 99, paired: true, layout: 'mob', gate: 'auto', preset: 'default' } }), hints: {} }), 'a random seed is still untouched');
 	t.notOk(isUntouchedDefault({ session: session({ courseId: DEFAULT_PRESET.courseId + 1 }), hints: {} }), 'another course is not the default');
 	t.notOk(isUntouchedDefault({ session: session({ uma1: uma({ speed: 1600 }) }), hints: {} }), 'an edited uma is not the default');
 	t.notOk(isUntouchedDefault({ session: session({ mode: 'skill' }), hints: {} }), 'another mode is not the default');
 	t.notOk(isUntouchedDefault({ session: session(), hints: { '200331': 1 } }), 'hints are not the default');
 	t.notOk(isUntouchedDefault({ session: session({ team: { runnersPerTeam: 9, teamsPerRace: 2, racesPerLineup: 500, ticked: [] } }), hints: {} }), 'a team format is not the default');
-	t.notOk(isUntouchedDefault({ session: session({ field: { seed: 7, paired: true, layout: 'mob', gate: 'auto', preset: 'default' } }), hints: {} }), 'paired seeds is not the default');
+	t.end();
+});
+
+test('a stored paired value is never a change', t => {
+	const stored = (paired: boolean) => parseSessionValue(JSON.parse(JSON.stringify(session({
+		field: { seed: 7, paired, layout: 'mob', gate: 'auto', preset: 'default' },
+	}))))!;
+	const current = session();
+	for (const paired of [false, true]) {
+		const old = stored(paired);
+		t.equal(old.field!.paired, true, `paired ${paired} loads as paired`);
+		t.ok(sameSession(old, current), `paired ${paired}: nothing to save`);
+		t.ok(sameSession(mergeSession(old, current, stored(!paired)), current), `paired ${paired}: merging the other value changes nothing`);
+		t.ok(setupEqual({ session: old, hints: {} }, { session: current, hints: {} }), `paired ${paired}: the same setup for a shared link`);
+		t.ok(isUntouchedDefault({ session: old, hints: {} }), `paired ${paired}: still the starting setup`);
+	}
+	const edited = session({ samples: 700 });
+	t.equal(mergeSession(stored(false), edited, stored(false)).samples, 700, 'a real edit still merges');
+
+	g.localStorage = fakeStorage({ [PREVIOUS_SETUP_KEY]: JSON.stringify({ session: session({ field: { seed: 7, paired: false } }), hints: {} }) });
+	t.equal(loadPreviousSetup()!.session.field!.paired, true, 'an old restore point loads as paired');
 	t.end();
 });
 
@@ -219,6 +299,132 @@ test('replacing a saved build returns the old record for Undo', t => {
 	t.ok(fresh.ok, 'a new build saves');
 	t.equal(fresh.replaced, null, 'a new build has no old record');
 	t.equal(getHorseSlots()['Fresh'].folder, 'New Folder', 'a new build keeps the chosen folder');
+	t.end();
+});
+
+test('undoing a new save removes only that record', t => {
+	g.localStorage = fakeStorage();
+	const savedUma = uma({ speed: 1777 });
+	const saved = saveBuild('Fresh', savedUma);
+	t.ok(saved.ok, 'the save succeeds');
+	t.ok(saved.savedAt !== undefined, 'the save time is returned');
+	t.ok(undoNewBuild('Fresh', saved.savedAt, savedUma), 'Undo removes the new build');
+	t.equal(getHorseSlots()['Fresh'], undefined, 'the build is gone');
+	const laterUma = uma({ speed: 1888 });
+	saveHorseSlot('Fresh', laterUma);
+	t.notOk(undoNewBuild('Fresh', saved.savedAt, savedUma), 'Undo ignores a later save under the same name');
+	t.equal(getHorseSlots()['Fresh'].data.speed, 1888, 'the later save stays');
+	t.end();
+});
+
+test('renaming a saved build keeps its data, notes, folder and date', t => {
+	g.localStorage = fakeStorage();
+	const data = uma({ speed: 1555, forcedSkillPositions: { '200331': 'phase==2' } });
+	saveHorseSlot('Old Name', data, 'My notes', 'My Folder');
+	const before = getHorseSlots()['Old Name'];
+	const result = renameBuild('Old Name', 'New Name');
+	t.ok(result.ok && result.changed, 'the rename succeeds');
+	t.equal(result.replaced, null, 'a free name has no replaced record');
+	t.deepEqual(result.moved!.data, before.data, 'the moved record is returned for Undo');
+	const slots = getHorseSlots();
+	t.equal(slots['Old Name'], undefined, 'the old name is gone');
+	t.equal(slots['New Name'].data.speed, 1555, 'the build data moves');
+	t.deepEqual(slots['New Name'].data.forcedSkillPositions, before.data.forcedSkillPositions, 'forced skill positions move');
+	t.equal(slots['New Name'].memo, 'My notes', 'the memo moves');
+	t.equal(slots['New Name'].folder, 'My Folder', 'the folder moves');
+	t.equal(slots['New Name'].savedAt, before.savedAt, 'the saved time moves');
+
+	t.ok(undoBuildRename('Old Name', 'New Name', result.moved!, result.replaced), 'Undo restores the old name');
+	const back = getHorseSlots();
+	t.ok(back['Old Name'], 'the old name is back');
+	t.equal(back['New Name'], undefined, 'the new name is gone');
+	t.deepEqual(back['Old Name'], before, 'the whole record is back');
+	t.end();
+});
+
+test('renaming onto a used name reports the replaced record for Undo', t => {
+	g.localStorage = fakeStorage();
+	saveHorseSlot('Alpha', uma({ speed: 1555 }), 'Alpha notes', 'Folder A');
+	saveHorseSlot('Beta', uma({ speed: 1666 }), 'Beta notes', 'Folder B');
+	const alpha = getHorseSlots()['Alpha'];
+	const beta = getHorseSlots()['Beta'];
+	const result = renameBuild('Alpha', 'Beta');
+	t.ok(result.ok && result.changed, 'the rename succeeds');
+	t.ok(result.replaced, 'the target record comes back for Undo');
+	const slots = getHorseSlots();
+	t.equal(slots['Alpha'], undefined, 'the old name is gone');
+	t.equal(slots['Beta'].data.speed, 1555, 'the renamed build now sits at the new name');
+	t.equal(slots['Beta'].memo, 'Alpha notes', 'the renamed build keeps its own memo');
+	t.equal(slots['Beta'].folder, 'Folder A', 'the renamed build keeps its own folder');
+	t.equal(slots['Beta'].savedAt, alpha.savedAt, 'the renamed build keeps its own date');
+
+	t.ok(undoBuildRename('Alpha', 'Beta', result.moved!, result.replaced), 'Undo restores both records');
+	const back = getHorseSlots();
+	t.deepEqual(back['Alpha'], alpha, 'the moved build is back under its old name');
+	t.deepEqual(back['Beta'], beta, 'the replaced build is back');
+	t.end();
+});
+
+test('undoing a rename moves the current record with later edits', t => {
+	g.localStorage = fakeStorage();
+	saveHorseSlot('Old Name', uma({ speed: 1555 }), 'First note', 'First Folder');
+	createFolder('Later Folder');
+	const result = renameBuild('Old Name', 'New Name');
+	updateSlotMemo('New Name', 'Later note');
+	moveSlotToFolder('New Name', 'Later Folder');
+	t.ok(undoBuildRename('Old Name', 'New Name', result.moved!, result.replaced), 'Undo moves the current record');
+	const slots = getHorseSlots();
+	t.equal(slots['Old Name'].memo, 'Later note', 'the later note moves back');
+	t.equal(slots['Old Name'].folder, 'Later Folder', 'the later folder moves back');
+	t.equal(slots['New Name'], undefined, 'the new name is empty');
+	t.end();
+});
+
+test('undoing a rename moves a later save and restores the replaced one', t => {
+	g.localStorage = fakeStorage();
+	saveHorseSlot('Alpha', uma({ speed: 1555 }));
+	saveHorseSlot('Beta', uma({ speed: 1666 }), 'Beta old');
+	const result = renameBuild('Alpha', 'Beta');
+	saveHorseSlot('Beta', uma({ speed: 1777 }), 'Newer save');
+	t.ok(undoBuildRename('Alpha', 'Beta', result.moved!, result.replaced), 'Undo keeps the newer save');
+	const slots = getHorseSlots();
+	t.equal(slots['Alpha'].data.speed, 1777, 'the newer save moves to the old name');
+	t.equal(slots['Alpha'].memo, 'Newer save', 'the newer note moves with it');
+	t.equal(slots['Beta'].data.speed, 1666, 'the replaced record comes back');
+	t.equal(slots['Beta'].memo, 'Beta old', 'the replaced note comes back');
+	t.end();
+});
+
+test('undoing a rename leaves newer records alone when either name was reused or removed', t => {
+	g.localStorage = fakeStorage();
+	saveHorseSlot('Alpha', uma({ speed: 1555 }));
+	const reused = renameBuild('Alpha', 'Beta');
+	saveHorseSlot('Alpha', uma({ speed: 1888 }), 'Reused name');
+	t.notOk(undoBuildRename('Alpha', 'Beta', reused.moved!, reused.replaced), 'Undo refuses a reused old name');
+	let slots = getHorseSlots();
+	t.equal(slots['Alpha'].data.speed, 1888, 'the reused old name stays');
+	t.equal(slots['Beta'].data.speed, 1555, 'the renamed record stays');
+
+	g.localStorage = fakeStorage();
+	saveHorseSlot('Alpha', uma({ speed: 1555 }));
+	const gone = renameBuild('Alpha', 'Beta');
+	deleteBuild('Beta');
+	t.notOk(undoBuildRename('Alpha', 'Beta', gone.moved!, gone.replaced), 'Undo refuses a missing new name');
+	slots = getHorseSlots();
+	t.equal(slots['Alpha'], undefined, 'the old name is not recreated');
+	t.equal(slots['Beta'], undefined, 'the removed new name stays gone');
+	t.end();
+});
+
+test('rename rejects a missing build, an empty name and the same name', t => {
+	g.localStorage = fakeStorage();
+	saveHorseSlot('Only', uma({ speed: 1555 }));
+	t.notOk(renameBuild('Missing', 'Other').ok, 'a missing source fails');
+	t.notOk(renameBuild('Only', '   ').ok, 'an empty name fails');
+	const same = renameBuild('Only', 'Only');
+	t.ok(same.ok, 'the same name is not an error');
+	t.notOk(same.changed, 'the same name changes nothing');
+	t.equal(getHorseSlots()['Only'].data.speed, 1555, 'the build stays');
 	t.end();
 });
 

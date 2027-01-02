@@ -119,6 +119,44 @@ export interface LeagueRivals {
 	rivalB: UmaState[];
 }
 
+/** How a field splits into new teams and left-out runners. */
+export interface FieldTeamPlan {
+	teams: { runners: { runnerIndex: number; uma: UmaState }[] }[];
+	leftOut: { runnerIndex: number; uma: UmaState }[];
+	/** Reason a team cannot be made, or null. */
+	problem: string | null;
+}
+
+/** Split field runners in order into teams of `teamSize`. Leftover runners sit out. */
+export function planTeamsFromField(runners: UmaState[], teamSize: number): FieldTeamPlan {
+	const size = Math.max(1, Math.floor(teamSize));
+	const need = `${size} runner${size === 1 ? '' : 's'}`;
+	const indexed = runners.map((uma, runnerIndex) => ({ runnerIndex, uma }));
+	if (runners.length < size) {
+		return { teams: [], leftOut: indexed, problem: `Needs ${need}, has ${runners.length}.` };
+	}
+	const teams: FieldTeamPlan['teams'] = [];
+	for (let start = 0; start + size <= runners.length; start += size) {
+		teams.push({ runners: indexed.slice(start, start + size) });
+	}
+	return { teams, leftOut: indexed.slice(teams.length * size), problem: null };
+}
+
+/** Unique team names from a field, as "Field · Team 1", "Field · Team 2", and so on. */
+export function leagueFieldTeamNames(fieldName: string, count: number, existingNames: Iterable<string>): string[] {
+	const names = [...existingNames];
+	const base = cleanName(fieldName, 'Field');
+	const out: string[] = [];
+	for (let i = 0; i < count; i++) {
+		const suffix = ` · Team ${i + 1}`;
+		const stem = base.slice(0, MAX_NAME - suffix.length).trimEnd();
+		const name = uniqueName(stem + suffix, names);
+		names.push(name);
+		out.push(name);
+	}
+	return out;
+}
+
 /**
  * The Rival A and Rival B rows of a saved field as two teams, by its team tags
  * or gate rows (activeTeamTags). Null when either rival does not have exactly
@@ -284,4 +322,30 @@ export function teamEligible(team: LeagueTeam, runnersPerTeam: number): boolean 
 export function tickedInOrder(teams: LeagueTeam[], ticked: Iterable<string>): string[] {
 	const set = new Set(ticked);
 	return teams.filter((t) => set.has(t.id)).map((t) => t.id);
+}
+
+/**
+ * Undo a race import's ticks. Teams the import added are removed, teams it
+ * changed go back to their previous tick unless the user ticked them since.
+ */
+export function restoreImportTicks(
+	current: Iterable<string>,
+	previous: Iterable<string>,
+	importTicked: Iterable<string>,
+	added: Iterable<string>,
+	remaining: Iterable<string>,
+): Set<string> {
+	const next = new Set(current);
+	const before = new Set(previous);
+	const imported = new Set(importTicked);
+	const kept = new Set(remaining);
+	for (const id of added) next.delete(id);
+	for (const id of [...next]) if (!kept.has(id)) next.delete(id);
+	for (const id of kept) {
+		if (!before.has(id) && !imported.has(id)) continue;
+		if (next.has(id) !== imported.has(id)) continue;
+		if (before.has(id)) next.add(id);
+		else next.delete(id);
+	}
+	return next;
 }

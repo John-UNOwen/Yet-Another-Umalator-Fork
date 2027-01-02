@@ -70,3 +70,9 @@ export const visiblePresets: Preset[] = presets.filter(
 // Default to the current CM.
 export const DEFAULT_PRESET =
 	presets.find((p) => p.id === CURRENT_CM_ID) ?? presets[0];
+
+/** What the preset box and its list say. A predicted date shows as (expected date). */
+export function presetLabel(p: Preset): string {
+	const base = `CM ${p.id}: ${p.name}`;
+	return p.confirmed === false ? `${base} (expected ${p.date})` : base;
+}

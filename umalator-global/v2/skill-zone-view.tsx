@@ -110,7 +110,7 @@ export function SkillTrackKey({ skillId, otherCourse, zone, passive, rate, lineR
 		return (
 			<div class="v2-track-key v2-track-key-skill">
 				<div class="v2-track-key-note">
-					{otherCourse ? 'These results are from another course. Press RUN to measure this one.' : 'Click a skill in the table to see where it fires.'}
+					{otherCourse ? 'These results are from another course. Press RUN to measure this one.' : 'Click a skill to see where it activates.'}
 				</div>
 			</div>
 		);
@@ -120,20 +120,20 @@ export function SkillTrackKey({ skillId, otherCourse, zone, passive, rate, lineR
 			<span class="v2-sr-only">{skillDisplayName(skillId)}</span>
 			{zone ? (
 				<div class="v2-track-key-row">
-					<Swatch kind="zone">Can fire: {zoneText(zone)}</Swatch>
+					<Swatch kind="zone">Activation: {zoneText(zone)}</Swatch>
 					<Swatch kind="median">Median: {medianText(zone, passive)}</Swatch>
-					<span class="v2-track-key-note">Where it fired in these races, not every place its condition allows</span>
+					<span class="v2-track-key-note">Where it activated in these races, not everywhere it could</span>
 				</div>
 			) : rate === 0 ? (
-				<div class="v2-track-key-note">This skill didn't fire in these races.</div>
+				<div class="v2-track-key-note">This skill didn't activate in these races.</div>
 			) : rate !== undefined && rate > 0 ? (
-				<div class="v2-track-key-note">This simulation server doesn't report where skills fire.</div>
+				<div class="v2-track-key-note">This sim server doesn't report activations.</div>
 			) : null}
 			{lineRun && (
 				<div class="v2-track-key-row">
 					<Swatch kind="uma1">Without the skill</Swatch>
 					<Swatch kind="uma2">With the skill</Swatch>
-					<span class="v2-track-key-note">Lines: one race of {lineRaces}, the one {LINE_RUNS[lineRun] ?? LINE_RUNS.meanrun}</span>
+					<span class="v2-track-key-note">Lines: race {LINE_RUNS[lineRun] ?? LINE_RUNS.meanrun}, 1 of {lineRaces}</span>
 				</div>
 			)}
 		</div>

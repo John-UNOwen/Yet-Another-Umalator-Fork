@@ -122,7 +122,7 @@ export function RunnerDetails({ runner, onClose }: { runner: RunnerView | null; 
 			</div>
 
 			<section class="v2-cd-section">
-				<h4 class="v2-cd-section-title">Exact placements</h4>
+				<h4 class="v2-cd-section-title">Finishing places</h4>
 				<div class={`v2-cd-places${t.placing.length > 9 ? ' many' : ''}`} style={{ '--places': t.placing.length } as any}>
 					{t.placing.map((n, k) => (
 						<div key={k} class="v2-cd-place" title={`${n.toLocaleString()} race${n === 1 ? '' : 's'}`}>
@@ -238,11 +238,11 @@ export function RunnerDetailsCard({ tallies, roster }: { tallies: CompareTallies
 		? `Runner ${roster.runners.length} (${umaDisplayName(lastRunner.outfitId, 'Mob')})`
 		: `Runner ${roster.runners.length}`;
 	const racedLine = roster.layout === 'h2h'
-		? `From the head-to-head races with Uma 1 and Uma 2 together. ${lastLabel} sits out.`
-		: 'From the races with Uma 1 and with Uma 2 together.';
-	const raceLine = `Each runner's numbers cover ${fieldRaces.toLocaleString('en-US')} races.`;
+		? `From the head-to-head races. ${lastLabel} sits out.`
+		: "From Uma 1's and Uma 2's races.";
+	const raceLine = `${fieldRaces.toLocaleString('en-US')} races per runner.`;
 	const limitLine = tallies.fieldSeedLimit != null
-		? ` Only the first ${tallies.fieldSeedLimit.toLocaleString('en-US')} samples include the other umas.`
+		? ` Only the first ${tallies.fieldSeedLimit.toLocaleString('en-US')} samples count runners.`
 		: '';
 	const visibleViews = showAll ? fieldViews : fieldViews.slice(0, 8);
 	const showField = fieldViews.length > 0 && styles.length > 0;
@@ -250,7 +250,7 @@ export function RunnerDetailsCard({ tallies, roster }: { tallies: CompareTallies
 		<div class="v2-cd-card">
 			<div class="v2-cd-card-header">
 				<Trophy size={15} />
-				<span>Placements and skill activations</span>
+				<span>Places and skill activations</span>
 			</div>
 			<div class="v2-cd-pair">
 				{views.map((v) => (
@@ -268,8 +268,8 @@ export function RunnerDetailsCard({ tallies, roster }: { tallies: CompareTallies
 					<div class="v2-cd-field-head">
 						<h4 class="v2-cd-section-title">By running style</h4>
 						<span class="v2-opt-muted">Chance 1 in {fieldSize} ({pct(1, fieldSize, 1)})</span>
-						<HelpTip ariaLabel="About field umas">
-							<p>These are the field's umas, not your builds. The numbers also depend on each runner's stats and skills, so a fair style test needs runners with equal builds.</p>
+						<HelpTip ariaLabel="About running styles">
+							<p>These are the field's runners, not your umas. Stats and skills count too, so compare styles with equal runners.</p>
 						</HelpTip>
 					</div>
 					<div class="v2-league-table-wrap">
@@ -277,7 +277,7 @@ export function RunnerDetailsCard({ tallies, roster }: { tallies: CompareTallies
 							<thead>
 								<tr>
 									<th class="name">Style</th>
-									<th>Umas</th>
+									<th>Runners</th>
 									<th>Win rate</th>
 									<th>Podium</th>
 									<th>Avg place</th>
@@ -296,7 +296,7 @@ export function RunnerDetailsCard({ tallies, roster }: { tallies: CompareTallies
 							</tbody>
 						</table>
 					</div>
-					<h4 class="v2-cd-section-title v2-cd-field-sub">Other umas</h4>
+					<h4 class="v2-cd-section-title v2-cd-field-sub">Runners</h4>
 					<div class="v2-cd-field-list">
 						{visibleViews.map((v) => (
 							<RunnerRow

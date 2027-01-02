@@ -12,6 +12,7 @@ import { createPortal } from 'preact/compat';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { CircleHelp } from 'lucide-react';
 import { themePortalRoot } from './portal-root';
+import { claimTip, releaseTip } from './tip-hub';
 
 const HOVER_OPEN_MS = 150;
 const HOVER_CLOSE_MS = 200;
@@ -48,6 +49,8 @@ export function HelpTip({ ariaLabel, children }: HelpTipProps) {
 	const overButtonRef = useRef(false);
 	const overCardRef = useRef(false);
 	const focusFirstRef = useRef(false);
+	const tipIdRef = useRef<symbol | null>(null);
+	if (tipIdRef.current === null) tipIdRef.current = Symbol('help-tip');
 
 	const clearHoverTimer = useCallback(() => {
 		if (hoverTimerRef.current != null) {
@@ -71,6 +74,7 @@ export function HelpTip({ ariaLabel, children }: HelpTipProps) {
 		overButtonRef.current = false;
 		overCardRef.current = false;
 		focusFirstRef.current = false;
+		releaseTip(tipIdRef.current!);
 		setOpen(false);
 		setPos(null);
 	}, [clearHoverTimer, clearCloseTimer]);
@@ -81,8 +85,9 @@ export function HelpTip({ ariaLabel, children }: HelpTipProps) {
 		focusFirstRef.current = focusCard;
 		openRef.current = true;
 		pinnedRef.current = true;
+		claimTip(tipIdRef.current!, close);
 		setOpen(true);
-	}, [clearHoverTimer, clearCloseTimer]);
+	}, [clearHoverTimer, clearCloseTimer, close]);
 
 	const scheduleClose = useCallback(() => {
 		if (pinnedRef.current || !openRef.current || overButtonRef.current || overCardRef.current) return;
@@ -104,6 +109,7 @@ export function HelpTip({ ariaLabel, children }: HelpTipProps) {
 			if (!overButtonRef.current || openRef.current) return;
 			clearCloseTimer();
 			openRef.current = true;
+			claimTip(tipIdRef.current!, close);
 			setOpen(true);
 		}, HOVER_OPEN_MS);
 	};
@@ -146,6 +152,7 @@ export function HelpTip({ ariaLabel, children }: HelpTipProps) {
 	useEffect(() => () => {
 		clearHoverTimer();
 		clearCloseTimer();
+		releaseTip(tipIdRef.current!);
 	}, [clearHoverTimer, clearCloseTimer]);
 
 	// Escape closes the card, and focus goes back to the button only when the card held it.

@@ -1,13 +1,12 @@
 /**
- * Mobile Bottom Navigation
- * Shows on screens < 768px, replaces side tabs
+ * Phone bottom nav: Uma, RUN and More. Track and Mode live in the header.
  *
  * Copyright (c) 2026 TheCing (https://github.com/TheCing/uma-tools)
  * Licensed under GPL-3.0-or-later
  */
 
 import { h } from 'preact';
-import { MapPin, Users, Settings, Play } from 'lucide-react';
+import { Users, Settings, Play, Square, X } from 'lucide-react';
 
 export type MobileView = 'track' | 'uma' | 'settings';
 
@@ -15,22 +14,15 @@ interface MobileNavProps {
 	activeView: MobileView;
 	onViewChange: (view: MobileView) => void;
 	onRun: () => void;
-	isRunning?: boolean;
-	/** Overrides the RUN label, e.g. STOP while the optimizer is searching. */
-	runLabel?: string;
+	/** RUN, STOP, or a waiting label. */
+	runLabel: string;
+	isStopping?: boolean;
+	isWaiting?: boolean;
 }
 
-export function MobileNav({ activeView, onViewChange, onRun, isRunning, runLabel }: MobileNavProps) {
+export function MobileNav({ activeView, onViewChange, onRun, runLabel, isStopping, isWaiting }: MobileNavProps) {
 	return (
 		<nav class="v2-mobile-nav">
-			<button
-				type="button"
-				class={`v2-mobile-nav-item ${activeView === 'track' ? 'active' : ''}`}
-				onClick={() => onViewChange('track')}
-			>
-				<MapPin size={20} />
-				<span>Track</span>
-			</button>
 			<button
 				type="button"
 				class={`v2-mobile-nav-item ${activeView === 'uma' ? 'active' : ''}`}
@@ -41,12 +33,11 @@ export function MobileNav({ activeView, onViewChange, onRun, isRunning, runLabel
 			</button>
 			<button
 				type="button"
-				class="v2-mobile-nav-run"
+				class={`v2-mobile-nav-run${isStopping ? ' stop' : ''}${isWaiting ? ' waiting' : ''}`}
 				onClick={onRun}
-				disabled={isRunning}
 			>
-				<Play size={24} />
-				<span>{isRunning ? 'Running' : runLabel ?? 'RUN'}</span>
+				{isStopping ? <Square size={24} /> : isWaiting ? <X size={24} /> : <Play size={24} />}
+				<span>{runLabel}</span>
 			</button>
 			<button
 				type="button"

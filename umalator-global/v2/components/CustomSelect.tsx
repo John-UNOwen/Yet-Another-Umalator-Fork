@@ -11,6 +11,7 @@ import { createPortal } from 'preact/compat';
 import { useState, useRef, useEffect, useLayoutEffect } from 'preact/hooks';
 import { ChevronDown, Check } from 'lucide-react';
 import { themePortalRoot } from './portal-root';
+import { placeMenu, effectiveZoom, type MenuRect } from './menu-fit';
 
 export interface SelectOption {
 	value: string | number | null;
@@ -18,10 +19,18 @@ export interface SelectOption {
 	disabled?: boolean;
 }
 
-interface DropdownPosition {
+interface OpenState {
+	zoom: number;
+	trigger: MenuRect;
+	width: number;
+}
+
+interface SelectPlacement {
 	top: number;
 	left: number;
 	width: number;
+	maxHeight: number;
+	zoom: number;
 }
 
 interface CustomSelectProps {
@@ -31,6 +40,7 @@ interface CustomSelectProps {
 	placeholder?: string;
 	disabled?: boolean;
 	className?: string;
+	ariaLabel?: string;
 }
 
 export function CustomSelect({
@@ -39,27 +49,73 @@ export function CustomSelect({
 	options,
 	placeholder = 'Select...',
 	disabled = false,
-	className = ''
+	className = '',
+	ariaLabel,
 }: CustomSelectProps) {
-	const [isOpen, setIsOpen] = useState(false);
-	const [position, setPosition] = useState<DropdownPosition | null>(null);
+	const [open, setOpen] = useState<OpenState | null>(null);
+	const [placement, setPlacement] = useState<SelectPlacement | null>(null);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const triggerRef = useRef<HTMLButtonElement>(null);
 	const dropdownRef = useRef<HTMLDivElement>(null);
+	const naturalHeightRef = useRef<number | null>(null);
 
 	const selectedOption = options.find(opt => opt.value === value);
+	const valueLabel = selectedOption ? selectedOption.label : placeholder;
+	// The trigger's name carries both what the select is and what it shows,
+	// without repeating a label the shown text already starts with.
+	const namesItself = !!ariaLabel && (valueLabel === ariaLabel || valueLabel.startsWith(`${ariaLabel}:`));
+	const accessibleName = ariaLabel && !namesItself ? `${ariaLabel}: ${valueLabel}` : valueLabel;
+	const isOpen = open !== null;
 
-	// Calculate dropdown position when opening
-	useLayoutEffect(() => {
-		if (isOpen && triggerRef.current) {
-			const rect = triggerRef.current.getBoundingClientRect();
-			setPosition({
-				top: rect.bottom + 4,
-				left: rect.left,
-				width: rect.width
-			});
+	const openMenu = () => {
+		const trigger = triggerRef.current;
+		if (!trigger) return;
+		const rect = trigger.getBoundingClientRect();
+		naturalHeightRef.current = null;
+		setPlacement(null);
+		setOpen({
+			zoom: effectiveZoom(trigger),
+			trigger: { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right },
+			width: rect.width,
+		});
+	};
+	const close = (refocus: boolean) => {
+		setOpen(null);
+		setPlacement(null);
+		if (refocus) triggerRef.current?.focus();
+	};
+	const reposition = () => {
+		const trigger = triggerRef.current;
+		const naturalHeight = naturalHeightRef.current;
+		if (!trigger || !open || naturalHeight == null || placement == null) return;
+		const rect = trigger.getBoundingClientRect();
+		if (rect.bottom < 0 || rect.top > window.innerHeight) {
+			setOpen(null);
+			setPlacement(null);
+			return;
 		}
-	}, [isOpen]);
+		const next = placeMenu({
+			trigger: { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right },
+			viewport: { width: window.innerWidth, height: window.innerHeight },
+			menu: { width: rect.width, height: naturalHeight },
+			align: 'stretch',
+		});
+		setPlacement({ ...next, zoom: placement.zoom });
+	};
+
+	// Measure the hidden menu at the trigger's width, then fit it to the viewport.
+	useLayoutEffect(() => {
+		if (!open || placement || !dropdownRef.current) return;
+		const menuRect = dropdownRef.current.getBoundingClientRect();
+		naturalHeightRef.current = menuRect.height;
+		const next = placeMenu({
+			trigger: open.trigger,
+			viewport: { width: window.innerWidth, height: window.innerHeight },
+			menu: { width: open.width, height: menuRect.height },
+			align: 'stretch',
+		});
+		setPlacement({ ...next, zoom: open.zoom });
+	}, [open, placement]);
 
 	// Close on outside click (check both container and portal dropdown)
 	useEffect(() => {
@@ -68,7 +124,7 @@ export function CustomSelect({
 			const clickedContainer = containerRef.current?.contains(target);
 			const clickedDropdown = dropdownRef.current?.contains(target);
 			if (!clickedContainer && !clickedDropdown) {
-				setIsOpen(false);
+				close(false);
 			}
 		}
 		if (isOpen) {
@@ -79,20 +135,16 @@ export function CustomSelect({
 
 	const optionButtons = () =>
 		Array.from(dropdownRef.current?.querySelectorAll<HTMLButtonElement>('button:not([disabled])') ?? []);
-	const close = (refocus: boolean) => {
-		setIsOpen(false);
-		if (refocus) triggerRef.current?.focus();
-	};
 
-	// The list is portaled to <body>, out of the Tab order, so keyboard use needs
-	// focus moved into it: the chosen option first, then the arrow keys walk it.
+	// The list sits outside the trigger, so keyboard focus moves into it:
+	// the chosen option, then arrow keys.
 	useEffect(() => {
-		if (!isOpen || !position) return;
+		if (!open || !placement) return;
 		const items = optionButtons();
 		const chosen = dropdownRef.current?.querySelector<HTMLButtonElement>('button.selected:not([disabled])');
 		(chosen ?? items[0])?.focus({ preventScroll: true });
 		chosen?.scrollIntoView({ block: 'nearest' });
-	}, [isOpen, position]);
+	}, [open, placement]);
 
 	useEffect(() => {
 		function handleKey(e: KeyboardEvent) {
@@ -118,32 +170,55 @@ export function CustomSelect({
 		}
 	}, [isOpen]);
 
-	// Close on scroll outside dropdown (but allow scrolling inside)
+	// A portalled list follows its trigger on scroll and resize.
 	useEffect(() => {
 		function handleScroll(e: Event) {
-			// Don't close if scrolling inside the dropdown
+			// Don't reposition while scrolling inside the dropdown.
 			if (dropdownRef.current?.contains(e.target as Node)) {
 				return;
 			}
-			setIsOpen(false);
+			reposition();
+		}
+		function handleResize() {
+			reposition();
 		}
 		if (isOpen) {
 			window.addEventListener('scroll', handleScroll, true);
-			return () => window.removeEventListener('scroll', handleScroll, true);
+			window.addEventListener('resize', handleResize);
+			return () => {
+				window.removeEventListener('scroll', handleScroll, true);
+				window.removeEventListener('resize', handleResize);
+			};
 		}
-	}, [isOpen]);
+	}, [isOpen, placement]);
 
-	const dropdownContent = isOpen && position && createPortal(
+	const style = open
+		? placement
+			? {
+				position: 'fixed',
+				top: `${placement.top / placement.zoom}px`,
+				left: `${placement.left / placement.zoom}px`,
+				width: `${placement.width / placement.zoom}px`,
+				maxHeight: `${placement.maxHeight / placement.zoom}px`,
+				zoom: placement.zoom,
+			}
+			: {
+				position: 'fixed',
+				top: '0px',
+				left: '0px',
+				width: `${open.width / open.zoom}px`,
+				maxHeight: 'none',
+				zoom: open.zoom,
+				visibility: 'hidden',
+			}
+		: undefined;
+
+	const dropdownContent = open && createPortal(
 		<div
 			ref={dropdownRef}
 			class="v2-select-dropdown v2-select-dropdown-portal"
 			role="listbox"
-			style={{
-				position: 'fixed',
-				top: `${position.top}px`,
-				left: `${position.left}px`,
-				width: `${position.width}px`
-			}}
+			style={style as any}
 		>
 			{options.map(option => (
 				<button
@@ -180,17 +255,18 @@ export function CustomSelect({
 					class="v2-select-trigger"
 					aria-haspopup="listbox"
 					aria-expanded={isOpen}
-					onClick={() => !disabled && setIsOpen(!isOpen)}
+					aria-label={accessibleName}
+					onClick={() => !disabled && (isOpen ? close(false) : openMenu())}
 					onKeyDown={(e) => {
 						if (!isOpen && !disabled && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
 							e.preventDefault();
-							setIsOpen(true);
+							openMenu();
 						}
 					}}
 					disabled={disabled}
 				>
 					<span class="v2-select-value">
-						{selectedOption ? selectedOption.label : placeholder}
+						{valueLabel}
 					</span>
 					<ChevronDown className="v2-select-chevron" size={14} />
 				</button>

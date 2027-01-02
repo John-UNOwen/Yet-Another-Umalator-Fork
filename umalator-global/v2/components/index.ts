@@ -34,8 +34,6 @@ export type { TabItem } from './Tabs';
 
 export { Badge } from './Badge';
 
-export { Textarea } from './Textarea';
-
 export { NumberInput } from './NumberInput';
 
 export { SegmentedControl } from './SegmentedControl';

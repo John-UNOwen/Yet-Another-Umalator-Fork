@@ -30,6 +30,6 @@ export function compareDisplayTallies(gs: CompareOwnSource): CompareDisplayTalli
 export function skillActivationNote(activationRaces: number, races: number): { text: string; title: string } {
 	return {
 		text: `share of ${activationRaces} races`,
-		title: activationRaces === races ? '' : 'Head-to-head counts skills in one race of each mirrored pair.',
+		title: activationRaces === races ? '' : 'Head-to-head counts skills in half the races.',
 	};
 }

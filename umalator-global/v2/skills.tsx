@@ -10,6 +10,8 @@ import { h, Fragment } from 'preact';
 import { useState, useMemo, useCallback, useRef, useEffect } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
 import { themePortalRoot } from './components/portal-root';
+import { layerWasOpen } from './components/escape-layers';
+import { lockPageScroll } from './components/scroll-lock';
 import { X, Search, Plus, ArrowUpDown, ChevronDown, GitCompare } from 'lucide-react';
 import { Dropdown, SegmentedControl, useBackdropClose } from './components';
 
@@ -539,7 +541,7 @@ export function SkillChip({
 
 						{onPositionChange && (
 							<div class="v2-skill-detail-row v2-skill-force-position">
-								<label class="v2-skill-detail-label">Force @ position (m):</label>
+								<label class="v2-skill-detail-label">Activate at (m):</label>
 								<input
 									type="number"
 									class="v2-force-position-input"
@@ -576,7 +578,7 @@ interface SkillDetailsBodyProps {
 export function SkillDetailsBody({ skillId, skill, courseDistance, lv }: SkillDetailsBodyProps) {
 	const alternatives = skill?.alternatives;
 	if (!alternatives || alternatives.length === 0) {
-		return <div class="v2-skill-detail-row"><span class="v2-skill-detail-value">No alternatives defined.</span></div>;
+		return <div class="v2-skill-detail-row"><span class="v2-skill-detail-value">No details for this skill.</span></div>;
 	}
 	const hasMultipleAlternatives = alternatives.length > 1;
 
@@ -715,13 +717,9 @@ export function SkillPickerModal({ isOpen, onClose, onSelect, onRemove, selected
 
 	// Focus input and lock body scroll when opened
 	useEffect(() => {
-		if (isOpen) {
-			document.body.style.overflow = 'hidden';
-			if (inputRef.current) inputRef.current.focus();
-		} else {
-			document.body.style.overflow = '';
-		}
-		return () => { document.body.style.overflow = ''; };
+		if (!isOpen) return;
+		inputRef.current?.focus();
+		return lockPageScroll();
 	}, [isOpen]);
 
 	// Toggle a filter (clicking same filter twice clears it)
@@ -823,10 +821,19 @@ export function SkillPickerModal({ isOpen, onClose, onSelect, onRemove, selected
 			e.preventDefault();
 			const idx = activeIdx >= 0 && activeIdx < len ? activeIdx : 0;
 			toggleSkill(filteredSkills[idx]);
-		} else if (e.key === 'Escape') {
-			onClose();
 		}
-	}, [filteredSkills, activeIdx, toggleSkill, onClose]);
+	}, [filteredSkills, activeIdx, toggleSkill]);
+
+	// Escape works from any control in the picker. An open sort menu closes first.
+	useEffect(() => {
+		if (!isOpen) return;
+		const onEscape = (e: KeyboardEvent) => {
+			if (e.key !== 'Escape' || e.isComposing || layerWasOpen(e, '.v2-dropdown-menu')) return;
+			onClose();
+		};
+		document.addEventListener('keydown', onEscape);
+		return () => document.removeEventListener('keydown', onEscape);
+	}, [isOpen, onClose]);
 
 	// Scroll active item into view
 	useEffect(() => {
@@ -916,7 +923,7 @@ export function SkillPickerModal({ isOpen, onClose, onSelect, onRemove, selected
 						</div>
 						<div class="v2-filter-divider" />
 						<div class="v2-filter-group strategy">
-							<span class="v2-filter-label">Strategy</span>
+							<span class="v2-filter-label">Style</span>
 							<div class="v2-filter-chips">
 								{STRATEGY_FILTERS.map(f => (
 									<button
@@ -1008,7 +1015,7 @@ export function SkillPickerModal({ isOpen, onClose, onSelect, onRemove, selected
 									onChange={(e) => setShowUnreleased((e.target as HTMLInputElement).checked)}
 								/>
 								<span class="v2-switch-slider" />
-								<span class="v2-switch-label">Show Unreleased ({notInGame.skills.length})</span>
+								<span class="v2-switch-label">Show unreleased ({notInGame.skills.length})</span>
 							</label>
 						</div>
 					)}
@@ -1201,14 +1208,14 @@ export function SkillsSection({ skills, onChange, courseDistance, forcedSkillPos
 					onClick={() => setIsPickerOpen(true)}
 				>
 					<Plus size={14} />
-					Add Skill
+					Add skill
 				</button>
 				{templateIds.length > 0 && (
 					<button
 						type="button"
 						class="v2-add-skill-btn"
 						onClick={handleAddTemplate}
-						title="Add base mid-leg skills (style + distance corners/straightaways ◎)"
+						title="Add the basic ◎ corner and straightaway skills for this style and distance"
 					>
 						<Plus size={14} />
 						Template

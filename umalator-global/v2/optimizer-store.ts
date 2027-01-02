@@ -16,6 +16,7 @@ import {
 	TUNING_LIMITS,
 } from './engines/globalsim/optimizer/config';
 import { MAX_HINT_LEVEL } from './skill-chart-utils';
+import { sameValue } from './session-sync';
 import { validateAndParseUmaJson } from './storage';
 
 export const OPTIMIZER_RECORD_KEY = 'umalator_v2_optimizer';
@@ -221,7 +222,7 @@ export function storedCareerFromImport(imp: CareerImport, fallbackOutfit: string
 
 /** The career active for an outfit, or null when it is parked for another. */
 export function activeCareer(career: StoredCareer | null | undefined, outfitId: string): StoredCareer | null {
-	return career && outfitId && career.outfitId === outfitId ? career : null;
+	return career && career.outfitId === outfitId ? career : null;
 }
 
 /** The SP budget to show: the active career's own one, else the pane's own.
@@ -244,8 +245,8 @@ export function budgetEdit(
 
 function parseCareer(raw: unknown, known?: ReadonlySet<string> | null): StoredCareer | null {
 	if (!isObj(raw)) return null;
-	const outfitId = typeof raw.outfitId === 'string' ? raw.outfitId : '';
-	if (!outfitId) return null;
+	if (typeof raw.outfitId !== 'string') return null;
+	const outfitId = raw.outfitId;
 	if (raw.format !== 'dump' && raw.format !== 'snapshot') return null;
 	const budget = finite(raw.budget) ? clamp(Math.round(raw.budget), 0, MAX_SP_BUDGET) : null;
 	const aptitudes = parseCareerAptitudes(raw.aptitudes);
@@ -631,29 +632,52 @@ export function loadOptimizerRecord(
 	}
 }
 
+const SETTINGS_KEYS = Object.keys(DEFAULT_SETTINGS) as (keyof StoredSettings)[];
+const POOL_SETTINGS = ['poolIds', 'chosen', 'mustHave', 'parkedMust'] as const;
+const POOL_SET = new Set<string>(POOL_SETTINGS);
+
+/** Keep stored settings this tab did not edit. Settings and the pool move as units. */
+export function mergeOptimizerSettings(
+	base: StoredSettings | null,
+	ours: StoredSettings,
+	theirs: StoredSettings | null,
+): StoredSettings {
+	if (!theirs || !base) return ours;
+	const out: Record<string, unknown> = { ...theirs };
+	const poolChanged = POOL_SETTINGS.some((key) => !sameValue(base[key], ours[key]));
+	for (const key of SETTINGS_KEYS) {
+		if (POOL_SET.has(key)) continue;
+		if (!sameValue(base[key], ours[key])) out[key] = ours[key];
+	}
+	// A reload compares chosen with poolIds, so a pool edit carries all four.
+	if (poolChanged) for (const key of POOL_SETTINGS) out[key] = ours[key];
+	return out as unknown as StoredSettings;
+}
+
 /** Write the record. A failure (storage off, quota, or a record past the cap)
  *  returns false and never throws, so a run is never broken by saving it. */
 export function saveOptimizerRecord(
 	settings: StoredSettings,
 	snapshot: RunSnapshot | null,
 	store?: Pick<Storage, 'setItem' | 'getItem'> | null,
+	base?: StoredSettings | null,
 ): boolean {
 	try {
 		const s = store === undefined ? localStore() : store;
-		const record = encodeRecord(settings, snapshot);
-		// Another tab may have saved a newer run while this one was open. A
-		// settings save here must not drop it, and an older run must not win.
-		let existingRun: StoredRun | null = null;
+		// Another tab may have saved a newer run or settings this tab did not
+		// touch while it was open.
+		let existing: { settings: StoredSettings; snapshot: RunSnapshot | null } | null = null;
 		try {
 			const raw = s?.getItem?.(OPTIMIZER_RECORD_KEY);
-			if (raw) {
-				const existing = parseRecord(JSON.parse(raw), null);
-				if (existing?.snapshot && existing.snapshot.ranAt > (record.run?.ranAt ?? -Infinity)) {
-					existingRun = runSnapshotToStored(existing.snapshot);
-				}
-			}
+			if (raw) existing = parseRecord(JSON.parse(raw), null);
 		} catch {
-			existingRun = null;
+			existing = null;
+		}
+		const mergedSettings = mergeOptimizerSettings(base ?? null, settings, existing?.settings ?? null);
+		const record = encodeRecord(mergedSettings, snapshot);
+		let existingRun: StoredRun | null = null;
+		if (existing?.snapshot && existing.snapshot.ranAt > (record.run?.ranAt ?? -Infinity)) {
+			existingRun = runSnapshotToStored(existing.snapshot);
 		}
 		const finalRecord: StoredOptimizerRecord = { ...record, run: existingRun ?? record.run };
 		const text = JSON.stringify(finalRecord);
@@ -727,22 +751,22 @@ export function parseHintSets(
 	savedCareerOutfit?: string | null,
 ): HintSets {
 	const careerFor = (hints: Map<string, number>): { outfitId: string; hints: Map<string, number> } | null =>
-		savedCareerOutfit ? { outfitId: savedCareerOutfit, hints } : null;
+		savedCareerOutfit != null ? { outfitId: savedCareerOutfit, hints } : null;
 	if (!isObj(raw) || (raw.version !== 1 && raw.version !== HINTS_RECORD_VERSION)) {
 		return { own: new Map(), career: careerFor(new Map()) };
 	}
 	if (raw.version === 1) {
 		const legacy = hintMap(raw.hints, known);
-		if (savedCareerOutfit) return { own: new Map(), career: { outfitId: savedCareerOutfit, hints: legacy } };
+		if (savedCareerOutfit != null) return { own: new Map(), career: { outfitId: savedCareerOutfit, hints: legacy } };
 		return { own: legacy, career: null };
 	}
 	const own = hintMap(raw.hints, known);
 	let stored: { outfitId: string; hints: Map<string, number> } | null = null;
-	if (isObj(raw.career) && typeof raw.career.outfitId === 'string' && raw.career.outfitId) {
+	if (isObj(raw.career) && typeof raw.career.outfitId === 'string') {
 		stored = { outfitId: raw.career.outfitId, hints: hintMap(raw.career.hints, known) };
 	}
 	if (savedCareerOutfit === undefined) return { own, career: stored };
-	if (!savedCareerOutfit) return { own, career: null };
+	if (savedCareerOutfit === null) return { own, career: null };
 	if (stored && stored.outfitId === savedCareerOutfit) return { own, career: stored };
 	return { own, career: { outfitId: savedCareerOutfit, hints: new Map() } };
 }
@@ -776,9 +800,59 @@ export function saveHintSets(
 	}
 }
 
+function sameHintMap(a: ReadonlyMap<string, number>, b: ReadonlyMap<string, number>): boolean {
+	if (a.size !== b.size) return false;
+	for (const [id, level] of a) if (b.get(id) !== level) return false;
+	return true;
+}
+
+function sameCareerHints(
+	a: HintSets['career'],
+	b: HintSets['career'],
+): boolean {
+	if (!a || !b) return a === b;
+	return a.outfitId === b.outfitId && sameHintMap(a.hints, b.hints);
+}
+
+export function sameHintSets(a: HintSets, b: HintSets): boolean {
+	return sameHintMap(a.own, b.own) && sameCareerHints(a.career, b.career);
+}
+
+/** Keep the hint set this tab did not change. Own and career sets are whole units. */
+export function mergeHintSets(base: HintSets, ours: HintSets, theirs: HintSets): HintSets {
+	const own = sameHintMap(base.own, ours.own) ? new Map(theirs.own) : new Map(ours.own);
+	const career = sameCareerHints(base.career, ours.career)
+		? (theirs.career ? { outfitId: theirs.career.outfitId, hints: new Map(theirs.career.hints) } : null)
+		: (ours.career ? { outfitId: ours.career.outfitId, hints: new Map(ours.career.hints) } : null);
+	return { own, career };
+}
+
+export function saveHintSetsMerged(
+	base: HintSets | null,
+	sets: HintSets,
+	store?: Pick<Storage, 'setItem' | 'getItem'> | null,
+): boolean {
+	try {
+		if (base && sameHintSets(base, sets)) return true;
+		const s = store === undefined ? localStore() : store;
+		let theirs: HintSets | null = null;
+		try {
+			const text = s?.getItem?.(SKILL_HINTS_KEY);
+			if (text) theirs = parseHintSets(JSON.parse(text));
+		} catch {
+			theirs = null;
+		}
+		const merged = base && theirs ? mergeHintSets(base, sets, theirs) : sets;
+		s?.setItem?.(SKILL_HINTS_KEY, JSON.stringify(encodeHintSets(merged)));
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 /** The career set active for an outfit, else null when it is parked or absent. */
 export function activeCareerHints(sets: HintSets, outfitId: string) {
-	return sets.career && outfitId && sets.career.outfitId === outfitId ? sets.career : null;
+	return sets.career && sets.career.outfitId === outfitId ? sets.career : null;
 }
 
 /** The hint map the Skill chart and optimizer share for this outfit. */

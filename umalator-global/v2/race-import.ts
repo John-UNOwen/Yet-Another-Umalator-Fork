@@ -289,7 +289,7 @@ export function parseRaceImport(json: unknown, fallbackCourseId: number): RaceIm
 		const found = courseFor(obj.raceCourseSet?.id);
 		const course = found ?? fallback;
 		if (!course) return null;
-		if (!found) warnings.push("The app doesn't know this race's course, so aptitudes were picked for the selected course.");
+		if (!found) warnings.push("Unknown course, so aptitudes are for the selected one.");
 		const team = new Set<number>(
 			Array.isArray(obj.playerTeamMemberArray) ? obj.playerTeamMemberArray.map((m: any) => m?.horseIndex).filter(isNum) : [],
 		);
@@ -332,7 +332,7 @@ export function parseRaceImport(json: unknown, fallbackCourseId: number): RaceIm
 		const found = courseFor(obj.detectedCourseId);
 		const course = found ?? fallback;
 		if (!course) return null;
-		if (!found) warnings.push("The app doesn't know this race's course, so aptitudes were picked for the selected course.");
+		if (!found) warnings.push("Unknown course, so aptitudes are for the selected one.");
 		const horses = recs
 			.map((r) => convertHorse(r, course.course, { isPlayer: false, isTeam: false }))
 			.filter((h): h is RaceHorse => h !== null);

@@ -11,6 +11,7 @@ import { createPortal } from 'preact/compat';
 import { themePortalRoot } from './portal-root';
 import type { ComponentChildren } from 'preact';
 import { useState, useRef, useEffect, useCallback, useLayoutEffect } from 'preact/hooks';
+import { claimTip, releaseTip } from './tip-hub';
 
 type TooltipPosition = 'top' | 'bottom' | 'left' | 'right';
 
@@ -36,10 +37,13 @@ export function Tooltip({
 	className = '',
 }: TooltipProps) {
 	const [isVisible, setIsVisible] = useState(false);
+	const [armed, setArmed] = useState(false);
 	const [coords, setCoords] = useState<Coords>({ x: 0, y: 0, ready: false });
 	const triggerRef = useRef<HTMLDivElement>(null);
 	const tooltipRef = useRef<HTMLDivElement>(null);
 	const timeoutRef = useRef<number | null>(null);
+	const tipIdRef = useRef<symbol | null>(null);
+	if (tipIdRef.current === null) tipIdRef.current = Symbol('tooltip');
 
 	const calculatePosition = useCallback(() => {
 		if (!triggerRef.current) return;
@@ -67,30 +71,61 @@ export function Tooltip({
 		setCoords({ x, y, ready: true });
 	}, [position]);
 
-	const showTooltip = useCallback(() => {
-		timeoutRef.current = window.setTimeout(() => {
-			calculatePosition();
-			setIsVisible(true);
-		}, delay);
-	}, [delay, calculatePosition]);
-
 	const hideTooltip = useCallback(() => {
-		if (timeoutRef.current) {
+		if (timeoutRef.current != null) {
 			clearTimeout(timeoutRef.current);
 			timeoutRef.current = null;
 		}
+		releaseTip(tipIdRef.current!);
+		setArmed(false);
 		setIsVisible(false);
 		setCoords({ x: 0, y: 0, ready: false });
 	}, []);
 
+	const showTooltip = useCallback(() => {
+		if (timeoutRef.current != null) {
+			clearTimeout(timeoutRef.current);
+			timeoutRef.current = null;
+		}
+		setArmed(true);
+		timeoutRef.current = window.setTimeout(() => {
+			timeoutRef.current = null;
+			calculatePosition();
+			claimTip(tipIdRef.current!, hideTooltip);
+			setArmed(false);
+			setIsVisible(true);
+		}, delay);
+	}, [delay, calculatePosition, hideTooltip]);
+
 	// Cleanup on unmount
 	useEffect(() => {
 		return () => {
-			if (timeoutRef.current) {
+			if (timeoutRef.current != null) {
 				clearTimeout(timeoutRef.current);
 			}
+			releaseTip(tipIdRef.current!);
 		};
 	}, []);
+
+	// A visible or pending tooltip goes away on scroll, press, click or Escape.
+	useEffect(() => {
+		if (!isVisible && !armed) return;
+		const onScroll = () => hideTooltip();
+		const onPress = () => hideTooltip();
+		const onKeyDown = (e: KeyboardEvent) => {
+			if (e.key === 'Escape') hideTooltip();
+		};
+		window.addEventListener('scroll', onScroll, true);
+		document.addEventListener('pointerdown', onPress, true);
+		document.addEventListener('click', onPress, true);
+		document.addEventListener('keydown', onKeyDown);
+		return () => {
+			window.removeEventListener('scroll', onScroll, true);
+			document.removeEventListener('pointerdown', onPress, true);
+			document.removeEventListener('click', onPress, true);
+			document.removeEventListener('keydown', onKeyDown);
+		};
+	}, [isVisible, armed, hideTooltip]);
 
 	// Adjust position after render if tooltip overflows viewport
 	useLayoutEffect(() => {
@@ -142,8 +177,10 @@ export function Tooltip({
 		<div
 			ref={triggerRef}
 			class={`v2-tooltip-trigger ${className}`}
-			onMouseEnter={showTooltip}
-			onMouseLeave={hideTooltip}
+			onPointerEnter={(e: PointerEvent) => { if (e.pointerType !== 'touch') showTooltip(); }}
+			onPointerLeave={(e: PointerEvent) => { if (e.pointerType !== 'touch') hideTooltip(); }}
+			onPointerDown={hideTooltip}
+			onClick={hideTooltip}
 			// Keyboard focus only: a dialog hands focus back to the button that opened it,
 			// and a mouse user would then see the tooltip pop up over the page.
 			onFocus={(e: FocusEvent) => { if ((e.target as Element).matches?.(':focus-visible')) showTooltip(); }}

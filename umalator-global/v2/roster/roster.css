@@ -46,7 +46,7 @@
 }
 .rosterStatLabel { font-size: var(--font-xs); color: var(--color-text-muted); }
 .rosterStatValue { font-weight: 700; color: var(--color-text); }
-.rosterStatRank { font-size: var(--font-xs); color: var(--color-text-muted); }
+.rosterStatRank { display: block; width: 20px; height: 20px; margin: 2px auto 0; object-fit: contain; }
 
 .rosterCardApts { display: flex; flex-direction: column; gap: 2px; }
 .rosterAptRow { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-size: var(--font-sm); }

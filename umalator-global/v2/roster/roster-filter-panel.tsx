@@ -58,7 +58,7 @@ export function RosterFilterPanel({ filters, onChange, sort, onSortChange, avail
 		<div class="rosterFilters">
 			<div
 				class="rosterFilterRow"
-				title="No timestamps, so Newest uses uma.guide's export order"
+				title="Newest uses uma.guide's export order"
 			>
 				<span class="rosterFilterLabel">Sort</span>
 				<CustomSelect
@@ -129,7 +129,7 @@ export function RosterFilterPanel({ filters, onChange, sort, onSortChange, avail
 				)}
 				{allMatches.length > MAX_SKILL_MATCHES && (
 					<div class="rosterSkillMatchesMore">
-						Showing {MAX_SKILL_MATCHES} of {allMatches.length} matches — refine your search.
+						Showing {MAX_SKILL_MATCHES} of {allMatches.length} matches. Refine your search.
 					</div>
 				)}
 			</div>
@@ -137,7 +137,7 @@ export function RosterFilterPanel({ filters, onChange, sort, onSortChange, avail
 			<div class="rosterFilterFooter">
 				{/* activeFilterCount counts active CONSTRAINTS, not categories: each aptitude
 				    threshold counts separately, so "filters active" (not "dimensions"). */}
-				<span>{activeFilterCount(filters)} filters active</span>
+				<span>{activeFilterCount(filters)} filter{activeFilterCount(filters) === 1 ? '' : 's'} active</span>
 				<Button variant="ghost" onClick={() => onChange(EMPTY_FILTERS)}>
 					Clear filters
 				</Button>

@@ -57,20 +57,26 @@ import {
 import { NotificationBanner } from "./components/NotificationBanner";
 import { UndoNoticeHost, showUndoNotice, UNDO_NOTICE_MS } from "./components/UndoNotice";
 import { themePortalRoot } from "./components/portal-root";
+import { useEscapeDismiss } from "./escape-dismiss";
 import { ResetDismissedButton } from "./components/ResetDismissedButton";
-import { useConfirmPrompt } from "./components/ConfirmDialog";
+import { ConfirmDialog, useConfirmPrompt } from "./components/ConfirmDialog";
+import { dismissPrompt, isDismissed, subscribeDismissed } from "./dismissed-prompts";
+import { UmaBrief } from "./uma-brief";
+import { revealOnce } from "./run-view";
 import {
   MessageSquare,
   Minus,
   Plus,
   LayoutGrid,
+  Copy,
   Wand2,
   UserPen,
   Users,
+  Square,
 } from "lucide-react";
 import { V2TrackSelect } from "./track-select";
 import { CompactConditions, ConditionGroups, GlobalsimFieldControls } from "./conditions";
-import { presets, visiblePresets, DEFAULT_PRESET, EventType } from "./presets";
+import { presets, visiblePresets, presetLabel, DEFAULT_PRESET, EventType } from "./presets";
 import { V2UmaPanel, UmaState, defaultUmaState } from "./uma-panel";
 import { TraineesTab } from "./trainees-tab";
 import { UmasHub, UmasView } from "./umas-hub";
@@ -80,6 +86,8 @@ import { VelocityOverlay } from "./velocity-overlay";
 import { SkillZoneOverlay, SkillTrackKey, CompareTrackKey } from "./skill-zone-view";
 import { summarizeSpans } from "./skill-zone";
 import { SkillChartPane } from "./skill-chart-pane";
+import { mergeChartResults } from "./skill-chart-rows";
+import type { SkillChartResult } from "./skill-chart-types";
 import { OptimizerPane, OptimizerControl } from "./optimizer-pane";
 import {
   clearCareerHints,
@@ -89,7 +97,7 @@ import {
   loadHintSets,
   loadOptimizerRecord,
   parseHintSets,
-  saveHintSets,
+  saveHintSetsMerged,
   setCareerHints,
   type HintSets,
   type StoredCareer,
@@ -98,8 +106,6 @@ import { PoolExclusionList } from "./pool-exclusions";
 import { mergeCareerUma, type CareerImport, type CourseAptitudeFix } from "./career-import";
 import { CareerCourseFix } from "./career-course-fix";
 import { leftOutSentence } from "./left-out";
-import { SkillChartDetail } from "./skill-chart-detail";
-// import { PasswordGate } from "./PasswordGate";
 import { FeedbackDrawer } from "./feedback-drawer";
 import { SimulationSettings, SimCommonControls, SimAdvancedControls } from "./sim-settings";
 import { loadGlobalsimSkillTable } from "./engines/globalsim/skills";
@@ -117,19 +123,50 @@ import {
 } from "./engines/globalsim/chart";
 import { isEvolvedSkill } from "./evolved-skills";
 import { useUpdateCheck, UpdateBanner } from "./update-check";
-import { compareRunKey, stripForcedSkillPositions } from "./run-setup";
+import {
+  applyCourseGradesToOpened,
+  applyFastLearnerToOpened,
+  compareResultsStale,
+  compareRunKey,
+  mobPresetKey,
+  stripFastLearner,
+  stripForcedSkillPositions,
+  withCourseGrades,
+  withFastLearner,
+} from "./run-setup";
 
 // Races behind one skill row's track view: enough for stable min/max/mean
 // traces, few enough that a row click answers in about a second.
 const SKILL_TRACK_SAMPLES = 50;
+const INTRO_PROMPT_ID = 'welcome-intro';
+type RunKind = 'optimizer' | 'compare' | 'skill' | 'team';
+const RUN_KIND_META: Record<RunKind, { id: string; title: string; kept: string; label: string; stopped: string }> = {
+  optimizer: { id: "stop-optimizer", title: "Stop the optimizer?", kept: "builds", label: "Optimizer", stopped: "Optimizer stopped" },
+  compare: { id: "stop-compare", title: "Stop Compare?", kept: "results", label: "Compare", stopped: "Compare stopped" },
+  skill: { id: "stop-skill-chart", title: "Stop the skill chart?", kept: "results", label: "Skill chart", stopped: "Skill chart stopped" },
+  team: { id: "stop-team", title: "Stop the team run?", kept: "results", label: "Team", stopped: "Team run stopped" },
+};
+function runRevealSelector(kind: RunKind): string {
+  if (kind === "compare") return ".v2-results-pane, .v2-results-empty";
+  if (kind === "skill") return ".v2-skill-chart-wrapper, .v2-skill-chart-table, .v2-skill-chart-empty";
+  if (kind === "team") return ".v2-team-results";
+  return ".v2-opt-progress, .v2-opt-results, .v2-opt-empty .v2-results-placeholder, .v2-opt-empty";
+}
+function visibleElement(selector: string): Element | null {
+  for (const el of Array.from(document.querySelectorAll(selector))) {
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) return el;
+  }
+  return null;
+}
 
 // Kept per browser, so a share link never carries a slow race count to whoever opens it.
 const CHART_RACES_KEY = "umalator_v2_chart_races";
 const CHART_RACE_PICKS: { value: number; label: string; title: string }[] = [
-  { value: CHART_FAST_SEEDS, label: `Fast ${CHART_FAST_SEEDS}`, title: "One round, every skill gets all its races" },
-  { value: CHART_DEFAULT_SEEDS, label: `Default ${CHART_DEFAULT_SEEDS}`, title: "The count the chart starts on" },
-  { value: 500, label: "Balanced 500", title: "Tighter numbers than Default, at more races" },
-  { value: CHART_MAX_SEEDS, label: "Precise 1,000", title: "More races: tighter numbers, slower run" },
+  { value: CHART_FAST_SEEDS, label: `Fast ${CHART_FAST_SEEDS}`, title: "Quickest, least precise" },
+  { value: CHART_DEFAULT_SEEDS, label: `Default ${CHART_DEFAULT_SEEDS}`, title: "The default" },
+  { value: 500, label: "Balanced 500", title: "More precise than Default, slower run" },
+  { value: CHART_MAX_SEEDS, label: "Precise 1,000", title: "Most precise, slowest run" },
 ];
 function loadChartRaces(): number {
   try {
@@ -159,10 +196,10 @@ function chartRacesHelp(races: number): string {
 
 // Full names for the position-keep labels drawn over the track.
 const POS_KEEP_TITLES: Record<string, string> = {
-  PU: "Pace Up (position keep)",
-  PDM: "Pace Down (position keep)",
-  SU: "Speed Up (position keep)",
-  O: "Overtake (position keep)",
+  PU: "Pace Up",
+  PDM: "Pace Down",
+  SU: "Speed Up",
+  O: "Overtake",
 };
 import {
   resolveThreadCount,
@@ -178,7 +215,7 @@ import {
   pingSimServer,
   simAccessState,
   needsGestureFor,
-  loadSimServerUrl,
+  loadSimServerUrl, SIMSERVER_DEFAULT_URL,
   loadSimServerToken,
   saveSimServerSettings,
   simGpuFactory,
@@ -199,9 +236,9 @@ import {
   setTeamsPerRace, teamSizeProblem, tickLimitProblem, runProblem, teamRunChanges, teamResultsKey,
 } from "./engines/globalsim/league";
 import {
-  LeagueTeam, loadLeagueTeams, saveLeagueTeams, makeLeagueTeam, padTeamTo, leagueRivalsFromField,
-  leagueRivalNames, leagueTeamData, mergeSharedTeams, leagueTeamsFromField,
-  leagueTeamsFromTaggedField, leagueTeamNamesFor, migrateCompareTeamLayout, tickedInOrder,
+  LeagueTeam, loadLeagueTeams, saveLeagueTeams, makeLeagueTeam, padTeamTo, leagueTeamData,
+  mergeSharedTeams, leagueTeamsFromField, planTeamsFromField, leagueFieldTeamNames,
+  leagueTeamsFromTaggedField, leagueTeamNamesFor, migrateCompareTeamLayout, restoreImportTicks, tickedInOrder,
   LEAGUE_STORAGE_KEY,
 } from "./league-teams";
 import { TeamPane } from "./team-pane";
@@ -230,14 +267,16 @@ import {
   type SessionState,
 } from "./storage";
 import {
+  backupForLink,
   savePreviousSetup,
   loadPreviousSetup,
   clearPreviousSetup,
+  rememberLinkLeft,
   setupEqual,
   isUntouchedDefault,
   type SetupSnapshot,
 } from "./previous-setup";
-import { mergeSession, sameSession } from "./session-sync";
+import { mergeListsById, mergeSession, sameSession } from "./session-sync";
 import { isShareText } from "./share-link-codec";
 import courseData from "../course_data.json";
 import skilldata from "../skill_data.json";
@@ -313,7 +352,9 @@ const CORNER_ARROW = hasGlyph("⮌") ? "⮌" : "↩";
 // start a run with the same message. All GlobalSim failure messages (this one
 // included) surface in the shared results-area error block (globalsimError).
 const GLOBALSIM_TABLE_FAIL_MSG =
-  "GlobalSim skill table failed to load — reload the page";
+  "Skill data didn't load. Reload the page.";
+// A local build without /globalsim/courses.json also lands here: run `node umalator-global/build.mjs`.
+const COURSE_TABLE_FAIL_MSG = "Course data didn't load. Reload the page.";
 
 // Minimal strings for RaceTrack
 const STRINGS = {
@@ -478,6 +519,7 @@ function App() {
     setSeed(value);
     setSessionSeed(value);
   }, []);
+  const initialSeedRef = useRef(seed);
   // GlobalSim (wasm) is the only engine: compare AND the skill chart run the
   // full-field engine via engines/globalsim/pool.ts. The classic TS engine and
   // the v1/v2/GlobalSim selector were removed; the HP/stamina calculator that
@@ -579,6 +621,8 @@ function App() {
   // gate per seed, identically for both races of a compare pair.
   // The user's own fields (team-presets.ts), beside the built-in ones.
   const [teams, setTeams] = useState<TeamPreset[]>(loadTeamPresets);
+  const teamsRef = useRef(teams);
+  teamsRef.current = teams;
   const [globalsimFieldPreset, setGlobalsimFieldPreset] = useState(() => {
     const id = savedField.preset;
     if (!id) return "default";
@@ -588,6 +632,8 @@ function App() {
   const [teamModalOpen, setTeamModalOpen] = useState(false);
   // Team mode: saved teams, the format, ticked teams and the last run.
   const [leagueTeams, setLeagueTeams] = useState<LeagueTeam[]>(loadLeagueTeams);
+  const leagueTeamsRef = useRef(leagueTeams);
+  leagueTeamsRef.current = leagueTeams;
   const [teamFormat, setTeamFormat] = useState<TeamFormat>(() => {
     const saved = savedSession.current?.team;
     return saved ? { runnersPerTeam: saved.runnersPerTeam, teamsPerRace: saved.teamsPerRace } : DEFAULT_TEAM_FORMAT;
@@ -607,6 +653,8 @@ function App() {
   const [teamRunning, setTeamRunning] = useState(false);
   const teamAbortRef = useRef<AbortController | null>(null);
   const [teamResults, setTeamResults] = useState<LeagueResults | null>(null);
+  const teamResultsRef = useRef<LeagueResults | null>(null);
+  teamResultsRef.current = teamResults;
   const [teamRunKey, setTeamRunKey] = useState<string | null>(null);
   const [teamRunMeta, setTeamRunMeta] = useState<{ roster: LeagueTeam[]; baseline: TeamRunRecord | null; setup: TeamRunSetup } | null>(null);
   const lastTeamRunRef = useRef<TeamRunRecord | null>(null);
@@ -616,7 +664,7 @@ function App() {
   // Set while the browser refuses to store the fields; the Team dialog shows it.
   const [teamSaveError, setTeamSaveError] = useState<string | null>(null);
   const reportTeamSave = useCallback((ok: boolean) => {
-    const msg = "Could not save your fields: the browser refused to store them (storage full or blocked). They last until you reload.";
+    const msg = "Fields not saved: browser storage is full or blocked. They last until you reload.";
     setTeamSaveError(ok ? null : msg);
     if (!ok) setGlobalsimError(msg);
   }, []);
@@ -661,14 +709,11 @@ function App() {
   const [globalsimLayout, setGlobalsimLayout] = useState<"mob" | "h2h">(savedField.layout === "h2h" ? "h2h" : "mob");
   // Who raced the Compare on screen, for the results' runner details.
   const [compareRoster, setCompareRoster] = useState<CompareRoster | null>(null);
-  // Paired random streams (engine pairedRandomStreams): both sides draw from
-  // position/skill-keyed streams, so a one-skill delta keeps its draws and the
-  // paired σ(lead) drops ~10×. Compare-only toggle; OFF = retail (official
-  // parity). The Skill Chart is always paired (chart.ts default) — no toggle.
-  const [globalsimPaired, setGlobalsimPaired] = useState(savedField.paired ?? false);
+  // Links and sessions still carry `paired`, so older versions of the app race
+  // the same draws. Compare always runs paired.
   const fieldSettings = useMemo(
-    () => ({ seed, paired: globalsimPaired, layout: globalsimLayout, gate: globalsimGate, preset: globalsimFieldPreset }),
-    [seed, globalsimPaired, globalsimLayout, globalsimGate, globalsimFieldPreset],
+    () => ({ seed, paired: true, layout: globalsimLayout, gate: globalsimGate, preset: globalsimFieldPreset }),
+    [seed, globalsimLayout, globalsimGate, globalsimFieldPreset],
   );
   const globalsimFieldConfig = {
     preset: globalsimFieldPreset,
@@ -690,12 +735,9 @@ function App() {
     layout: globalsimLayout,
     setLayout: setGlobalsimLayout,
     showLayout: mode === "compare",
-    paired: globalsimPaired,
-    setPaired: setGlobalsimPaired,
-    showPaired: mode === "compare",
   };
   const reportLeagueSave = useCallback((ok: boolean) => {
-    const msg = "Could not save your teams: the browser refused to store them (storage full or blocked). They last until you reload.";
+    const msg = "Teams not saved: browser storage is full or blocked. They last until you reload.";
     setLeagueSaveError(ok ? null : msg);
     if (!ok) setGlobalsimError(msg);
   }, []);
@@ -740,7 +782,7 @@ function App() {
     }
     const notes = [
       res.notice,
-      pruned > 0 ? `${pruned} team${pruned === 1 ? "" : "s"} unticked: they have fewer than ${res.format.runnersPerTeam} umas.` : null,
+      pruned > 0 ? `${pruned} team${pruned === 1 ? "" : "s"} unticked: fewer than ${res.format.runnersPerTeam} umas.` : null,
     ].filter(Boolean);
     setTeamFormatNotice(notes.length ? notes.join(" ") : null);
   }, [teamFormat, teamTicked, leagueTeams]);
@@ -807,11 +849,11 @@ function App() {
     askConfirm({
       promptId: 'delete-team',
       title: 'Delete team?',
-      message: `Delete "${team.name}"?`,
+      message: `"${team.name}" and its umas are deleted.`,
       confirmLabel: 'Delete',
       danger: true,
       onConfirm: () => {
-        commitLeagueTeams(loadLeagueTeams().filter((t) => t.id !== team.id));
+        commitLeagueTeams(mergeListsById(leagueTeamsRef.current, loadLeagueTeams()).filter((t) => t.id !== team.id));
         setTeamTicked((prev) => {
           const next = new Set(prev);
           next.delete(team.id);
@@ -823,7 +865,7 @@ function App() {
           actionLabel: 'Undo',
           timeout: UNDO_NOTICE_MS,
           onAction: () => {
-            const current = loadLeagueTeams();
+            const current = mergeListsById(leagueTeamsRef.current, loadLeagueTeams());
             if (!current.some((t) => t.id === record.id)) {
               current.splice(Math.min(Math.max(index, 0), current.length), 0, JSON.parse(JSON.stringify(record)) as LeagueTeam);
             }
@@ -846,39 +888,58 @@ function App() {
     commitLeagueTeams(leagueTeams.map((t) => (t.id === team.id ? padded : t)));
   }, [leagueTeams, teamFormat.runnersPerTeam, commitLeagueTeams]);
   const handleTeamAddFromField = useCallback((value: string) => {
-    let source: { name: string; runners: UmaState[]; teams?: TeamPreset["teams"] } | null = null;
+    let source: { name: string; runners: UmaState[] } | null = null;
     if (value.startsWith("builtin:")) {
       const key = value.slice("builtin:".length);
       const p = Object.prototype.hasOwnProperty.call(mobPresets, key) ? (mobPresets as any)[key] : null;
       if (p) source = { name: p.name, runners: p.runners.map(mobRunnerToUma) };
     } else if (value.startsWith("team:")) {
       const f = teams.find((x) => `team:${x.id}` === value);
-      if (f) source = f;
+      if (f) source = { name: f.name, runners: f.runners };
     }
     if (!source) return;
-    const rivals = leagueRivalsFromField(source, globalsimGate !== "auto");
-    if (!rivals) {
-      setGlobalsimError(`"${source.name}" has no two rival teams of 3 to add.`);
+    const plan = planTeamsFromField(source.runners, teamFormat.runnersPerTeam);
+    if (plan.problem || plan.teams.length === 0) {
+      setGlobalsimError(`${source.name}: ${plan.problem ?? "No runners."}`);
       return;
     }
-    const [nameA, nameB] = leagueRivalNames(source.name, leagueTeams.map((t) => t.name));
-    const next = leagueTeams.slice();
-    const a = makeLeagueTeam(next, nameA, rivals.rivalA);
-    next.push(a);
-    const b = makeLeagueTeam(next, nameB, rivals.rivalB);
-    next.push(b);
+    const names = leagueFieldTeamNames(source.name, plan.teams.length, leagueTeams.map((t) => t.name));
+    const next = leagueTeamsRef.current.slice();
+    const added = plan.teams.map((team, i) => {
+      const t = makeLeagueTeam(next, names[i], team.runners.map((r) => r.uma));
+      next.push(t);
+      return t;
+    });
+    const addedIds = new Set(added.map((t) => t.id));
+    const previousTicked = new Set(teamTicked);
     commitLeagueTeams(next);
     setTeamTicked((prev) => {
       const ticked = new Set(prev);
-      for (const t of [a, b]) {
-        const selected = [...leagueTeams, a, b].filter((x) => ticked.has(x.id)).length;
+      for (const t of added) {
+        const selected = [...leagueTeams, ...added].filter((x) => ticked.has(x.id)).length;
         const problem = teamSizeProblem(t.runners.length, teamFormat.runnersPerTeam)
           ?? tickLimitProblem(selected + 1, teamFormat, teamRaces);
         if (!problem) ticked.add(t.id);
       }
       return ticked;
     });
-  }, [teams, leagueTeams, globalsimGate, teamFormat, teamRaces, commitLeagueTeams]);
+    showUndoNotice({
+      text: `Added ${added.length} team${added.length === 1 ? "" : "s"}.`,
+      actionLabel: "Undo",
+      timeout: UNDO_NOTICE_MS,
+      onAction: () => {
+        const remainingTeams = mergeListsById(leagueTeamsRef.current, loadLeagueTeams()).filter((t) => !addedIds.has(t.id));
+        commitLeagueTeams(remainingTeams);
+        setTeamTicked((prev) => {
+          const ticked = new Set(prev);
+          for (const id of addedIds) ticked.delete(id);
+          const remaining = new Set(remainingTeams.map((t) => t.id));
+          for (const id of previousTicked) if (remaining.has(id)) ticked.add(id);
+          return ticked;
+        });
+      },
+    });
+  }, [teams, leagueTeams, teamTicked, teamFormat, teamRaces, commitLeagueTeams]);
   const updateLeagueTeam = useCallback((teamId: string, fn: (t: LeagueTeam) => LeagueTeam) => {
     commitLeagueTeams(leagueTeams.map((t) => (t.id === teamId ? fn(t) : t)));
   }, [leagueTeams, commitLeagueTeams]);
@@ -963,19 +1024,45 @@ function App() {
   const compareStartedAtRef = useRef<number | null>(null);
   const chartStartedAtRef = useRef<number | null>(null);
   const teamStartedAtRef = useRef<number | null>(null);
-  // RUN turns into STOP while any run is going. From another mode it names the
-  // run it stops, since that run keeps going there.
-  const runLabel = optimizerRunning ? (mode === "optimizer" ? "STOP" : "STOP OPTIMIZER")
-    : compareRunning ? (mode === "compare" ? "STOP" : "STOP COMPARE")
-    : chartRunning ? (mode === "skill" ? "STOP" : "STOP SKILL CHART")
-    : teamRunning ? (mode === "team" ? "STOP" : "STOP TEAM")
-    : "RUN";
+  // A new run waits here until the other mode's run has ended.
+  const [pendingRun, setPendingRun] = useState<RunKind | null>(null);
+  const [runPrompt, setRunPrompt] = useState<{ kind: RunKind; startMode: boolean; message: string } | null>(null);
+  const [runNote, setRunNote] = useState<string | null>(null);
+  const [errorRevealTick, setErrorRevealTick] = useState(0);
+  const runNoteTimer = useRef<number | null>(null);
+  const [comparePreviousRun, setComparePreviousRun] = useState(false);
+  const [chartPreviousRun, setChartPreviousRun] = useState(false);
+  const [teamPreviousRun, setTeamPreviousRun] = useState(false);
+  const [teamLive, setTeamLive] = useState<any>(null);
+  const [introDismissed, setIntroDismissed] = useState(() => isDismissed(INTRO_PROMPT_ID));
+  const revealCancelRef = useRef<(() => void) | null>(null);
+  const errorRevealCancelRef = useRef<(() => void) | null>(null);
+  const activeRunKind: RunKind | null = optimizerRunning ? "optimizer"
+    : compareRunning ? "compare"
+    : chartRunning ? "skill"
+    : teamRunning ? "team"
+    : null;
+  const ownRunActive = activeRunKind === mode;
+  const pendingRunAtRef = useRef(0);
+  const waitingRunLabel = pendingRun
+    ? (optimizerRunning ? "Finishing optimizer..." : "Starting...")
+    : null;
+  const runLabel = waitingRunLabel ?? (ownRunActive ? "STOP" : "RUN");
+  const runIsStop = runLabel === "STOP";
+  const runIsWaiting = waitingRunLabel !== null;
+  const otherRunKind = activeRunKind && activeRunKind !== mode && !pendingRun ? activeRunKind : null;
   const [results, setResults] = useState<CompareResults | null>(null);
+  const resultsRef = useRef<CompareResults | null>(null);
+  resultsRef.current = results;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
 
   // Skill chart results
   const [skillChartResults, setSkillChartResults] = useState<Map<string, any>>(
     new Map(),
   );
+  const skillChartResultsRef = useRef(skillChartResults);
+  skillChartResultsRef.current = skillChartResults;
   const [skillChartProgress, setSkillChartProgress] = useState<{
     [workerId: number]: { round: number; total: number };
   }>({});
@@ -1038,6 +1125,7 @@ function App() {
   const [linkHints, setLinkHints] = useState<{ outfitId: string; hints: Map<string, number> } | null>(null);
   const hintSetsRef = useRef(hintSets);
   hintSetsRef.current = hintSets;
+  const hintSetsSyncedRef = useRef(hintSets);
   const activeOutfitId = String((uma1 as any)?.outfitId ?? "");
   const linkHintsActive = linkHints !== null && linkHints.outfitId === activeOutfitId;
   const skillHints = linkHintsActive ? linkHints.hints : hintsFor(hintSets, activeOutfitId);
@@ -1082,7 +1170,7 @@ function App() {
     if (next2) setUma2(next2);
   }, [globalsimSkillIds, uma1, uma2]);
 
-  // Map of groupId -> skillId for owned skills (for "Hide Owned" filter in skill chart)
+  // Map of groupId -> skillId for owned skills (for "Hide owned" filter in skill chart)
   const hasSkills = useMemo(() => ownedByGroupOf(uma1.skills), [uma1.skills]);
 
   // An optimizer build opened in Compare takes Uma 1's place. The optimizer keeps
@@ -1117,7 +1205,7 @@ function App() {
       mode: mode as SessionState["mode"],
       uma1,
       uma2,
-      field: { seed: sessionSeed, paired: globalsimPaired, layout: globalsimLayout, gate: globalsimGate, preset: globalsimFieldPreset },
+      field: { seed: sessionSeed, paired: true, layout: globalsimLayout, gate: globalsimGate, preset: globalsimFieldPreset },
       team: {
         runnersPerTeam: teamFormat.runnersPerTeam,
         teamsPerRace: teamFormat.teamsPerRace,
@@ -1153,7 +1241,6 @@ function App() {
       setSeed(f.seed);
       setSessionSeed(f.seed);
     }
-    if (f.paired !== undefined) setGlobalsimPaired(f.paired);
     if (f.layout) setGlobalsimLayout(f.layout === "h2h" ? "h2h" : "mob");
     if (f.gate !== undefined) setGlobalsimGate(f.gate);
     if (f.preset !== undefined) {
@@ -1189,13 +1276,16 @@ function App() {
     const current = sessionRef.current;
     if (!current) return false;
     const base = syncedSessionRef.current;
+    const finishLink = () => {
+      const link = appliedLinkRef.current;
+      if (link === null) return;
+      if (setupRef.current) rememberLinkLeft(setupRef.current);
+      appliedLinkRef.current = null;
+      clearLinkFromUrl(link);
+    };
     if (!force && sameSession(current, base)) {
       sessionDirtyRef.current = false;
-      const link = appliedLinkRef.current;
-      if (link !== null) {
-        appliedLinkRef.current = null;
-        clearLinkFromUrl(link);
-      }
+      finishLink();
       return true;
     }
     let stored: SessionState | null = null;
@@ -1213,26 +1303,18 @@ function App() {
       syncedSessionRef.current = current;
       sessionDirtyRef.current = false;
       setSessionSaveError(null);
-      const link = appliedLinkRef.current;
-      if (link !== null) {
-        appliedLinkRef.current = null;
-        clearLinkFromUrl(link);
-      }
+      finishLink();
       return true;
     }
     const ok = saveSession(target);
     if (!ok) {
-      setSessionSaveError("Could not save your setup: the browser refused to store it (storage full or blocked). It lasts until you reload.");
+      setSessionSaveError("Setup not saved: browser storage is full or blocked. It lasts until you reload.");
       return false;
     }
     setSessionSaveError(null);
     syncedSessionRef.current = current;
     sessionDirtyRef.current = false;
-    const link = appliedLinkRef.current;
-    if (link !== null) {
-      appliedLinkRef.current = null;
-      clearLinkFromUrl(link);
-    }
+    finishLink();
     return true;
   }, [clearLinkFromUrl]);
 
@@ -1321,10 +1403,38 @@ function App() {
     };
   }, [flushSession]);
 
+  // A first visit saves its drawn seed once. With two tabs the Web Lock lets the
+  // first save win, and the other tab keeps its own screen.
+  const firstVisitSavedRef = useRef(false);
+  useEffect(() => {
+    if (savedSessionValue || firstVisitSavedRef.current) return;
+    firstVisitSavedRef.current = true;
+    flushSession(true);
+  }, [flushSession, savedSessionValue]);
+
   // Save preferences immediately
   useEffect(() => {
     savePreferences({ darkMode, glassMode, colorPalette, uiScale });
   }, [darkMode, glassMode, colorPalette, uiScale]);
+
+  // Root backgrounds, scrollbars and native controls follow the app theme.
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle("light", !darkMode);
+    root.classList.toggle("glass", glassMode);
+    for (const palette of COLOR_PALETTES) {
+      root.classList.toggle(palette, palette !== "uma-green" && palette === colorPalette);
+    }
+  }, [darkMode, glassMode, colorPalette]);
+
+  useEscapeDismiss(umaDrawerOpen, () => {
+    setUmaDrawerOpen(false);
+    setMobileView("track");
+  });
+  useEscapeDismiss(mobileSettingsOpen, () => {
+    setMobileSettingsOpen(false);
+    setMobileView("track");
+  });
 
   const hintsSaveMountedRef = useRef(false);
   useEffect(() => {
@@ -1332,7 +1442,10 @@ function App() {
       hintsSaveMountedRef.current = true;
       return;
     }
-    const timer = window.setTimeout(() => { saveHintSets(hintSets); }, 400);
+    const timer = window.setTimeout(() => {
+      const sets = hintSetsRef.current;
+      if (saveHintSetsMerged(hintSetsSyncedRef.current, sets)) hintSetsSyncedRef.current = sets;
+    }, 400);
     return () => window.clearTimeout(timer);
   }, [hintSets]);
 
@@ -1386,13 +1499,12 @@ function App() {
 
   // A share link or ?preset= replaces the whole setup. Keep what was there
   // first, in its own key, so Restore mine can bring it back after a reload.
-  const backupBeforeLink = useCallback((): boolean => {
-    const previous = setupRef.current;
+  const backupBeforeLink = useCallback((snapshot?: SetupSnapshot | null): boolean => {
+    const previous = snapshot ?? setupRef.current;
     if (!previous) return false;
-    // A second link keeps the user's own setup, not the first link's.
-    if (loadPreviousSetup()) return false;
-    if (isUntouchedDefault(previous)) return false;
-    savePreviousSetup(previous);
+    const next = backupForLink(previous, loadPreviousSetup());
+    if (!next) return false;
+    savePreviousSetup(next);
     return true;
   }, []);
 
@@ -1400,7 +1512,10 @@ function App() {
     applySession(snapshot.session);
     setLinkHints(null);
     if (snapshot.hintSets) {
-      setHintSets(parseHintSets(snapshot.hintSets as unknown, KNOWN_SKILL_IDS));
+      const restored = parseHintSets(snapshot.hintSets as unknown, KNOWN_SKILL_IDS);
+      const currentCareer = hintSetsRef.current.career;
+      const keepCareer = currentCareer && (!restored.career || restored.career.outfitId !== currentCareer.outfitId);
+      setHintSets({ own: restored.own, career: keepCareer ? currentCareer : restored.career });
     } else {
       const outfit = String((snapshot.session.uma1 as any)?.outfitId ?? "");
       setHintSets((prev) => editHintsFor(prev, outfit, () => new Map(Object.entries(snapshot.hints))));
@@ -1412,45 +1527,70 @@ function App() {
     setGlobalsimFieldPreset(known ? preset : "default");
   }, [applySession]);
 
+  const restoreSharedBackup = useCallback((backup: SetupSnapshot) => {
+    const url = new URL(window.location.href);
+    if (window.location.hash || url.searchParams.has("preset")) {
+      url.searchParams.delete("preset");
+      history.replaceState(history.state, "", url.pathname + url.search);
+    }
+    appliedLinkRef.current = null;
+    let stored: SessionState | null = null;
+    try {
+      const raw = localStorage.getItem(SESSION_KEY);
+      stored = raw ? parseSessionValue(JSON.parse(raw)) : null;
+    } catch {
+      stored = null;
+    }
+    // Keep units another tab saved since the link took over, and restore
+    // our backup for the units it did not touch.
+    const target = stored ? mergeSession(syncedSessionRef.current, stored, backup.session) : backup.session;
+    if (saveSession(target)) {
+      syncedSessionRef.current = backup.session;
+      sessionDirtyRef.current = false;
+      setSessionSaveError(null);
+    } else {
+      setSessionSaveError("Setup not saved: browser storage is full or blocked. It lasts until you reload.");
+    }
+    applySetupSnapshot(backup);
+  }, [applySetupSnapshot]);
+
   const showSharedSetupNotice = useCallback(() => {
     const backup = loadPreviousSetup();
     if (!backup) return;
-    showUndoNotice({
-      noticeId: "shared-setup",
-      text: "Loaded a shared setup.",
-      actionLabel: "Restore mine",
-      timeout: null,
-      onAction: () => {
-        clearPreviousSetup();
-        const url = new URL(window.location.href);
-        if (window.location.hash || url.searchParams.has("preset")) {
-          url.searchParams.delete("preset");
-          history.replaceState(history.state, "", url.pathname + url.search);
-        }
-        appliedLinkRef.current = null;
-        if (saveSession(backup.session)) {
-          syncedSessionRef.current = backup.session;
-          sessionDirtyRef.current = false;
-          setSessionSaveError(null);
-        } else {
-          setSessionSaveError("Could not save your setup: the browser refused to store it (storage full or blocked). It lasts until you reload.");
-        }
-        applySetupSnapshot(backup);
-      },
-      onClose: () => clearPreviousSetup(),
-    });
-  }, [applySetupSnapshot]);
+    const present = (snapshot: SetupSnapshot, earlierStep: boolean) => {
+      const parent = snapshot.older ?? null;
+      const earlier = earlierStep || snapshot.earlier === true;
+      let promoted = false;
+      showUndoNotice({
+        noticeId: "shared-setup",
+        text: earlier ? "An earlier setup is also saved." : "Loaded a shared setup.",
+        actionLabel: earlier ? "Restore it" : "Restore mine",
+        timeout: null,
+        onAction: () => {
+          if (parent) {
+            savePreviousSetup({ ...parent, earlier: true });
+            promoted = true;
+          } else {
+            clearPreviousSetup();
+          }
+          restoreSharedBackup(snapshot);
+          if (parent) present(parent, true);
+        },
+        onClose: () => { if (!promoted) clearPreviousSetup(); },
+      });
+    };
+    present(backup, backup.earlier === true);
+  }, [restoreSharedBackup]);
 
   const verifyLinkNotice = useCallback((previous: SetupSnapshot | null, backupJustSaved: boolean) => {
     window.setTimeout(() => {
       flushSession(false, true);
-      if (backupJustSaved && previous) {
-        const next = setupRef.current;
-        if (next && setupEqual(previous, next)) {
-          clearPreviousSetup();
-          return;
-        }
+      const next = setupRef.current;
+      if (backupJustSaved && previous && next && setupEqual(previous, next)) {
+        clearPreviousSetup();
+        return;
       }
+      if (next) rememberLinkLeft(next);
       showSharedSetupNotice();
     }, 0);
   }, [flushSession, showSharedSetupNotice]);
@@ -1459,15 +1599,20 @@ function App() {
   useEffect(() => {
     let sessionMigrated = false;
     // An old Compare Team-layout session becomes Team mode with its three teams.
-    const migrateSession = () => {
-      if (sessionMigrated) return;
+    const withMobLayout = (snapshot: SetupSnapshot): SetupSnapshot => ({
+      ...snapshot,
+      session: { ...snapshot.session, field: { ...(snapshot.session.field ?? {}), layout: "mob" } },
+    });
+    const migrateSession = (): SetupSnapshot | null => {
+      if (sessionMigrated) return null;
       sessionMigrated = true;
       const saved = savedSession.current;
-      if (!saved || saved.field?.layout !== "team") return;
+      if (!saved || saved.field?.layout !== "team") return null;
+      const base = setupRef.current;
       const currentMode = saved.mode ?? "compare";
       if (currentMode !== "compare") {
         setGlobalsimLayout("mob");
-        return;
+        return base ? withMobLayout(base) : null;
       }
       const fixedGate = saved.field?.gate !== undefined && saved.field.gate !== "auto";
       const presetId = saved.field?.preset ?? "default";
@@ -1480,56 +1625,79 @@ function App() {
         field = { runners: p.runners.map(mobRunnerToUma) };
       }
       setGlobalsimLayout("mob");
-      if (!field) return;
+      if (!field) return base ? withMobLayout(base) : null;
       const mig = migrateCompareTeamLayout(field, fixedGate, saved.uma1, loadLeagueTeams());
-      if (!mig) return;
+      if (!mig) return base ? withMobLayout(base) : null;
       commitLeagueTeams(mig.teams);
       setTeamFormat({ runnersPerTeam: 3, teamsPerRace: 3 });
       setTeamRaces(mig.format.racesPerLineup);
       setTeamTicked(new Set(mig.ticked));
       setTeamFormatNotice(null);
       setMode("team");
+      if (!base) return null;
+      return withMobLayout({
+        ...base,
+        session: {
+          ...base.session,
+          mode: "team",
+          team: {
+            runnersPerTeam: 3,
+            teamsPerRace: 3,
+            racesPerLineup: mig.format.racesPerLineup,
+            ticked: mig.ticked,
+          },
+        },
+      });
     };
-    migrateSession();
+    let migratedForFirstLoad = migrateSession();
+
+    // The listener is added on every path, so a share link pasted after a
+    // preset still opens.
+    const handleHashChange = () => { void loadFromHash(); };
+    window.addEventListener("hashchange", handleHashChange);
+    const cleanupHashListener = () => window.removeEventListener("hashchange", handleHashChange);
 
     // Check for preset query parameter first
     const urlParams = new URLSearchParams(window.location.search);
-    const presetParam = urlParams.get("preset");
-    if (presetParam) {
-      const presetId = parseInt(presetParam, 10);
-      const preset = presets.find((p) => p.id === presetId);
-      if (preset) {
-        const previous = setupRef.current;
-        const backupJustSaved = backupBeforeLink();
-        setCourseId(preset.courseId);
-        setGround(preset.ground);
-        setWeather(preset.weather);
-        setSeason(preset.season);
-        setTime(preset.time);
-        setSelectedPresetId(presetId);
-        appliedLinkRef.current = window.location.hash.slice(1);
-        verifyLinkNotice(previous, backupJustSaved);
-        return; // Don't also load from hash
+    if (urlParams.has("preset")) {
+      const presetRaw = urlParams.get("preset") ?? "";
+      const presetId = parseInt(presetRaw, 10);
+      const preset = Number.isFinite(presetId) ? presets.find((p) => p.id === presetId) : undefined;
+      if (!preset) {
+        setGlobalsimError("Unknown preset, setup left unchanged.");
+        return cleanupHashListener;
       }
+      const previous = migratedForFirstLoad ?? setupRef.current;
+      const backupJustSaved = backupBeforeLink(previous);
+      setCourseId(preset.courseId);
+      setGround(preset.ground);
+      setWeather(preset.weather);
+      setSeason(preset.season);
+      setTime(preset.time);
+      setSelectedPresetId(presetId);
+      appliedLinkRef.current = window.location.hash.slice(1);
+      verifyLinkNotice(previous, backupJustSaved);
+      return cleanupHashListener;
     }
 
     // Otherwise, check for hash-based state
-    const loadFromHash = async () => {
+    async function loadFromHash(migrated: SetupSnapshot | null = null) {
       if (window.location.hash) {
         const hash = window.location.hash.slice(1);
         const state = await deserializeStateFromHash(hash);
+        let rawHash = hash;
+        try { rawHash = decodeURIComponent(hash); } catch { /* keep the raw text */ }
+        const oldLink = rawHash.startsWith("~") || rawHash.startsWith("H4sI");
         if (!state && isShareText(hash)) {
-          setGlobalsimError(
-            "This share link is damaged, incomplete or from a newer version of the app, so your current setup is kept.",
-          );
-        } else if (!state && !hash.startsWith("~") && !canReadCompressedLinks()) {
-          setGlobalsimError(
-            "This browser cannot open this share link: it needs iOS Safari 16.4, Firefox 113 or Chrome 80 or newer. The default race is loaded instead.",
-          );
+          setGlobalsimError("Share link unreadable, setup kept.");
+        } else if (!state && !rawHash.startsWith("~") && !canReadCompressedLinks()) {
+          setGlobalsimError("Browser too old for this link, setup kept.");
+        } else if (!state && oldLink) {
+          setGlobalsimError("Old share link unreadable, setup kept.");
         }
         if (state) {
-          const previous = setupRef.current;
-          const backupJustSaved = backupBeforeLink();
+          const previous = migrated ?? setupRef.current;
+          const backupJustSaved = backupBeforeLink(previous);
           setCourseId(state.courseId);
           setGround(state.ground);
           setWeather(state.weather);
@@ -1546,7 +1714,6 @@ function App() {
             setSeed(f.seed);
             setSessionSeed(f.seed);
           }
-          if (f.paired !== undefined) setGlobalsimPaired(f.paired);
           if (f.layout) setGlobalsimLayout(f.layout === "h2h" ? "h2h" : "mob");
           if (f.gate !== undefined) setGlobalsimGate(f.gate);
           if (f.preset && isBuiltinField(mobPresets, f.preset)) setGlobalsimFieldPreset(f.preset);
@@ -1555,7 +1722,7 @@ function App() {
           // (a same-runners field with other picks would race other teams).
           const shared = f.preset && isTeamId(f.preset) ? parseTeamData(f.team) : null;
           if (f.preset && isTeamId(f.preset) && !shared) {
-            setGlobalsimError("The link's field could not be read (it needs 1 to 17 valid runners), so your current field is kept.");
+            setGlobalsimError("The link's field is unreadable, so yours is kept.");
           }
           if (shared) {
             const saved = loadTeamPresets();
@@ -1626,13 +1793,11 @@ function App() {
       }
       // No link state applied: show any restore point left by an earlier link.
       showSharedSetupNotice();
-    };
-    loadFromHash();
-
-    // Also handle hash changes
-    const handleHashChange = () => loadFromHash();
-    window.addEventListener("hashchange", handleHashChange);
-    return () => window.removeEventListener("hashchange", handleHashChange);
+    }
+    const firstMigrated = migratedForFirstLoad;
+    migratedForFirstLoad = null;
+    void loadFromHash(firstMigrated);
+    return cleanupHashListener;
   }, []);
 
   // ============================================
@@ -1649,6 +1814,8 @@ function App() {
       lost?: (previous: { 1: UmaState; 2: UmaState }, next: { 1: UmaState; 2: UmaState }) => boolean;
       extraUndo?: () => void;
       text?: string;
+      /** Copying forced positions changes the build too. */
+      exact?: boolean;
     },
   ) => {
     if (!changes.length) return;
@@ -1660,7 +1827,9 @@ function App() {
       else setUma2(change.next);
     }
     const changedSlots = changes
-      .filter((change) => !sameBuild(previous[change.slot], next[change.slot])
+      .filter((change) => !(options?.exact
+        ? JSON.stringify(previous[change.slot]) === JSON.stringify(next[change.slot])
+        : sameBuild(previous[change.slot], next[change.slot]))
         && !sameBuild(previous[change.slot], defaultUmaState))
       .map((change) => change.slot);
     const lost = options?.lost ? options.lost(previous, next) : changedSlots.length > 0;
@@ -1687,6 +1856,7 @@ function App() {
     let loadedAs = "Race loaded as a field.";
     let addedFieldId: string | null = null;
     const addedLeagueIds: string[] = [];
+    let importedTicked: Set<string> | null = null;
     const previousFormat = teamFormat;
     const previousRaces = teamRaces;
     const previousTicked = new Set(teamTicked);
@@ -1704,21 +1874,21 @@ function App() {
 
     const restore = () => {
       if (addedFieldId) {
-        handleTeamsChange(loadTeamPresets().filter((t) => t.id !== addedFieldId));
+        handleTeamsChange(mergeListsById(teamsRef.current, loadTeamPresets()).filter((t) => t.id !== addedFieldId));
       }
-      if (addedLeagueIds.length > 0) {
+      let remainingTeams: LeagueTeam[] | null = null;
+      if (addedLeagueIds.length > 0 || importedTicked !== null) {
         const removed = new Set(addedLeagueIds);
-        commitLeagueTeams(loadLeagueTeams().filter((t) => !removed.has(t.id)));
+        remainingTeams = mergeListsById(leagueTeamsRef.current, loadLeagueTeams()).filter((t) => !removed.has(t.id));
+        commitLeagueTeams(remainingTeams);
       }
       setTeamFormat(previousFormat);
       setTeamRaces(previousRaces);
-      setTeamTicked((prev) => {
-        const next = new Set(prev);
-        for (const id of addedLeagueIds) next.delete(id);
-        const remaining = new Set(loadLeagueTeams().map((t) => t.id));
-        for (const id of previousTicked) if (remaining.has(id)) next.add(id);
-        return next;
-      });
+      if (importedTicked) {
+        const ticked = importedTicked;
+        const teams = remainingTeams ?? mergeListsById(leagueTeamsRef.current, loadLeagueTeams());
+        setTeamTicked((prev) => restoreImportTicks(prev, previousTicked, ticked, addedLeagueIds, teams.map((t) => t.id)));
+      }
       setTeamFormatNotice(null);
       setMode(previousMode);
       setGlobalsimLayout(previousLayout);
@@ -1745,7 +1915,7 @@ function App() {
     };
     let applied = false;
     if (c.asTeams && c.team.teams) {
-      const existing = loadLeagueTeams();
+      const existing = mergeListsById(leagueTeamsRef.current, loadLeagueTeams());
       const existingIds = new Set(existing.map((t) => t.id));
       const names = leagueTeamNamesFor(c.race.label, existing.map((t) => t.name));
       const merged = leagueTeamsFromTaggedField(c.team.runners, c.team.teams, c.me.uma, existing, names);
@@ -1753,6 +1923,7 @@ function App() {
         for (const t of merged.teams) if (!existingIds.has(t.id)) addedLeagueIds.push(t.id);
         if (merged.added > 0) commitLeagueTeams(merged.teams);
         else setLeagueTeams(merged.teams);
+        importedTicked = new Set(merged.ids);
         setTeamFormat({ runnersPerTeam: 3, teamsPerRace: 3 });
         setTeamTicked(new Set(merged.ids));
         setTeamFormatNotice(null);
@@ -1765,7 +1936,7 @@ function App() {
       }
     }
     if (!applied) {
-      const saved = loadTeamPresets();
+      const saved = mergeListsById(teamsRef.current, loadTeamPresets());
       const team: TeamPreset = {
         id: newTeamId(saved.map((t) => t.id)),
         name: uniqueName(c.team.name, saved.map((t) => t.name)),
@@ -1897,6 +2068,18 @@ function App() {
     );
   }, [uma1, uma2, applyUmaChanges]);
 
+  // Copy the full build, forced skill positions included, with Undo.
+  const handleCopyUma = useCallback((from: 1 | 2) => {
+    const source = from === 1 ? uma1 : uma2;
+    const target = from === 1 ? 2 : 1;
+    const copy: UmaState = {
+      ...source,
+      skills: [...source.skills],
+      forcedSkillPositions: { ...source.forcedSkillPositions },
+    };
+    applyUmaChanges([{ slot: target, next: copy }], { exact: true });
+  }, [uma1, uma2, applyUmaChanges]);
+
   const handleHintChange = useCallback((id: string, hint: number) => {
     if (linkHintsActive) {
       setLinkHints((prev) => prev && { ...prev, hints: withHintLevel(prev.hints, id, hint) });
@@ -2009,12 +2192,17 @@ function App() {
     });
   }, [hintSets, linkHints]);
 
+  const handleFastLearnerChange = useCallback((on: boolean) => {
+    setUma1((prev) => withFastLearner(prev, on));
+    if (buildInUma1) setOpenedBuild((prev) => applyFastLearnerToOpened(prev, on));
+  }, [buildInUma1]);
+
   const handleRestoreOptimizerUma = useCallback((restoredUma: UmaState) => {
     const previousOpened = openedBuild;
     setOpenedBuild(null);
     applyUmaChanges([{ slot: 1, next: restoredUma }], {
       extraUndo: () => setOpenedBuild(previousOpened),
-      text: "Uma 1 set to the uma from that run.",
+      text: "Uma 1 restored from that run.",
     });
   }, [openedBuild, applyUmaChanges]);
 
@@ -2026,20 +2214,17 @@ function App() {
       summary: `${career.summary.split(" · aptitudes for ")[0]} · aptitudes for ${fix.toLabel}`,
     };
     if (setCareer) setCareer(next);
-    setUma1((prev) => ({
-      ...prev,
-      surfaceAptitude: fix.surface as UmaState["surfaceAptitude"],
-      distanceAptitude: fix.distance as UmaState["distanceAptitude"],
-    }));
-  }, []);
+    setUma1((prev) => withCourseGrades(prev, fix.surface, fix.distance));
+    if (buildInUma1) setOpenedBuild((prev) => applyCourseGradesToOpened(prev, fix.surface, fix.distance));
+  }, [buildInUma1]);
 
   const renderCareerCourseFix = (career: StoredCareer, setCareer?: (career: StoredCareer) => void) => (
     <CareerCourseFix
       career={career}
-      outfitId={String(uma1.outfitId ?? "")}
+      outfitId={String(optimizerUma.outfitId ?? "")}
       course={courseData[courseId]}
-      surface={uma1.surfaceAptitude}
-      distance={uma1.distanceAptitude}
+      surface={optimizerUma.surfaceAptitude}
+      distance={optimizerUma.distanceAptitude}
       onApply={(fix) => applyCareerCourseFix(career, fix, setCareer)}
     />
   );
@@ -2064,6 +2249,14 @@ function App() {
   // Show skill info popover (click on skill icon)
   const handleShowSkillInfo = useCallback((skillId: string) => {
     setPopoverSkillId(skillId);
+  }, []);
+
+  const handleHideSkillFromChart = useCallback((skillId: string) => {
+    setHiddenSkills((prev) => {
+      const next = new Set(prev);
+      next.add(skillId);
+      return next;
+    });
   }, []);
 
   // Close skill info popover on outside click
@@ -2236,35 +2429,49 @@ function App() {
   const chartInputRef = useRef<any>(null);
   // What the chart on screen measured. Once the build, course, conditions or
   // field change, the table is marked stale instead of passing for current.
-  const chartSetupKey = JSON.stringify([stripForcedSkillPositions(uma1), courseId, ground, weather, season, time, activeMobPreset, globalsimGate]);
+  const chartSetupKey = JSON.stringify([stripFastLearner(stripForcedSkillPositions(uma1)), courseId, ground, weather, season, time, mobPresetKey(activeMobPreset), globalsimGate]);
   const [chartRunKey, setChartRunKey] = useState<string | null>(null);
   // The same for Compare: both umas, the layout and run settings matter there too.
   const compareSetupKey = compareRunKey({
-    base: [stripForcedSkillPositions(uma1), stripForcedSkillPositions(uma2), courseId, ground, weather, season, time, activeMobPreset, globalsimGate, globalsimLayout],
+    base: [stripFastLearner(stripForcedSkillPositions(uma1)), stripFastLearner(stripForcedSkillPositions(uma2)), courseId, ground, weather, season, time, mobPresetKey(activeMobPreset), globalsimGate, globalsimLayout],
     samples,
-    seed,
-    paired: globalsimPaired,
   });
   const [compareRunKeyValue, setCompareRunKey] = useState<string | null>(null);
+  const [compareRunSeed, setCompareRunSeed] = useState<number | null>(null);
+  const compareStale = compareResultsStale(compareRunKeyValue, compareSetupKey, compareRunSeed, autoSeed, seed);
   const handleRunSkillChart = useCallback((runSeed: number) => {
     chartAbortRef.current?.abort();
     chartAbortRef.current = null;
-    chartInputRef.current = null;
-    setChartStopped(false);
-    setChartRunKey(chartSetupKey);
+    setChartPreviousRun(skillChartResultsRef.current.size > 0);
     setChartRunning(true);
     chartStartedAtRef.current = Date.now();
     track("skill-chart-run");
     setCompletedWorkers(0);
-    setSkillChartResults(new Map());
     setSkillChartProgress({});
     setSelectedSkillForChart(""); // Clear selection when starting new run
     setGlobalsimError(null); // superseded by this run
+    const newKey = chartSetupKey;
+    let produced = false;
+    let runInput: any = null;
+    const finishRows = (rows: SkillChartResult[], useInput: boolean) => {
+      produced = true;
+      if (useInput) chartInputRef.current = runInput;
+      setSkillChartResults((prev) => mergeChartResults(prev, rows));
+      setChartRunKey(newKey);
+      setChartPreviousRun(false);
+      setChartStopped(false);
+    };
+    const markRows = (rows: SkillChartResult[]) => {
+      if (!rows.length) return;
+      finishRows(rows, true);
+    };
 
     const course = courseData[courseId];
     if (!course) {
       console.error("[V2] Course not found:", courseId);
+      setChartPreviousRun(false);
       setChartRunning(false);
+      setGlobalsimError("Course unavailable. Pick another course.");
       return;
     }
 
@@ -2281,7 +2488,9 @@ function App() {
 
     if (activateableSkills.length === 0) {
       console.warn("[V2] No activateable skills found for this course");
+      setChartPreviousRun(false);
       setChartRunning(false);
+      setGlobalsimError("No skill to test in this race.");
       return;
     }
 
@@ -2308,7 +2517,7 @@ function App() {
         const courseIds = await loadGlobalsimCourseIds();
         if (!courseIds) {
           throw new Error(
-            `GlobalSim course table unavailable (${BASE_PATH}/globalsim/courses.json) — run \`node umalator-global/build.mjs\` once to generate the GlobalSim assets.`,
+            COURSE_TABLE_FAIL_MSG,
           );
         }
         // UmaState → HorseState, same conversion as the GlobalSim compare path.
@@ -2326,13 +2535,14 @@ function App() {
         // Listed like every other exclusion, so nothing leaves the chart unseen.
         const lateOut = activateableSkills.filter((id) => !knownSkillIds.has(id));
         if (lateOut.length) {
-          setSkillChartLateOut(lateOut.map((id) => ({ id, kind: "engine" as const, reason: "not in the engine skill table" })));
+          setSkillChartLateOut(lateOut.map((id) => ({ id, kind: "engine" as const, reason: "can't be simulated yet" })));
         }
+        if (chartSkills.length === 0) throw new Error("None of these skills can be simulated yet.");
         const chartPlan = chartSamplePlan(chartRaces);
         setSkillChartProgress({ 0: { round: 1, total: chartPlan.fastMode ? 1 : 2 } });
         // What the per-row track view replays: the chart's own build, course,
         // conditions, field and seed, so a row's curves match its numbers.
-        chartInputRef.current = {
+        runInput = {
           uma: toHorseState(uma1),
           courseId,
           distance: course.distance,
@@ -2376,19 +2586,21 @@ function App() {
           cpuFactory: globalsimWorkerFactory,
           gpuFactory: globalsimGpuFactory,
           // Streaming rows → the existing chart table (fills progressively).
-          onProgress: (rows) =>
-            setSkillChartResults(new Map(rows.map((r) => [r.id, r]))),
+          // Unchanged skills keep their row object, so only changed rows repaint.
+          onProgress: markRows,
           // Reuses the classic per-worker round progress display (id 0).
           onRound: (round, total) =>
             setSkillChartProgress({ 0: { round, total } }),
           onStats: (s) => setLastSimJob({ label: "Skill chart", ...s }),
           signal: controller.signal,
         });
+        if (rows.length) markRows(rows);
+        else finishRows(rows, false);
         console.log("[GlobalSim] skill chart finished:", rows.length, "skills");
       })()
         .catch((e) => {
           if ((e as any)?.name === "AbortError") {
-            if (chartAbortRef.current === controller) setChartStopped(true);
+            if (chartAbortRef.current === controller && produced) setChartStopped(true);
             return; // stopped, or superseded by a new run
           }
           console.error("[GlobalSim] skill chart failed:", e);
@@ -2399,6 +2611,7 @@ function App() {
           // A superseded run must not clear the newer run's state.
           if (chartAbortRef.current !== controller) return;
           chartAbortRef.current = null;
+          setChartPreviousRun(false);
           setChartRunning(false);
         });
       return;
@@ -2427,13 +2640,8 @@ function App() {
     chartSetupKey,
   ]);
 
-  // Team mode races the current course and conditions on the Compare workers,
-  // with the run's seed drawn like Compare's.
-  const startTeamRun = useCallback(() => {
-    if (globalsimTableFailed) {
-      setGlobalsimError(GLOBALSIM_TABLE_FAIL_MSG);
-      return;
-    }
+  const teamPreflight = useCallback((): string | null => {
+    if (globalsimTableFailed) return GLOBALSIM_TABLE_FAIL_MSG;
     const chosen = teamChosen;
     let problem = runProblem(chosen.length, teamFormat, teamRaces);
     if (!problem) {
@@ -2445,15 +2653,23 @@ function App() {
         }
       }
     }
+    return problem;
+  }, [globalsimTableFailed, teamChosen, teamFormat, teamRaces]);
+
+  // Team mode races the current course and conditions on the Compare workers,
+  // with the run's seed drawn like Compare's.
+  const startTeamRun = useCallback(() => {
+    const problem = teamPreflight();
     if (problem) {
       setGlobalsimError(problem);
       return;
     }
+    const chosen = teamChosen;
     const runSeed = autoSeed ? Math.floor(Math.random() * 0xFFFFFFFF) : seed;
     if (autoSeed) setSeed(runSeed);
     setGlobalsimError(null);
-    setTeamResults(null);
-    setTeamRunKey(teamSetupKey);
+    setTeamPreviousRun(teamResultsRef.current !== null);
+    setTeamLive(null);
     const setup: TeamRunSetup = {
       courseId,
       ground,
@@ -2466,7 +2682,8 @@ function App() {
       racesPerLineup: teamRaces,
       teams: chosen.map((t) => ({ id: t.id, runners: t.runners.map((u) => ({ ...u })) })),
     };
-    setTeamRunMeta({ roster: chosen, baseline: lastTeamRunRef.current, setup });
+    const runMeta = { roster: chosen, baseline: lastTeamRunRef.current, setup };
+    const newKey = teamSetupKey;
     setTeamRunning(true);
     teamStartedAtRef.current = Date.now();
     const controller = new AbortController();
@@ -2480,7 +2697,7 @@ function App() {
           throw new Error(GLOBALSIM_TABLE_FAIL_MSG);
         }
         const courseIds = await loadGlobalsimCourseIds();
-        if (!courseIds) throw new Error(`GlobalSim course table unavailable (${BASE_PATH}/globalsim/courses.json).`);
+        if (!courseIds) throw new Error(COURSE_TABLE_FAIL_MSG);
         const res = await runGlobalsimLeague({
           teams: chosen,
           runnersPerTeam: teamFormat.runnersPerTeam,
@@ -2504,12 +2721,21 @@ function App() {
           gpuFactory: globalsimGpuFactory,
           signal: controller.signal,
           onProgress: (partial) => {
-            if (teamAbortRef.current === controller) setTeamResults(partial);
+            if (teamAbortRef.current !== controller) return;
+            setTeamLive(partial);
+            setTeamResults(partial);
+            setTeamRunMeta(runMeta);
+            setTeamRunKey(newKey);
+            setTeamPreviousRun(false);
           },
           onStats: (st) => setLastSimJob({ label: "Team", ...st }),
         });
         if (teamAbortRef.current !== controller) return;
+        setTeamLive(null);
         setTeamResults(res);
+        setTeamRunMeta(runMeta);
+        setTeamRunKey(newKey);
+        setTeamPreviousRun(false);
         const winRate: Record<string, number> = {};
         res.standings.forEach((row) => {
           const team = chosen[row.team];
@@ -2523,6 +2749,8 @@ function App() {
       } finally {
         if (teamAbortRef.current === controller) {
           teamAbortRef.current = null;
+          setTeamLive(null);
+          setTeamPreviousRun(false);
           setTeamRunning(false);
         }
       }
@@ -2537,237 +2765,314 @@ function App() {
     return course ? `${trackName ?? "course " + courseId} ${course.distance}m` : `course ${courseId}`;
   }, [courseId]);
 
-  /** The one way the green button stops a run from another mode: ask first. */
-  const askStopRun = useCallback((kind: "optimizer" | "compare" | "skill" | "team", action: () => void) => {
-    const startedAt = kind === "optimizer" ? optimizerStartedAtRef.current
+  const showRunNote = useCallback((text: string) => {
+    setRunNote(text);
+    if (runNoteTimer.current) window.clearTimeout(runNoteTimer.current);
+    runNoteTimer.current = window.setTimeout(() => {
+      setRunNote(null);
+      runNoteTimer.current = null;
+    }, 8000);
+  }, []);
+
+  const showRunError = useCallback((message: string) => {
+    setGlobalsimError(message);
+    setErrorRevealTick((n) => n + 1);
+  }, []);
+
+  const startedAtOf = useCallback((kind: RunKind): number | null => (
+    kind === "optimizer" ? optimizerStartedAtRef.current
       : kind === "compare" ? compareStartedAtRef.current
       : kind === "skill" ? chartStartedAtRef.current
-      : teamStartedAtRef.current;
-    const ms = startedAt ? Math.max(0, Date.now() - startedAt) : 0;
-    const minutes = Math.max(1, Math.floor(ms / 60000));
-    const duration = ms < 60000 ? "less than a minute" : `${minutes} minute${minutes === 1 ? "" : "s"}`;
-    const meta = {
-      optimizer: { id: "stop-optimizer", title: "Stop the optimizer?", subject: "The optimizer", kept: "builds" },
-      compare: { id: "stop-compare", title: "Stop Compare?", subject: "Compare", kept: "results" },
-      skill: { id: "stop-skill-chart", title: "Stop the skill chart?", subject: "The skill chart", kept: "rows" },
-      team: { id: "stop-team", title: "Stop the team run?", subject: "The team run", kept: "results" },
-    }[kind];
-    askConfirm({
-      promptId: meta.id,
-      title: meta.title,
-      message: `${meta.subject} has run for ${duration}. The ${meta.kept} found so far are kept.`,
-      confirmLabel: "Stop it",
-      cancelLabel: "Keep running",
-      onConfirm: action,
-    });
-  }, [askConfirm]);
+      : teamStartedAtRef.current
+  ), []);
 
-  // Run simulation via worker
-  const handleRunSimulation = useCallback(() => {
-    // The button stops a running search from any mode, since the pane stays
-    // mounted and its run keeps going there. From another mode it asks first.
-    if (optimizerRunning) {
-      if (mode === "optimizer") optimizerControl.current?.stop();
-      else askStopRun("optimizer", () => optimizerControl.current?.stop());
-      return;
+  const stopRunKind = useCallback((kind: RunKind) => {
+    if (kind === "optimizer") optimizerControl.current?.stop();
+    else if (kind === "compare") compareAbortRef.current?.abort();
+    else if (kind === "skill") chartAbortRef.current?.abort();
+    else teamAbortRef.current?.abort();
+  }, []);
+
+  const comparePreflight = useCallback((): string | null => {
+    // Refuse a broken field instead of racing the Default field.
+    if (activeTeam && activeField.errors.length) {
+      return `The field "${activeTeam.name}" can't run: ${activeField.errors.join(" ")} Fix it in Edit field or pick another.`;
     }
-    // The same button stops a Compare or skill chart run, from any mode (the
-    // label names it there). Rows and races that already streamed in stay.
-    if (compareRunning || chartRunning) {
-      const abort = () => {
-        if (compareRunning) setCompareStopped(true);
-        compareAbortRef.current?.abort();
-        chartAbortRef.current?.abort();
-      };
-      if (compareRunning && mode !== "compare") askStopRun("compare", abort);
-      else if (chartRunning && mode !== "skill") askStopRun("skill", abort);
-      else abort();
-      return;
+    if (!(courseData as any)[courseId]) return "Course unavailable. Pick another course.";
+    if (globalsimTableFailed) return GLOBALSIM_TABLE_FAIL_MSG;
+    return null;
+  }, [activeTeam, activeField, courseId, globalsimTableFailed]);
+
+  const skillPreflight = useCallback((): string | null => {
+    if (globalsimTableFailed) return GLOBALSIM_TABLE_FAIL_MSG;
+    if (!(courseData as any)[courseId]) return "Course unavailable. Pick another course.";
+    const activateableSkills = applyExclusions(skillPool.kept, skillPool.out, chartFocusOn, chartIncluded);
+    if (!activateableSkills.length) return "No skill to test in this race.";
+    if (globalsimSkillIds && !activateableSkills.some((id) => globalsimSkillIds.has(id))) {
+      return "None of these skills can be simulated yet.";
     }
-    if (teamRunning) {
-      if (mode === "team") teamAbortRef.current?.abort();
-      else askStopRun("team", () => teamAbortRef.current?.abort());
-      return;
+    return null;
+  }, [globalsimTableFailed, courseId, skillPool, chartFocusOn, chartIncluded, globalsimSkillIds]);
+
+  const preflightForMode = useCallback((target: RunKind): string | null => {
+    if (target === "optimizer") {
+      if (!optimizerControl.current) return "Optimizer still loading.";
+      return optimizerControl.current.preflight();
     }
-    // A team with a runner the engine refuses would race the Default field
-    // instead: say so rather than run a field the user didn't pick.
-    if (mode !== "team" && activeTeam && activeField.errors.length) {
-      setGlobalsimError(`The field "${activeTeam.name}" can't run: ${activeField.errors.join(" ")} Fix it in Edit field, or pick another field.`);
-      return;
-    }
-    // A run is when an old page meets a newer engine, so look for a deploy now.
-    update.check();
-    if (mode === "optimizer") {
-      // Auto-reroll covers optimizer runs like every other run. The new seed
-      // goes to the run directly, since the state update lands after it starts.
-      optimizerStartedAtRef.current = Date.now();
-      if (autoSeed) {
-        const next = Math.floor(Math.random() * 0xFFFFFFFF);
-        setSeed(next);
-        optimizerControl.current?.run(next);
-      } else optimizerControl.current?.run();
-      return;
-    }
-    if (mode === "team") {
-      startTeamRun();
-      return;
-    }
-    setGlobalsimError(null); // superseded by this run
-    // Auto-reroll draws the new seed for this run, so the box always shows
-    // the seed the results on screen came from.
+    if (target === "compare") return comparePreflight();
+    if (target === "skill") return skillPreflight();
+    return teamPreflight();
+  }, [comparePreflight, skillPreflight, teamPreflight]);
+
+  const closeUmaEditor = useCallback(() => {
+    setUmaDrawerOpen(false);
+    setMobileView((v) => (v === "uma" ? "track" : v));
+  }, []);
+
+  const startCompare = useCallback(() => {
+    setGlobalsimError(null);
     const runSeed = autoSeed ? Math.floor(Math.random() * 0xFFFFFFFF) : seed;
     if (autoSeed) setSeed(runSeed);
-    if (mode === "compare") {
-      setCompareRunning(true);
-      setCompareStopped(false);
-      setCompareRunCourseId(courseId);
-      compareStartedAtRef.current = Date.now();
-      track("compare-run");
-      setResults(null);
-      setCompareRunKey(compareRunKey({
-        base: [stripForcedSkillPositions(uma1), stripForcedSkillPositions(uma2), courseId, ground, weather, season, time, activeMobPreset, globalsimGate, globalsimLayout],
-        samples,
-        seed: runSeed,
-        paired: globalsimPaired,
-      }));
-      // The runners as they race, so the results name and show them even
-      // after the field or the builds change.
-      setCompareRoster({
-        uma1,
-        uma2,
-        runners: activeTeam ? activeTeam.runners : (activeMobPreset.runners as any[]).map(mobRunnerToUma),
-        layout: globalsimLayout,
-      });
-
-      const course = courseData[courseId];
-      if (!course) {
-        console.error("[V2] Course not found:", courseId);
-        setCompareRunning(false);
-        return;
-      }
-
-      // GlobalSim compare: BOTH sides of the compare run through the wasm
-      // worker pool (full field, paired by seed).
-      {
-        const controller = new AbortController();
-        compareAbortRef.current = controller;
-        (async () => {
-          // The skill table is mandatory in GlobalSim mode (same reason as
-          // the chart path): a missing table means no unknown-skill check and
-          // a guaranteed n=0 failure. Never run degraded — await it, then
-          // fail visibly instead of silently skipping the coverage gate.
-          if (globalsimTableFailed) {
-            throw new Error(GLOBALSIM_TABLE_FAIL_MSG);
-          }
-          const skillTable = globalsimSkillTable ?? (await loadGlobalsimSkillTable());
-          if (!skillTable) {
-            setGlobalsimTableFailed(true);
-            throw new Error(GLOBALSIM_TABLE_FAIL_MSG);
-          }
-          const knownSkillIds = globalsimSkillIds ?? new Set(Object.keys(skillTable));
-          const courseIds = await loadGlobalsimCourseIds();
-          if (!courseIds) {
-            throw new Error(
-              `GlobalSim course table unavailable (${BASE_PATH}/globalsim/courses.json) — run \`node umalator-global/build.mjs\` once to generate the GlobalSim assets.`,
-            );
-          }
-          // UmaState → HorseState, exactly like simulator.worker.ts's
-          // convertToHorseState (plus starCount/uniqueLv, which the GlobalSim
-          // adapter needs for the unique skill's level).
-          const toHorseState = (u: typeof uma1) => {
-            const w: any = convertUmaStateForWorker(u);
-            return new HorseState({
-              ...w,
-              starCount: (u as any).starCount,
-              uniqueLv: (u as any).uniqueLv,
-            })
-              .set("skills", fromJS(w.skills))
-              .set("forcedSkillPositions", ImmMap(w.forcedSkillPositions || {}));
-          };
-          const res = await runGlobalsimCompare({
-            uma1: toHorseState(uma1),
-            uma2: toHorseState(uma2),
-            courseId,
-            distance: (courseData as any)[courseId]?.distance ?? 2000,
-            ground,
-            weather,
-            season,
-            time,
-            grade: Grade.G1,
-            knownSkillIds,
-            skillData: skillTable,
-            courseIds,
-            mobPreset: activeMobPreset,
-            fixedGate: globalsimGate === "auto" ? undefined : globalsimGate,
-            fieldLayout: globalsimLayout,
-            fieldRecords: true,
-            // Off = retail (official parity); on = paired draws (lower noise).
-            paired: globalsimPaired,
-            seedBase: runSeed,
-            sampleCount: samples,
-            signal: controller.signal,
-            threads: serverAwareThreadCount(globalsimThreads, simServerOnline),
-            workerFactory: globalsimWorkerFactory,
-            cpuFactory: globalsimWorkerFactory,
-            gpuFactory: globalsimGpuFactory,
-            // Classic-shaped partial results — the existing pane paints them.
-            onProgress: (partial) => setResults(partial as any),
-            onStats: (s) => setLastSimJob({ label: "Compare", ...s }),
-          });
-          console.log("[GlobalSim] compare finished:", res.globalsim);
-        })()
-          .catch((e) => {
-            if ((e as any)?.name === "AbortError") return; // stopped: keep what streamed in
-            console.error("[GlobalSim] compare failed:", e);
-            // Surface it: the results pane otherwise just sits at its empty state.
-            setGlobalsimError(e instanceof Error ? e.message : String(e));
+    const newKey = compareRunKey({
+      base: [stripFastLearner(stripForcedSkillPositions(uma1)), stripFastLearner(stripForcedSkillPositions(uma2)), courseId, ground, weather, season, time, mobPresetKey(activeMobPreset), globalsimGate, globalsimLayout],
+      samples,
+    });
+    setCompareRunning(true);
+    setComparePreviousRun(resultsRef.current !== null);
+    compareStartedAtRef.current = Date.now();
+    track("compare-run");
+    // Runners as they raced, so results keep their names.
+    const runRoster = {
+      uma1,
+      uma2,
+      runners: activeTeam ? activeTeam.runners : (activeMobPreset.runners as any[]).map(mobRunnerToUma),
+      layout: globalsimLayout,
+    };
+    const controller = new AbortController();
+    compareAbortRef.current = controller;
+    let produced = false;
+    (async () => {
+      try {
+        // Missing skill table fails visibly instead of running degraded.
+        if (globalsimTableFailed) {
+          throw new Error(GLOBALSIM_TABLE_FAIL_MSG);
+        }
+        const skillTable = globalsimSkillTable ?? (await loadGlobalsimSkillTable());
+        if (!skillTable) {
+          setGlobalsimTableFailed(true);
+          throw new Error(GLOBALSIM_TABLE_FAIL_MSG);
+        }
+        const knownSkillIds = globalsimSkillIds ?? new Set(Object.keys(skillTable));
+        const courseIds = await loadGlobalsimCourseIds();
+        if (!courseIds) {
+          throw new Error(
+            COURSE_TABLE_FAIL_MSG,
+          );
+        }
+        // GlobalSim conversion, plus unique skill level.
+        const toHorseState = (u: typeof uma1) => {
+          const w: any = convertUmaStateForWorker(u);
+          return new HorseState({
+            ...w,
+            starCount: (u as any).starCount,
+            uniqueLv: (u as any).uniqueLv,
           })
-          .finally(() => {
-            if (compareAbortRef.current === controller) compareAbortRef.current = null;
-            setCompareRunning(false);
-          });
+            .set("skills", fromJS(w.skills))
+            .set("forcedSkillPositions", ImmMap(w.forcedSkillPositions || {}));
+        };
+        const res = await runGlobalsimCompare({
+          uma1: toHorseState(uma1),
+          uma2: toHorseState(uma2),
+          courseId,
+          distance: (courseData as any)[courseId]?.distance ?? 2000,
+          ground,
+          weather,
+          season,
+          time,
+          grade: Grade.G1,
+          knownSkillIds,
+          skillData: skillTable,
+          courseIds,
+          mobPreset: activeMobPreset,
+          fixedGate: globalsimGate === "auto" ? undefined : globalsimGate,
+          fieldLayout: globalsimLayout,
+          fieldRecords: true,
+          paired: true,
+          seedBase: runSeed,
+          sampleCount: samples,
+          signal: controller.signal,
+          threads: serverAwareThreadCount(globalsimThreads, simServerOnline),
+          workerFactory: globalsimWorkerFactory,
+          cpuFactory: globalsimWorkerFactory,
+          gpuFactory: globalsimGpuFactory,
+          // Partial results in the shape the pane expects.
+          onProgress: (partial) => {
+            produced = true;
+            setResults(partial as any);
+            setCompareRoster(runRoster);
+            setCompareRunKey(newKey);
+            setCompareRunSeed(runSeed);
+            setCompareRunCourseId(courseId);
+            setComparePreviousRun(false);
+            setCompareStopped(false);
+          },
+          onStats: (s) => setLastSimJob({ label: "Compare", ...s }),
+        });
+        setCompareStopped(false);
+        console.log("[GlobalSim] compare finished:", res.globalsim);
+      } catch (e) {
+        if ((e as any)?.name === "AbortError") {
+          if (compareAbortRef.current === controller && produced) setCompareStopped(true);
+          return; // stopped: keep what streamed in
+        }
+        console.error("[GlobalSim] compare failed:", e);
+        // Show the failure, since the pane would sit empty.
+        showRunError(e instanceof Error ? e.message : String(e));
+      } finally {
+        if (compareAbortRef.current === controller) {
+          compareAbortRef.current = null;
+          setComparePreviousRun(false);
+          setCompareRunning(false);
+        }
+      }
+    })();
+  }, [
+    autoSeed, seed, uma1, uma2, courseId, ground, weather, season, time, activeMobPreset,
+    globalsimGate, globalsimLayout, samples, activeTeam, globalsimSkillIds,
+    globalsimSkillTable, globalsimTableFailed, globalsimThreads, simServerOnline,
+    globalsimWorkerFactory, globalsimGpuFactory, showRunError,
+  ]);
+
+  const startSkill = useCallback(() => {
+    setGlobalsimError(null);
+    const runSeed = autoSeed ? Math.floor(Math.random() * 0xFFFFFFFF) : seed;
+    if (autoSeed) setSeed(runSeed);
+    handleRunSkillChart(runSeed);
+  }, [autoSeed, seed, handleRunSkillChart]);
+
+  const startOptimizer = useCallback(() => {
+    setGlobalsimError(null);
+    // Auto-reroll sends the new seed directly, since state lands after run starts.
+    optimizerStartedAtRef.current = Date.now();
+    if (autoSeed) {
+      const next = Math.floor(Math.random() * 0xFFFFFFFF);
+      setSeed(next);
+      optimizerControl.current?.run(next);
+    } else optimizerControl.current?.run();
+  }, [autoSeed]);
+
+  const beginRun = useCallback((target: RunKind): boolean => {
+    const pre = preflightForMode(target);
+    if (pre) {
+      if (target !== "optimizer" || !optimizerControl.current) showRunError(pre);
+      return false;
+    }
+    closeUmaEditor();
+    // A run is when an old page meets a newer engine, so look for a deploy now.
+    update.check();
+    revealCancelRef.current?.();
+    revealCancelRef.current = revealOnce(() => visibleElement(runRevealSelector(target)));
+    if (target === "optimizer") startOptimizer();
+    else if (target === "team") startTeamRun();
+    else if (target === "compare") startCompare();
+    else startSkill();
+    return true;
+  }, [preflightForMode, showRunError, closeUmaEditor, update.check, startOptimizer, startTeamRun, startCompare, startSkill]);
+
+  const executeStop = useCallback((kind: RunKind, opts: { startMode: boolean; showNote: boolean }) => {
+    const meta = RUN_KIND_META[kind];
+    stopRunKind(kind);
+    if (opts.showNote || isDismissed(meta.id)) {
+      showRunNote(`${meta.stopped}, ${meta.kept} so far kept.`);
+    }
+    if (opts.startMode) {
+      pendingRunAtRef.current = Date.now();
+      setPendingRun(modeRef.current);
+    }
+  }, [stopRunKind, showRunNote]);
+
+  const requestStopOther = useCallback((kind: RunKind, startMode: boolean) => {
+    const meta = RUN_KIND_META[kind];
+    const started = startedAtOf(kind);
+    const elapsed = started ? Math.max(0, Date.now() - started) : 0;
+    const dismissed = isDismissed(meta.id);
+    if (dismissed || elapsed < 5000) {
+      executeStop(kind, { startMode, showNote: dismissed });
+      return;
+    }
+    const minutes = Math.max(1, Math.floor(elapsed / 60000));
+    const duration = elapsed < 60000 ? "less than a minute" : `${minutes} minute${minutes === 1 ? "" : "s"}`;
+    setRunPrompt({
+      kind,
+      startMode,
+      message: `It has run for ${duration}. You keep the ${meta.kept} so far.`,
+    });
+  }, [startedAtOf, executeStop]);
+
+  // Queue starts after all runs end, with the settings on screen then.
+  useEffect(() => {
+    if (!pendingRun) return;
+    if (optimizerRunning || compareRunning || chartRunning || teamRunning) return;
+    const target = pendingRun;
+    setPendingRun(null);
+    beginRun(target);
+  }, [pendingRun, optimizerRunning, compareRunning, chartRunning, teamRunning, beginRun]);
+
+  // Another run ending on its own closes the open stop dialog.
+  useEffect(() => {
+    if (!runPrompt) return;
+    const running = runPrompt.kind === "optimizer" ? optimizerRunning
+      : runPrompt.kind === "compare" ? compareRunning
+      : runPrompt.kind === "skill" ? chartRunning
+      : teamRunning;
+    if (!running) setRunPrompt(null);
+  }, [runPrompt, optimizerRunning, compareRunning, chartRunning, teamRunning]);
+
+  useEffect(() => {
+    if (!globalsimError) return;
+    errorRevealCancelRef.current?.();
+    errorRevealCancelRef.current = revealOnce(() => document.querySelector(".v2-globalsim-error"));
+    return () => {
+      errorRevealCancelRef.current?.();
+      errorRevealCancelRef.current = null;
+    };
+  }, [globalsimError, errorRevealTick]);
+
+  useEffect(() => subscribeDismissed(() => setIntroDismissed(isDismissed(INTRO_PROMPT_ID))), []);
+  useEffect(() => () => {
+    if (runNoteTimer.current) window.clearTimeout(runNoteTimer.current);
+    revealCancelRef.current?.();
+    errorRevealCancelRef.current?.();
+  }, []);
+
+  // One RUN/STOP handler for every mode.
+  const handleRunSimulation = useCallback(() => {
+    // Waiting: the button cancels only the queued run, after the double-click window.
+    if (pendingRun) {
+      if (Date.now() - pendingRunAtRef.current < 500) return;
+      setPendingRun(null);
+      return;
+    }
+    const active = activeRunKind;
+    if (active) {
+      if (active === mode) {
+        // Ignore own STOP for 500 ms so a RUN double click can't stop it.
+        const started = startedAtOf(active);
+        if (started && Date.now() - started < 500) return;
+        stopRunKind(active);
         return;
       }
-    } else if (mode === "skill") {
-      // Skill chart mode
-      handleRunSkillChart(runSeed);
+      // Ask to stop another run only after this mode passes preflight.
+      const pre = preflightForMode(mode);
+      if (pre) {
+        if (mode !== "optimizer" || !optimizerControl.current) showRunError(pre);
+        return;
+      }
+      requestStopOther(active, true);
+      return;
     }
-  }, [
-    mode,
-    optimizerRunning,
-    compareRunning,
-    chartRunning,
-    teamRunning,
-    courseId,
-    samples,
-    ground,
-    weather,
-    season,
-    time,
-    uma1,
-    uma2,
-    seed,
-    autoSeed,
-    update.check,
-    handleRunSkillChart,
-    // GlobalSim compare path
-    globalsimSkillIds,
-    globalsimSkillTable,
-    globalsimTableFailed,
-    activeTeam,
-    activeField,
-    activeMobPreset,
-    globalsimGate,
-    globalsimLayout,
-    globalsimPaired,
-    globalsimThreads,
-    simServerOnline,
-    globalsimWorkerFactory,
-    globalsimGpuFactory,
-    startTeamRun,
-    compareSetupKey,
-    askStopRun,
-  ]);
+    beginRun(mode);
+  }, [pendingRun, activeRunKind, mode, startedAtOf, stopRunKind, preflightForMode, showRunError, requestStopOther, beginRun]);
 
   // Get current snapshot based on displayRun selection
   const currentSnapshot = useMemo(() => {
@@ -2951,7 +3256,7 @@ function App() {
         competeFightData.push({
           umaIndex,
           text: "Duel",
-          title: "Dueling (compete fight)",
+          title: "Dueling",
           color: posKeepColors[umaIndex],
           start: cf[0],
           end: cf[1],
@@ -2974,7 +3279,7 @@ function App() {
         leadCompetitionData.push({
           umaIndex,
           text: "SS",
-          title: "Spot Struggle (lead competition)",
+          title: "Spot Struggle",
           color: posKeepColors[umaIndex],
           start: lc[0],
           end: lc[1],
@@ -3167,12 +3472,19 @@ function App() {
     </>
   );
 
+  const advancedChanged = (globalsimGate !== "auto" ? 1 : 0)
+    + (seed !== initialSeedRef.current || autoSeed ? 1 : 0)
+    + (globalsimThreads !== "auto" ? 1 : 0)
+    + ((simServerUrl.trim() !== SIMSERVER_DEFAULT_URL || simServerToken.trim()) ? 1 : 0);
+  const advancedName = `${advancedOpen ? "Hide advanced" : "Advanced"}${advancedChanged ? `, ${advancedChanged} changed` : ""}`;
+  const showIntro = savedSessionValue === null && !introDismissed;
+
   return (
     <Language.Provider value="en-global">
       <IntlProvider definition={STRINGS}>
           <div
             id="app-v2"
-            class={`${darkMode ? "" : "light"} ${glassMode ? "glass" : ""} ${CC_DEV && yandereMode ? "yandere" : (colorPalette !== 'uma-green' ? colorPalette : '')} ${showNotification ? "v2-has-notification" : ""}`}
+            class={`${darkMode ? "" : "light"} ${glassMode ? "glass" : ""} ${CC_DEV && yandereMode ? "yandere" : (colorPalette !== 'uma-green' ? colorPalette : '')} ${showNotification ? "v2-has-notification" : ""} ${uiScale > 100 ? "v2-ui-large" : ""}`}
             style={{ "--ui-scale": uiScale / 100 } as any}
           >
             {showNotification && (
@@ -3200,15 +3512,16 @@ function App() {
                           .filter((p) => p.id === selectedPresetId)
                           .map((p) => ({
                             value: p.id,
-                            label: `CM ${p.id} - ${p.name}`,
+                            label: presetLabel(p),
                           }))
                       : []),
                     ...visiblePresets.map((p) => ({
                       value: p.id,
-                      label: `CM ${p.id} - ${p.name}`,
+                      label: presetLabel(p),
                     })),
                   ]}
                   className="v2-preset-select"
+                  ariaLabel="Preset"
                 />
                 <V2TrackSelect
                   courseid={courseId}
@@ -3256,7 +3569,7 @@ function App() {
                   variant="secondary"
                   className="v2-umas-btn"
                   icon={<UserPen size={14} />}
-                  title={mode === "team" ? "Edit the selected team's umas" : "Edit Uma 1 and Uma 2: stats, aptitudes and skills"}
+                  title={mode === "team" ? "Edit the selected team's umas" : "Edit stats, aptitudes and skills"}
                   onClick={() => {
                     if (mode === "team") {
                       const id = (teamEditingId && leagueTeams.some((t) => t.id === teamEditingId))
@@ -3275,9 +3588,10 @@ function App() {
                   {modeButtons()}
                 </div>
                 <Button
-                  variant="primary"
-                  className="v2-run-btn"
-                  icon={<Play size={14} />}
+                  variant={runIsStop ? "danger" : runIsWaiting ? "secondary" : "primary"}
+                  className={`v2-run-btn${runIsStop ? " stop" : ""}${runIsWaiting ? " waiting" : ""}`}
+                  icon={runIsStop ? <Square size={14} /> : runIsWaiting ? <X size={14} /> : <Play size={14} />}
+                  title={runIsWaiting ? "Cancel queued run" : undefined}
                   onClick={handleRunSimulation}
                 >
                   {runLabel}
@@ -3417,22 +3731,34 @@ function App() {
                   <SimCommonControls
                     samples={samples}
                     setSamples={setSamples}
-                    seed={seed}
-                    setSeed={setSeedManual}
-                    autoSeed={autoSeed}
-                    setAutoSeed={setAutoSeed}
                     hideNotInGame={hideNotInGame}
                     setHideNotInGame={setHideNotInGame}
                     showSamples={mode === "compare"}
                   />
                 </div>
+                {(runNote || otherRunKind) && (
+                  runNote ? (
+                    <div class="v2-run-note" role="status">{runNote}</div>
+                  ) : (
+                    <button
+                      type="button"
+                      class="v2-run-chip"
+                      onClick={() => requestStopOther(otherRunKind!, false)}
+                      title={`Stop ${RUN_KIND_META[otherRunKind!].label.toLowerCase()}`}
+                    >
+                      {`${RUN_KIND_META[otherRunKind!].label} running · Stop`}
+                    </button>
+                  )
+                )}
                 <button
                   type="button"
-                  class={`v2-advanced-toggle ${advancedOpen ? "open" : ""}`}
+                  class={`v2-advanced-toggle ${advancedOpen ? "open" : ""}${advancedChanged ? " changed" : ""}`}
                   onClick={() => setAdvancedOpen(!advancedOpen)}
                   aria-expanded={advancedOpen}
+                  aria-label={advancedChanged ? advancedName : undefined}
                 >
                   {advancedOpen ? "Hide advanced" : "Advanced"}
+                  {advancedChanged > 0 && <span class="v2-advanced-badge" aria-hidden="true">{advancedChanged}</span>}
                 </button>
               </div>
             </header>
@@ -3444,6 +3770,13 @@ function App() {
                   globalsimUncoveredCount={globalsimUncoveredCount}
                   threads={globalsimThreads}
                   setThreads={setGlobalsimThreads}
+                  seed={seed}
+                  setSeed={setSeedManual}
+                  autoSeed={autoSeed}
+                  setAutoSeed={setAutoSeed}
+                  gate={globalsimGate}
+                  setGate={setGlobalsimGate}
+                  fieldSize={fieldSize}
                   simServer={{
                     url: simServerUrl, setUrl: setSimServerUrl,
                     token: simServerToken, setToken: setSimServerToken,
@@ -3462,6 +3795,22 @@ function App() {
             <div class="v2-content-area">
               {/* MAIN CONTENT - RaceTrack takes center stage */}
               <main class="v2-main">
+                {showIntro && (
+                  <div class="v2-intro-line" role="note">
+                    <span>Pick a mode, set up your uma, then press RUN.</span>
+                    <button
+                      type="button"
+                      class="v2-intro-dismiss"
+                      aria-label="Dismiss welcome note"
+                      onClick={() => {
+                        dismissPrompt(INTRO_PROMPT_ID);
+                        setIntroDismissed(true);
+                      }}
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                )}
                 {/* RaceTrack - Always visible (like v1) */}
                 <div class="v2-track-container">
                   <RaceTrack
@@ -3635,6 +3984,22 @@ function App() {
                 />
                 <UndoNoticeHost shareNotice={shareNotice} />
                 {confirmDialog}
+            {runPrompt && createPortal(
+              <ConfirmDialog
+                promptId={RUN_KIND_META[runPrompt.kind].id}
+                title={RUN_KIND_META[runPrompt.kind].title}
+                message={runPrompt.message}
+                confirmLabel={runPrompt.startMode ? "Stop and run" : "Stop it"}
+                cancelLabel="Keep running"
+                onConfirm={() => {
+                  const { kind, startMode } = runPrompt;
+                  setRunPrompt(null);
+                  executeStop(kind, { startMode, showNote: isDismissed(RUN_KIND_META[kind].id) });
+                }}
+                onCancel={() => setRunPrompt(null)}
+              />,
+              themePortalRoot(),
+            )}
                 {globalsimError && (
                   <div
                     class="v2-globalsim-fail v2-globalsim-error"
@@ -3660,6 +4025,14 @@ function App() {
                 {/* Mode-specific content below track */}
                 {mode === "skill" ? (
                   <div class="v2-skill-chart-container">
+                    <UmaBrief
+                      uma={uma1}
+                      onEdit={() => {
+                        setUmaDrawerOpen(true);
+                        setActiveUmaTab(1);
+                        if (window.innerWidth <= 768) setMobileView("uma");
+                      }}
+                    />
                     {/* Filter controls */}
                     <div class="v2-skill-chart-controls">
                       <div class="v2-skill-chart-filters">
@@ -3667,7 +4040,7 @@ function App() {
                           <HelpTip ariaLabel="How to use the skill chart">
                             <h4>Using the skill chart</h4>
                             <ul>
-                              <li>Click a skill to preview it on the race track.</li>
+                              <li>Click a skill to see it on the track.</li>
                               <li>Double-click a skill to add it to Uma 1, or click its icon and choose Add to Uma 1.</li>
                             </ul>
                           </HelpTip>
@@ -3683,7 +4056,7 @@ function App() {
                             }
                           />
                           <span class="v2-switch-slider" />
-                          <span class="v2-switch-label">Hide Owned</span>
+                          <span class="v2-switch-label">Hide owned</span>
                         </label>
                         <label
                           class="v2-switch"
@@ -3699,7 +4072,7 @@ function App() {
                             }
                           />
                           <span class="v2-switch-slider" />
-                          <span class="v2-switch-label">Hide Purple</span>
+                          <span class="v2-switch-label">Hide purple</span>
                         </label>
                         <label
                           class="v2-switch"
@@ -3715,7 +4088,7 @@ function App() {
                             }
                           />
                           <span class="v2-switch-slider" />
-                          <span class="v2-switch-label">Inherited Only</span>
+                          <span class="v2-switch-label">Inherited only</span>
                         </label>
                         <label class="v2-switch">
                           <input
@@ -3728,7 +4101,7 @@ function App() {
                             }
                           />
                           <span class="v2-switch-slider" />
-                          <span class="v2-switch-label">Uma Icons</span>
+                          <span class="v2-switch-label">Uma icons</span>
                         </label>
                         <div class="v2-skill-chart-races">
                           <label
@@ -3773,7 +4146,7 @@ function App() {
                             size="sm"
                             onClick={handleResetHints}
                           >
-                            Reset Hints
+                            Reset hints
                           </Button>
                         )}
                         {hiddenSkills.size > 0 && (
@@ -3782,7 +4155,7 @@ function App() {
                             size="sm"
                             onClick={() => setHiddenSkills(new Set())}
                           >
-                            Show Hidden ({hiddenSkills.size})
+                            Show hidden ({hiddenSkills.size})
                           </Button>
                         )}
                       </div>
@@ -3811,6 +4184,7 @@ function App() {
                           return next;
                         })
                       }
+                      summary={(n) => `${n} skill${n === 1 ? "" : "s"} not tested: ${n === 1 ? "it" : "they"} can't work in this race`}
                       focusOn={chartFocusOn}
                       onFocusChange={setChartFocusOn}
                       disabled={chartRunning}
@@ -3832,20 +4206,6 @@ function App() {
                         onSelectionChange={setSelectedSkillForChart}
                         onInfoClick={handleShowSkillInfo}
                         onDblClickRow={handleAddSkillFromChart}
-                        expandedContent={(
-                          skillId,
-                          runData,
-                          courseDistance,
-                          sampleCount,
-                        ) => (
-                          <SkillChartDetail
-                            skillId={skillId}
-                            runData={runData}
-                            courseDistance={courseDistance}
-                            umaIndex={1}
-                            sampleCount={sampleCount}
-                          />
-                        )}
                         showUmaIcons={showUmaIcons}
                         hideOwned={hideOwned}
                         hidePurple={hidePurple}
@@ -3854,29 +4214,25 @@ function App() {
                         globalsimSkillIds={globalsimSkillIds}
                         dirty={!chartRunning && chartRunKey !== null && chartRunKey !== chartSetupKey}
                         stopped={chartStopped && !chartRunning}
+                        previous={chartPreviousRun && chartRunning}
                         selectedSkillId={selectedSkillForChart}
                         hiddenSkills={hiddenSkills}
-                        onHideSkill={(id) => setHiddenSkills(prev => {
-                          const next = new Set(prev);
-                          next.add(id);
-                          return next;
-                        })}
+                        onHideSkill={handleHideSkillFromChart}
                       />
                     ) : (
                       <div class="v2-skill-chart-empty">
                         {chartRunning ? (
                           <div>
                             <Zap size={48} />
-                            <h2>Running Skill Chart...</h2>
-                            <p>Testing every candidate skill against the current build. Press STOP to end it early.</p>
+                            <h2>Running skill chart...</h2>
+                            <p>Testing each skill on your uma. Press STOP to end early.</p>
                           </div>
                         ) : (
                           <div>
                             <Zap size={48} />
-                            <h2>Skill Chart Mode</h2>
+                            <h2>Skill chart</h2>
                             <p>
-                              Click RUN to test all skills on the selected
-                              course
+                              Press RUN to test all skills on this course
                             </p>
                           </div>
                         )}
@@ -3891,6 +4247,8 @@ function App() {
                     racesPerLineup={teamRaces}
                     ticked={teamTicked}
                     results={teamResults}
+                    live={teamLive}
+                    previous={teamPreviousRun && teamRunning}
                     roster={teamRunMeta?.roster ?? null}
                     changes={teamRunning ? null : teamChanges}
                     running={teamRunning}
@@ -3919,8 +4277,9 @@ function App() {
                     displayRun={displayRun}
                     onDisplayRunChange={setDisplayRun}
                     roster={compareRoster}
-                    dirty={compareRunKeyValue !== null && compareRunKeyValue !== compareSetupKey}
+                    dirty={compareStale}
                     stopped={compareStopped && !compareRunning}
+                    previous={comparePreviousRun && compareRunning}
                     sameUmas={results && compareRoster
                       ? JSON.stringify(stripForcedSkillPositions(compareRoster.uma1)) === JSON.stringify(stripForcedSkillPositions(compareRoster.uma2))
                       : JSON.stringify(stripForcedSkillPositions(uma1)) === JSON.stringify(stripForcedSkillPositions(uma2))}
@@ -3951,6 +4310,7 @@ function App() {
                       if (buildInUma1) setOpenedBuild((prev) => prev && { ...prev, base: { ...prev.base, strategy } });
                       else handleUma1Change({ strategy });
                     }}
+                    onFastLearnerChange={handleFastLearnerChange}
                     mobPreset={activeMobPreset}
                     fixedGate={globalsimGate === "auto" ? undefined : globalsimGate}
                     ownedByGroup={optimizerOwned}
@@ -3959,6 +4319,11 @@ function App() {
                     onSeedChange={setSeedManual}
                     onOpenInCompare={handleOpenInCompare}
                     onRestoreUma={handleRestoreOptimizerUma}
+                    onEditUma={() => {
+                      setUmaDrawerOpen(true);
+                      setActiveUmaTab(1);
+                      if (window.innerWidth <= 768) setMobileView("uma");
+                    }}
                     onImportCareer={handleImportCareer}
                     onClearCareer={handleClearCareer}
                     onRenderCareerFix={renderCareerCourseFix}
@@ -3982,9 +4347,9 @@ function App() {
                 </button>
 
                 <div class="v2-drawer-header">
-                  <h2>{mode === "team" ? (editingTeam ? editingTeam.name : "Team umas") : "Configure Uma"}</h2>
+                  <h2>{mode === "team" ? (editingTeam ? editingTeam.name : "Team umas") : "Edit umas"}</h2>
                   <button
-                    aria-label="Close the uma drawer"
+                    aria-label="Close Edit umas"
                     onClick={() => {
                       setUmaDrawerOpen(false);
                       setMobileView("track");
@@ -4022,7 +4387,7 @@ function App() {
                         }}
                       >
                         <LayoutGrid size={14} />
-                        Umas
+                        My umas
                       </button>
                     </div>
                   )
@@ -4062,7 +4427,7 @@ function App() {
                       onClick={() => setActiveUmaTab("umas")}
                     >
                       <LayoutGrid size={14} />
-                      Umas
+                      My umas
                     </button>
                   </div>
                 )}
@@ -4071,9 +4436,8 @@ function App() {
                   {globalsimDropped > 0 && (
                     <div class="v2-globalsim-note v2-globalsim-note-dismissible">
                       <span>
-                        Dropped {globalsimDropped} uncovered skill
-                        {globalsimDropped === 1 ? "" : "s"} on import (not yet
-                        supported by GlobalSim)
+                        {globalsimDropped} skill
+                        {globalsimDropped === 1 ? "" : "s"} left out: can't be simulated yet.
                       </span>
                       <button
                         type="button"
@@ -4087,7 +4451,7 @@ function App() {
                   )}
                   {mode === "team" ? (
                     !editingTeam ? (
-                      <p class="v2-team-hint">No team selected. Make or pick a team in Team mode.</p>
+                      <p class="v2-team-hint">No team selected. Make or pick one first.</p>
                     ) : (
                       <>
                         <div class="v2-team-name v2-drawer-team-name">
@@ -4138,7 +4502,7 @@ function App() {
                                 state={editingRunner}
                                 onChange={(upd) => setTeamRunner(editingTeam.id, teamTabIndex, { ...editingRunner, ...upd })}
                                 onLoad={(s) => setTeamRunner(editingTeam.id, teamTabIndex, s)}
-                                title={`Uma ${teamTabIndex + 1}`}
+                                title={`Umamusume ${teamTabIndex + 1}`}
                                 headerActions={
                                   <>
                                     <Button variant="secondary" size="sm" onClick={copyTeamRunner}>Copy</Button>
@@ -4156,11 +4520,12 @@ function App() {
                                 wideSkills={wideSkills}
                                 setWideSkills={setWideSkills}
                                 globalsimSkillIds={globalsimSkillIds}
+                                onOpenAllSaved={() => { setTeamDrawerUmas(true); setUmasView("saved"); }}
                               />
                             </div>
                           </>
                         ) : (
-                          <p class="v2-team-hint">This team has no uma at that tab.</p>
+                          <p class="v2-team-hint">This team has no uma in this slot.</p>
                         )}
                       </>
                     )
@@ -4174,7 +4539,20 @@ function App() {
                           onLoad={handleUma1Load}
                           onReset={handleUma1Reset}
                           onResetAll={mode === "compare" ? handleResetAll : undefined}
-                          title={mode === "compare" ? "Umamusume 1" : "Umamusume"}
+                          title="Umamusume 1"
+                          headerActions={mode === "compare" ? (
+                            <Tooltip content="Copy to Uma 2" position="bottom">
+                              <button
+                                type="button"
+                                class="v2-uma-action-btn v2-uma-copy-btn"
+                                aria-label="Copy to Uma 2"
+                                onClick={() => handleCopyUma(1)}
+                              >
+                                <Copy size={14} />
+                                <span class="v2-uma-copy-label">Copy to Uma 2</span>
+                              </button>
+                            </Tooltip>
+                          ) : undefined}
                           courseDistance={
                             (courseData as Record<string, { distance: number }>)[
                               courseId
@@ -4184,6 +4562,7 @@ function App() {
                           wideSkills={wideSkills}
                           setWideSkills={setWideSkills}
                           globalsimSkillIds={globalsimSkillIds}
+                          onOpenAllSaved={() => { setActiveUmaTab("umas"); setUmasView("saved"); }}
                         />
                       )}
                       {mode === "compare" && activeUmaTab === 2 && (
@@ -4195,6 +4574,19 @@ function App() {
                           onReset={handleUma2Reset}
                           onResetAll={mode === "compare" ? handleResetAll : undefined}
                           title="Umamusume 2"
+                          headerActions={
+                            <Tooltip content="Copy to Uma 1" position="bottom">
+                              <button
+                                type="button"
+                                class="v2-uma-action-btn v2-uma-copy-btn"
+                                aria-label="Copy to Uma 1"
+                                onClick={() => handleCopyUma(2)}
+                              >
+                                <Copy size={14} />
+                                <span class="v2-uma-copy-label">Copy to Uma 1</span>
+                              </button>
+                            </Tooltip>
+                          }
                           courseDistance={
                             (courseData as Record<string, { distance: number }>)[
                               courseId
@@ -4204,6 +4596,7 @@ function App() {
                           wideSkills={wideSkills}
                           setWideSkills={setWideSkills}
                           globalsimSkillIds={globalsimSkillIds}
+                          onOpenAllSaved={() => { setActiveUmaTab("umas"); setUmasView("saved"); }}
                         />
                       )}
                       {activeUmaTab === "umas" && (
@@ -4368,7 +4761,7 @@ function App() {
                   </span>
                   <span>
                     Range:{" "}
-                    {skillChartResults.get(popoverSkillId)?.min.toFixed(2)} ~{" "}
+                    {skillChartResults.get(popoverSkillId)?.min.toFixed(2)} to{" "}
                     {skillChartResults.get(popoverSkillId)?.max.toFixed(2)}L
                   </span>
                 </div>
@@ -4410,12 +4803,32 @@ function App() {
               </Fragment>
             )}
 
+            {/* Phone chip and note */}
+            {(runNote || otherRunKind) && (
+              <div class="v2-mobile-run-banner">
+                {runNote ? (
+                  <div class="v2-run-note" role="status">{runNote}</div>
+                ) : (
+                  <button
+                    type="button"
+                    class="v2-run-chip"
+                    onClick={() => requestStopOther(otherRunKind!, false)}
+                    title={`Stop ${RUN_KIND_META[otherRunKind!].label.toLowerCase()}`}
+                  >
+                    {`${RUN_KIND_META[otherRunKind!].label} running · Stop`}
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* Mobile bottom navigation */}
             <MobileNav
               activeView={mobileView}
               onViewChange={handleMobileViewChange}
               onRun={handleRunSimulation}
               runLabel={runLabel}
+              isStopping={runIsStop}
+              isWaiting={runIsWaiting}
             />
 
             {/* Mobile settings panel */}
@@ -4444,23 +4857,7 @@ function App() {
                   </div>
                   <div class="v2-mobile-settings-content">
                     <div class="v2-mobile-settings-section">
-                      <h4>Track & Course</h4>
-                      <V2TrackSelect
-                        courseid={courseId}
-                        setCourseid={(id) => {
-                          setSelectedPresetId(null);
-                          setCourseId(id);
-                        }}
-                      />
-                    </div>
-                    <div class="v2-mobile-settings-section">
-                      <h4>Mode</h4>
-                      <div class="v2-mode-toggle" role="group" aria-label="Mode" style={{ display: "flex" }}>
-                        {modeButtons()}
-                      </div>
-                    </div>
-                    <div class="v2-mobile-settings-section">
-                      <h4>Race Conditions</h4>
+                      <h4>Race conditions</h4>
                       <CompactConditions
                         ground={ground}
                         setGround={(v) => {
@@ -4500,6 +4897,10 @@ function App() {
                         globalsimUncoveredCount={globalsimUncoveredCount}
                         threads={globalsimThreads}
                         setThreads={setGlobalsimThreads}
+                        gate={globalsimGate}
+                        setGate={setGlobalsimGate}
+                        fieldSize={fieldSize}
+                        advancedChanged={advancedChanged}
                         simServer={{
                           url: simServerUrl, setUrl: setSimServerUrl,
                           token: simServerToken, setToken: setSimServerToken,
@@ -4515,7 +4916,7 @@ function App() {
                     <div class="v2-mobile-settings-section">
                       <h4>Appearance</h4>
                       <div class="v2-mobile-settings-row">
-                        <label>{darkMode ? "Dark Mode" : "Light Mode"}</label>
+                        <label>Dark mode</label>
                         <label class="v2-switch">
                           <input
                             type="checkbox"
@@ -4567,7 +4968,7 @@ function App() {
                         onClick={() => void handleCopyLink()}
                         icon={<Link size={14} />}
                       >
-                        Copy Link
+                        Copy link
                       </Button>
                     </div>
                     {FEEDBACK_ENABLED && (
@@ -4579,7 +4980,7 @@ function App() {
                           onClick={() => setFeedbackDrawerOpen(true)}
                           icon={<MessageSquare size={14} />}
                         >
-                          Send Feedback
+                          Send feedback
                         </Button>
                       </div>
                     )}

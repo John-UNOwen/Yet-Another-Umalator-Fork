@@ -10,7 +10,6 @@ import { RaceParameters } from '../../uma-skill-tools/RaceParameters';
 import { getParser } from '../../uma-skill-tools/ConditionParser';
 import { buildBaseStats, buildSkillData, Perspective } from '../../uma-skill-tools/RaceSolverBuilder';
 import type { UmaState } from './uma-panel';
-import type { SkillChartResult } from './skill-chart-types';
 import { buildRaceParameters } from './simulation-utils';
 import { describeOut, factOut, raceFacts, RaceConditions, RaceCourse } from './engines/globalsim/focus';
 
@@ -322,9 +321,9 @@ export function partitionPool(
 		// race constants. Anything decided in the race stays for the engine to
 		// judge: the app check dropped skills that fire (900591 on Hanshin dirt,
 		// the running_style_count_* family in 87 of 100 races on every course).
-		if (verdict === 'no-window' && staticOnly(id)) { out.push({ id, kind: 'window', reason: 'no activation window on this course in the app check' }); continue; }
-		if (verdict === 'parse-error') { out.push({ id, kind: 'parse', reason: 'the app check could not read this condition' }); continue; }
-		if (knownIds && !knownIds.has(id)) { out.push({ id, kind: 'engine', reason: 'not in the engine skill table' }); continue; }
+		if (verdict === 'no-window' && staticOnly(id)) { out.push({ id, kind: 'window', reason: 'nowhere to activate on this course' }); continue; }
+		if (verdict === 'parse-error') { out.push({ id, kind: 'parse', reason: 'its condition can\'t be read' }); continue; }
+		if (knownIds && !knownIds.has(id)) { out.push({ id, kind: 'engine', reason: 'can\'t be simulated yet' }); continue; }
 		kept.push(id);
 	}
 	return { kept, out };
@@ -365,47 +364,6 @@ export function getBaseSkillsToTest(uma: UmaState, hideNotInGame: boolean = fals
 		if (notInGameSet && notInGameSet.has(id)) return false;
 		return true;
 	});
-}
-
-/**
- * Create empty result row for skills that haven't been tested yet
- */
-export function getNullRow(skillId: string): SkillChartResult {
-	return {
-		id: skillId,
-		min: 0,
-		max: 0,
-		mean: 0,
-		median: 0,
-		results: [],
-		runData: null as any
-	};
-}
-
-/**
- * Calculate statistics from sorted results array
- */
-export function calculateStats(results: number[]): {
-	min: number;
-	max: number;
-	mean: number;
-	median: number;
-} {
-	if (results.length === 0) {
-		return { min: 0, max: 0, mean: 0, median: 0 };
-	}
-
-	const sorted = [...results].sort((a, b) => a - b);
-	const mid = Math.floor(sorted.length / 2);
-
-	return {
-		min: sorted[0],
-		max: sorted[sorted.length - 1],
-		mean: sorted.reduce((sum, v) => sum + v, 0) / sorted.length,
-		median: sorted.length % 2 === 0
-			? (sorted[mid - 1] + sorted[mid]) / 2
-			: sorted[mid]
-	};
 }
 
 /**

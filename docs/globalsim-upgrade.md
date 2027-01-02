@@ -300,7 +300,8 @@ The mode each surface uses:
 |---|---|
 | Skill Optimizer (Stage A-G) | paired, always |
 | Skill Chart | paired, always |
-| Compare | retail by default, the "Paired seeds (lower noise)" switch opts in |
+| Compare | paired, always |
+| Team | retail, always |
 
 Acceptance numbers, measured on the branch:
 

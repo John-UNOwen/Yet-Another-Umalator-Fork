@@ -132,7 +132,7 @@ function emitVersionFile(id: string): Plugin {
 }
 
 export default defineConfig(({ mode }) => {
-  // Load .env.local vars so OCR_PROXY_URL is available in process.env
+  // Load .env vars for the build defines below.
   const env = loadEnv(mode, __dirname, '');
   const BUILD_ID = buildId();
 
@@ -184,8 +184,6 @@ export default defineConfig(({ mode }) => {
     CC_DEBUG: mode === 'development' ? 'true' : 'false',
     CC_GLOBAL: 'true',
     CC_DEV: (env.CF_PAGES_BRANCH === 'dev' || env.CC_DEV === 'true' || mode === 'development') ? 'true' : 'false',
-    CC_OCR_PROXY: JSON.stringify(env.OCR_PROXY_URL || ''),
-    CC_TURNSTILE_SITEKEY: JSON.stringify(env.TURNSTILE_SITEKEY || ''),
     // GoatCounter site code; empty (local, forks) means no analytics. See analytics.ts.
     CC_GOATCOUNTER: JSON.stringify(env.GOATCOUNTER_CODE || ''),
     'globalThis.CC_BASE_PATH': JSON.stringify(process.env.CC_BASE_PATH ?? '/uma-tools'),

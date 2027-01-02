@@ -17,7 +17,7 @@ import {
 } from './race-import';
 import { MAX_FIELD_SIZE } from './engines/globalsim/mobs';
 import { TEAM_LABELS, TeamData, TeamTag, uniqueName } from './team-presets';
-import { leftOutSentence } from './left-out';
+import { leftOutSentence, raceTeamLeftOutNames } from './left-out';
 import { LeftOutSkills } from './components/LeftOutSkills';
 
 /** Larger than any real race export (those are 45 KB to 0.5 MB). */
@@ -84,7 +84,7 @@ export function RaceImportModal({ isOpen, onClose, fallbackCourseId, onSaved, on
 	const accept = useCallback((json: unknown) => {
 		const r = parseRaceImport(json, fallbackCourseId);
 		if (!r) {
-			setError("That isn't a race the app can read. Use a horseACT race export or a Hakuraku share link.");
+			setError("Not a readable race. Use a horseACT race export or a Hakuraku share link.");
 			return;
 		}
 		setRace(r);
@@ -101,7 +101,7 @@ export function RaceImportModal({ isOpen, onClose, fallbackCourseId, onSaved, on
 		if (!file) return;
 		// Real race exports are well under 1 MB; parsing a huge file would freeze the page.
 		if (file.size > MAX_FILE_BYTES) {
-			setError(`That file is ${(file.size / 1048576).toFixed(0)} MB, too large for a race export. Pick a horseACT race export (.json).`);
+			setError(`File too large (${(file.size / 1048576).toFixed(0)} MB). Pick a horseACT race export (.json).`);
 			return;
 		}
 		try {
@@ -144,13 +144,12 @@ export function RaceImportModal({ isOpen, onClose, fallbackCourseId, onSaved, on
 
 	const pickedHorses = useMemo(() => (race ? race.horses.filter((h) => picked.has(h.gate)) : []), [race, picked]);
 	const me = race?.horses.find((h) => h.gate === meGate) ?? null;
-	const others = race && me ? race.horses.filter((h) => h !== me) : [];
-	const canTeam = !!me && others.length > 0;
-	const fieldRunners = others.slice(0, MAX_FIELD_SIZE - 1);
-	// A gate past the field's last one (a race file with gaps) can't be kept.
-	const gatesFit = !!me && me.gate <= fieldRunners.length;
+	const meTicked = !!me && picked.has(me.gate);
+	const tickedOthers = race && me ? race.horses.filter((h) => h !== me && picked.has(h.gate)) : [];
+	const fieldRunners = tickedOthers.slice(0, MAX_FIELD_SIZE - 1);
 	// The race's own teams (3 trainers x 3 horses), by trainer.
 	const tags = useMemo(() => (race && me ? raceTeams(race.horses, me) : null), [race, me]);
+	const teamsOutcome = !!(tags && asTeams);
 	const tagOf = (h: RaceHorse): TeamTag => tags![race!.horses.indexOf(h)];
 	const teamText = tags && race && me
 		? [0, 1, 2].map((t) => {
@@ -158,6 +157,28 @@ export function RaceImportModal({ isOpen, onClose, fallbackCourseId, onSaved, on
 			return t === 0 ? `${TEAM_LABELS[0]}: ${hs.map((h) => (h === me ? 'you' : h.name)).join(', ')}` : `${TEAM_LABELS[t]}: ${hs[0].trainer}`;
 		}).join(' · ')
 		: '';
+	// Ticks decide the outcome, so the footer says what is missing.
+	const problem = (() => {
+		if (!race || !me) return 'Mark your uma.';
+		if (!meTicked) return 'Tick your uma.';
+		if (teamsOutcome) {
+			const counts = [0, 0, 0];
+			for (const h of race.horses) if (picked.has(h.gate)) counts[tagOf(h)]++;
+			for (let t = 0; t < 3; t++) {
+				if (counts[t] < 3) return `${TEAM_LABELS[t]} needs ${3 - counts[t]} more.`;
+			}
+			return null;
+		}
+		if (fieldRunners.length === 0) return 'Tick another uma.';
+		return null;
+	})();
+	const fieldGatesExact = !!me && meTicked
+		&& tickedOthers.length <= MAX_FIELD_SIZE - 1
+		&& tickedOthers.length + 1 === pickedHorses.length
+		&& pickedHorses.every((h) => h.gate <= tickedOthers.length);
+	const gatesFit = fieldGatesExact;
+	const outcomeLabel = teamsOutcome ? 'Make 3 teams' : 'Use as field';
+	const tooManyTicked = tickedOthers.length > fieldRunners.length;
 
 	const handleSave = useCallback(() => {
 		if (!race || !pickedHorses.length) return;
@@ -173,25 +194,24 @@ export function RaceImportModal({ isOpen, onClose, fallbackCourseId, onSaved, on
 		}
 		const leftOut = [...new Set(pickedHorses.flatMap((h) => h.unknownSkillNames))];
 		if (saved < pickedHorses.length) {
-			setError(`Saved ${saved} of ${pickedHorses.length}: the browser refused to store the rest (storage full or blocked).${leftOut.length ? ` ${leftOutSentence(leftOut)}.` : ''}`);
+			setError(`Saved ${saved} of ${pickedHorses.length}: browser storage is full or blocked.${leftOut.length ? ` ${leftOutSentence(leftOut)}.` : ''}`);
 		} else {
-			setNotice(`Saved ${saved} uma${saved === 1 ? '' : 's'} to the "${folder}" folder in Saved.${leftOut.length ? ` ${leftOutSentence(leftOut)}.` : ''}`);
+			setNotice(`Saved ${saved} uma${saved === 1 ? '' : 's'} to the folder "${folder}".${leftOut.length ? ` ${leftOutSentence(leftOut)}.` : ''}`);
 			setError('');
 		}
 		if (saved) onSaved(saved, folder);
 	}, [race, pickedHorses, onSaved]);
 
 	const handleTeam = useCallback(() => {
-		if (!race || !me || !canTeam) return;
+		if (!race || !me || problem) return;
 		const keepGates = useGates && gatesFit;
-		const teamsOn = asTeams && !!tags;
+		const teamsOn = teamsOutcome;
 		// Gate order, so with the race's gates every runner keeps its own stall.
 		// With a random gate the grid rows are the teams, so the runners go in
 		// team order: your 2 teammates, then each rival team.
 		let field = fieldRunners;
 		if (teamsOn && !keepGates) field = [...field].sort((a, b) => tagOf(a) - tagOf(b));
-		const used = [...field, ...(loadMe ? [me] : [])];
-		const leftOut = [...new Set(used.flatMap((h) => h.unknownSkillNames))];
+		const leftOut = raceTeamLeftOutNames(me, field, loadMe, teamsOn);
 		onUseAsTeam({
 			race,
 			me,
@@ -206,7 +226,7 @@ export function RaceImportModal({ isOpen, onClose, fallbackCourseId, onSaved, on
 			asTeams: teamsOn,
 			leftOut,
 		});
-	}, [race, me, canTeam, gatesFit, others, loadMe, useGates, useConditions, asTeams, tags, onUseAsTeam]);
+	}, [race, me, problem, gatesFit, fieldRunners, loadMe, useGates, useConditions, tags, teamsOutcome, onUseAsTeam]);
 
 	const c = race?.conditions;
 	const conditionText = c
@@ -215,12 +235,13 @@ export function RaceImportModal({ isOpen, onClose, fallbackCourseId, onSaved, on
 
 	const footer = race ? (
 		<div class="v2-race-import-footer">
+			{problem && <div class="v2-race-import-why" role="status">{problem}</div>}
 			<span class="v2-race-import-count">{pickedHorses.length} of {race.horses.length} selected</span>
 			<Button variant="secondary" onClick={handleSave} disabled={!pickedHorses.length} icon={<Upload size={14} />}>
-				Save to Saved
+				Save builds
 			</Button>
-			<Button variant="primary" onClick={handleTeam} disabled={!canTeam} icon={<Flag size={14} />}>
-				Use as team
+			<Button variant="primary" onClick={handleTeam} disabled={!!problem} title={problem ?? undefined} icon={<Flag size={14} />}>
+				{outcomeLabel}
 			</Button>
 		</div>
 	) : undefined;
@@ -271,30 +292,29 @@ export function RaceImportModal({ isOpen, onClose, fallbackCourseId, onSaved, on
 						<button type="button" class="v2-race-import-link-btn" onClick={() => setPicked(new Set(race.horses.map((h) => h.gate)))}>Select all</button>
 						<button type="button" class="v2-race-import-link-btn" onClick={() => setPicked(new Set())}>Select none</button>
 						<span class="v2-race-import-hint">
-							{me ? `You: ${me.name}${me.trainer ? ` (${me.trainer})` : ''}` : 'Mark which horse is yours to use the race as a team.'}
+							{me ? `You: ${me.name}${me.trainer ? ` (${me.trainer})` : ''}` : 'Mark your uma to use this race.'}
 						</span>
 					</div>
 					<div class="v2-race-import-options">
-						<span class="v2-race-import-options-title">Use as team</span>
-						<Checkbox checked={loadMe} onChange={setLoadMe} label="Load my horse into Uma 1" />
-						{tags && <Checkbox checked={asTeams} onChange={setAsTeams} label="Make the three teams (Team mode, 3v3v3)" />}
-						{tags && asTeams && <span class="v2-race-import-hint">{teamText}</span>}
-						{!(tags && asTeams) && (
-							<Checkbox checked={useGates && (gatesFit || !me)} onChange={setUseGates} label="Keep the race's gates (fixed gate)" disabled={!!me && !gatesFit} />
+						<span class="v2-race-import-options-title">Options</span>
+						<Checkbox checked={loadMe} onChange={setLoadMe} label="Load my uma into Uma 1" />
+						{tags && <Checkbox checked={asTeams} onChange={setAsTeams} label="Make 3 teams for Team mode" />}
+						{teamsOutcome && <span class="v2-race-import-hint">{teamText}</span>}
+						{!teamsOutcome && (
+							<Checkbox checked={useGates && (gatesFit || !me)} onChange={setUseGates} label="Keep the race's gates" disabled={!!me && !gatesFit} />
 						)}
-						{me && !gatesFit && (
-							<span class="v2-race-import-hint">Your horse started in gate {me.gate + 1}, past the field's {fieldRunners.length + 1} gates, so the runners keep their order but not their gates.</span>
+						{!teamsOutcome && me && meTicked && !gatesFit && fieldRunners.length > 0 && (
+							<span class="v2-race-import-hint">
+								Gates aren't 1 to {fieldRunners.length + 1}, so only the order is kept.
+							</span>
 						)}
 						<Checkbox
 							checked={useConditions}
 							onChange={setUseConditions}
-							label={race.courseId === null ? "Use the race's conditions (the app doesn't know its course)" : "Use the race's course and conditions"}
+							label={race.courseId === null ? "Use the race's conditions (unknown course)" : "Use the race's course and conditions"}
 						/>
-						{me && others.length > fieldRunners.length && (
-							<span class="v2-race-import-hint">The field holds {MAX_FIELD_SIZE} racers, so the last {others.length - fieldRunners.length} by gate are left out.</span>
-						)}
-						{me && !others.length && (
-							<span class="v2-race-import-hint">This race has no other runners, so it can't make a field.</span>
+						{tooManyTicked && (
+							<span class="v2-race-import-hint">At most {MAX_FIELD_SIZE} umas race. Last {tickedOthers.length - fieldRunners.length} ticked are left out.</span>
 						)}
 					</div>
 					<div class="v2-race-horses" role="list">
@@ -350,7 +370,7 @@ function RaceHorseRow({ horse: h, checked, isMe, onToggle, onMe }: {
 				class={`v2-race-horse-me ${isMe ? 'active' : ''}`}
 				onClick={onMe}
 				aria-pressed={isMe}
-				title={isMe ? 'This is your horse' : 'Mark as your horse'}
+				title={isMe ? 'This is your uma' : 'Mark as your uma'}
 			>
 				{isMe ? 'You' : 'Me?'}
 			</button>

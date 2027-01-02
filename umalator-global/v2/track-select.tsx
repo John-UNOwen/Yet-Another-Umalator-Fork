@@ -9,39 +9,29 @@
 import { h } from 'preact';
 import { useState, useEffect, useCallback, useMemo } from 'preact/hooks';
 import { CustomSelect } from './components';
+import { courseBoxLabel, nearestCourseForTrack, type TrackChoiceCourse } from './track-choice';
 
 // Import course and track data
 import courses from '../../uma-skill-tools/data/course_data.json';
 import tracknames from '../../uma-skill-tools/data/tracknames.json';
-import { Surface } from '../../uma-skill-tools/CourseData';
-
-// Build coursesByTrack mapping
-const coursesByTrack: Record<number, number[]> = (() => {
-	const o: Record<number, number[]> = {};
-	Object.keys(courses).forEach(cid => {
-		const tid = (courses as any)[cid].raceTrackId;
-		if (tid in o) {
-			o[tid].push(+cid);
-		} else {
-			o[tid] = [+cid];
-		}
-	});
-	return o;
-})();
-
-// Inout labels
-const inoutLabels: Record<number, string> = {
-	0: '',
-	1: '',
-	2: ' (inner)',
-	3: ' (outer)',
-	4: ' (outer→inner)',
-};
 
 interface V2TrackSelectProps {
 	courseid: number;
 	setCourseid: (id: number) => void;
 }
+
+const allCourses: TrackChoiceCourse[] = Object.keys(courses).map((cid) => ({
+	id: +cid,
+	...(courses as any)[cid],
+}));
+
+const coursesByTrack: Record<number, TrackChoiceCourse[]> = (() => {
+	const o: Record<number, TrackChoiceCourse[]> = {};
+	for (const c of allCourses) {
+		(o[c.raceTrackId] ??= []).push(c);
+	}
+	return o;
+})();
 
 export function V2TrackSelect({ courseid, setCourseid }: V2TrackSelectProps) {
 	const course = (courses as any)[courseid];
@@ -66,30 +56,19 @@ export function V2TrackSelect({ courseid, setCourseid }: V2TrackSelectProps) {
 	// Build course options for selected track
 	const courseOptions = useMemo(() => {
 		const trackCourses = coursesByTrack[trackid] || [];
-		return trackCourses.map(cid => {
-			const c = (courses as any)[cid];
-			const surface = c.surface === Surface.Turf ? 'Turf' : 'Dirt';
-			const inout = inoutLabels[c.course] || '';
-			// Show surface only if track has multiple surface types
-			const hasMixedSurfaces = trackCourses.some(
-				id => (courses as any)[id].surface !== c.surface
-			);
-			const label = hasMixedSurfaces
-				? `${surface} ${c.distance}m${inout}`
-				: `${c.distance}m${inout}`;
-			return { value: cid, label };
-		});
+		return trackCourses.map(c => ({
+			value: c.id,
+			label: courseBoxLabel(c, trackCourses),
+		}));
 	}, [trackid]);
 
 	const changeTrack = useCallback((newTrackId: string | number | null) => {
 		const tid = +(newTrackId ?? 10001);
 		setTrackid(tid);
-		// Auto-select first course on new track
-		const firstCourse = coursesByTrack[tid]?.[0];
-		if (firstCourse) {
-			setCourseid(firstCourse);
-		}
-	}, [setCourseid]);
+		const current = allCourses.find((c) => c.id === courseid) ?? null;
+		const next = nearestCourseForTrack(allCourses, tid, current);
+		if (next) setCourseid(next.id);
+	}, [setCourseid, courseid]);
 
 	const changeCourse = useCallback((newCourseId: string | number | null) => {
 		setCourseid(+(newCourseId ?? courseid));
@@ -102,12 +81,14 @@ export function V2TrackSelect({ courseid, setCourseid }: V2TrackSelectProps) {
 				onChange={changeTrack}
 				options={trackOptions}
 				className="v2-track-select-track"
+				ariaLabel="Track"
 			/>
 			<CustomSelect
 				value={courseid}
 				onChange={changeCourse}
 				options={courseOptions}
 				className="v2-track-select-course"
+				ariaLabel="Course"
 			/>
 		</div>
 	);

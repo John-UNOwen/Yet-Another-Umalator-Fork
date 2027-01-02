@@ -12,8 +12,9 @@ import { referenceAffordable, REFERENCE_MAX_SHARE } from './engines/globalsim/op
 import {
 	activeCareer, budgetEdit, budgetFor, careerBudgetNote, clearCareerHints, editHintsFor, encodeHintSets,
 	encodeHints, encodeRecord, hintsFor, loadHintSets, loadHints, loadOptimizerRecord, MAX_RECORD_BYTES,
-	OPTIMIZER_RECORD_KEY, parseHintSets, parseHints, parseRecord, saveHintSets, saveHints,
-	saveOptimizerRecord, setCareerHints, SKILL_HINTS_KEY, storedCareerFromImport, storedRunToSnapshot,
+	mergeHintSets, mergeOptimizerSettings, OPTIMIZER_RECORD_KEY, parseHintSets, parseHints, parseRecord,
+	sameHintSets, saveHintSets, saveHintSetsMerged, saveHints, saveOptimizerRecord, setCareerHints,
+	SKILL_HINTS_KEY, storedCareerFromImport, storedRunToSnapshot,
 	type HintSets, type RunSnapshot, type StoredCareer, type StoredSettings,
 } from './optimizer-store';
 import { DEFAULT_SETTINGS } from './optimizer-store';
@@ -373,5 +374,103 @@ test('stored snapshot conversion keeps the Maps apart from the JSON', (t) => {
 	t.ok(back.hints instanceof Map && back.owned instanceof Map, 'and rebuild as Maps');
 	t.equal(back.hints.get('200331'), 3);
 	t.equal(back.owned.get('group-a'), '200331');
+	t.end();
+});
+
+test('settings saves keep another tab career and untouched fields', (t) => {
+	const career = storedCareerFromImport({
+		file: 'a.json', format: 'snapshot', uma: { outfitId: '101002' }, hints: new Map(),
+		fastLearner: null, budget: 900, owned: [], offered: ['200331'], blocked: [], summary: 'Career', warnings: [],
+	} as any, '101002', KNOWN);
+	const base = settings({ career: null, chosen: ['200332'], reserve: 200 });
+	const ours = settings({ career: null, chosen: ['200333'], reserve: 200 });
+	const theirs = settings({
+		career, chosen: ['200331'], mustHave: ['200334'], parkedMust: ['200333'],
+		poolIds: ['200331', '200334'], reserve: 500,
+	});
+	const merged = mergeOptimizerSettings(base, ours, theirs);
+	t.deepEqual(merged.chosen, ['200333'], 'our edit wins');
+	t.equal(merged.reserve, 500, 'their unrelated setting stays');
+	t.deepEqual(merged.career, career, 'their career stays');
+	t.deepEqual(merged.poolIds, ours.poolIds, 'the whole pool comes with our edit');
+	t.deepEqual(merged.mustHave, ours.mustHave, 'our must-haves move with the pool');
+	t.deepEqual(merged.parkedMust, ours.parkedMust, 'and our parked must-haves');
+
+	const store = memoryStore();
+	saveOptimizerRecord(theirs, snapshot(), store);
+	saveOptimizerRecord(ours, null, store, base);
+	const loaded = loadOptimizerRecord(store, KNOWN)!;
+	t.deepEqual(loaded.settings.chosen, ['200333'], 'the merged record keeps our chosen set');
+	t.deepEqual(loaded.settings.career, career, 'and their career');
+	t.equal(loaded.settings.reserve, 500, 'and their untouched reserve');
+	t.deepEqual(loaded.settings.poolIds, ours.poolIds, 'and our pool with our choices');
+	t.end();
+});
+
+test('a pool edit keeps its poolIds with another tab career', (t) => {
+	const career = storedCareerFromImport({
+		file: 'b.json', format: 'snapshot', uma: { outfitId: '101002' }, hints: new Map(),
+		fastLearner: null, budget: 900, owned: [], offered: ['200331', '200333'], blocked: [], summary: 'Career', warnings: [],
+	} as any, '101002', KNOWN);
+	const base = settings({ career: null, chosen: ['200331'], mustHave: [], parkedMust: [], poolIds: ['200331'] });
+	const ours = settings({
+		career: null, chosen: ['200331', '200332'], mustHave: ['200332'], parkedMust: [], poolIds: ['200331', '200332'],
+	});
+	const theirs = settings({
+		career, chosen: ['200331', '200333'], mustHave: ['200333'], parkedMust: [], poolIds: ['200331', '200333'],
+	});
+	const merged = mergeOptimizerSettings(base, ours, theirs);
+	t.deepEqual(merged.career, career, 'their career stays');
+	t.deepEqual(merged.poolIds, ours.poolIds, 'our poolIds stay with our pool edit');
+	t.deepEqual(merged.chosen, ours.chosen, 'our chosen set stays');
+	t.deepEqual(merged.mustHave, ours.mustHave, 'our must-haves stay');
+	t.notOk(merged.poolIds.includes('200333'), 'a skill only their career added is not treated as already in the pool, so reload adds it instead of leaving it off');
+	t.end();
+});
+
+test('hint saves merge own and career sets as whole units', (t) => {
+	const career = { outfitId: '101002', hints: new Map([['200332', 2]]) };
+	const base: HintSets = { own: new Map([['200331', 1]]), career };
+	const ours: HintSets = { own: new Map([['200331', 2]]), career };
+	const theirs: HintSets = { own: new Map([['200333', 1]]), career: { outfitId: '101002', hints: new Map([['200332', 4]]) } };
+	const merged = mergeHintSets(base, ours, theirs);
+	t.deepEqual([...merged.own], [['200331', 2]], 'own hints this tab changed win whole');
+	t.deepEqual([...merged.career!.hints], [['200332', 4]], 'their career hints stay');
+	t.ok(sameHintSets(merged, { own: new Map([['200331', 2]]), career: { outfitId: '101002', hints: new Map([['200332', 4]]) } }));
+	t.notOk(sameHintSets(base, ours), 'the changed own set differs');
+
+	const swap = mergeHintSets(base, { own: base.own, career: { outfitId: '100102', hints: new Map() } }, theirs);
+	t.equal(swap.career!.outfitId, '100102', 'our career import wins whole');
+	t.deepEqual([...swap.own], [['200333', 1]], 'their own edit stays');
+
+	const store = memoryStore();
+	saveHintSets(theirs, store);
+	t.ok(saveHintSetsMerged(base, ours, store), 'merged save succeeds');
+	const loaded = loadHintSets(store, KNOWN, '101002');
+	t.deepEqual([...loaded.own], [['200331', 2]], 'stored own hints update');
+	t.deepEqual([...loaded.career!.hints], [['200332', 4]], 'stored career hints survive');
+	t.end();
+});
+
+test('an empty outfit career applies to an empty outfit', (t) => {
+	const career = storedCareerFromImport({
+		file: 'turn_78.json', format: 'snapshot', uma: { outfitId: '' }, hints: new Map(),
+		fastLearner: null, budget: 900, owned: [], offered: ['200331'], blocked: ['200333'], summary: 'No outfit', warnings: [],
+	} as any, '', KNOWN);
+	t.equal(career.outfitId, '', 'the empty outfit is kept');
+	t.equal(activeCareer(career, ''), career, 'active for an empty outfit');
+	t.equal(activeCareer(career, '100101'), null, 'still parked for another outfit');
+	t.equal(budgetFor(4000, career, ''), 900, 'its budget applies');
+
+	const store = memoryStore();
+	saveOptimizerRecord(settings({ career }), snapshot(), store);
+	t.deepEqual(loadOptimizerRecord(store, KNOWN)!.settings.career, career, 'the career survives a reload');
+
+	const sets: HintSets = { own: new Map(), career: { outfitId: '', hints: new Map([['200332', 4]]) } };
+	t.ok(saveHintSets(sets, store));
+	const loaded = loadHintSets(store, KNOWN, '');
+	t.deepEqual([...loaded.career!.hints], [['200332', 4]], 'its hints load with an empty outfit');
+	t.equal(loaded.own.size, 0, 'and stay out of own hints');
+	t.equal(parseHintSets({ version: 2, hints: [], career: { outfitId: '', hints: [] } }, KNOWN).career!.outfitId, '', 'empty outfit hints parse');
 	t.end();
 });
