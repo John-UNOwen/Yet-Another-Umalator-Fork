@@ -11,6 +11,8 @@ import { h, Fragment } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { Plus, Copy, Trash2, Flag, ArrowLeftRight, ClipboardPaste, ClipboardCopy, LayoutGrid, Pencil } from 'lucide-react';
 import { Modal, Button, CustomSelect, Input } from './components';
+import { useConfirmPrompt } from './components/ConfirmDialog';
+import { showUndoNotice, UNDO_NOTICE_MS } from './components/UndoNotice';
 import { V2UmaPanel, UmaState, STRATEGY_LABELS } from './uma-panel';
 import { TraineesTab } from './trainees-tab';
 import { UmasTab, UmasTabState } from './roster/umas-tab';
@@ -27,6 +29,7 @@ import {
 	resizeField, sameRunners,
 } from './team-presets';
 import { validateAndParseUmaJson } from './storage';
+import { loadTeamPresets } from './team-presets';
 import { FieldLayout, LAYOUT_OPTIONS } from './conditions';
 
 type Layout = FieldLayout;
@@ -99,6 +102,7 @@ export function TeamModal(props: TeamModalProps) {
 	const [umasView, setUmasView] = useState<UmasView>('saved');
 	const [clip, setClip] = useState<UmaState | null>(null);
 	const [notice, setNotice] = useState('');
+	const { ask: askConfirm, dialog: confirmDialog } = useConfirmPrompt();
 
 	useEffect(() => { setSel(null); setSwapping(false); setNotice(''); }, [fieldId, isOpen]);
 	useEffect(() => { setSwapping(false); }, [sel]);
@@ -112,6 +116,16 @@ export function TeamModal(props: TeamModalProps) {
 		if (!team) return;
 		onTeamsChange(teams.map((t) => (t.id === team.id ? fn(t) : t)));
 	}, [team, teams, onTeamsChange]);
+
+	const restoreFieldRecord = useCallback((record: TeamPreset, index: number, wasSelected: boolean) => {
+		const current = loadTeamPresets();
+		const at = current.findIndex((t) => t.id === record.id);
+		const copy = JSON.parse(JSON.stringify(record)) as TeamPreset;
+		if (at >= 0) current[at] = copy;
+		else current.splice(Math.min(Math.max(index, 0), current.length), 0, copy);
+		onTeamsChange(current);
+		if (wasSelected) onFieldChange(teamFieldId(record));
+	}, [onTeamsChange, onFieldChange]);
 
 	const setRunner = useCallback((i: number, u: UmaState) => {
 		updateTeam((t) => ({ id: t.id, name: t.name, runners: t.runners.map((r, j) => (j === i ? u : r)) }));
@@ -146,14 +160,55 @@ export function TeamModal(props: TeamModalProps) {
 		const warnings = [
 			lost ? (next === size - 1 ? `Runner ${runners.length} is removed.` : `Runners ${next} to ${runners.length} are removed.`) : '',
 		].filter(Boolean);
-		if (warnings.length && !confirm(`Change "${team.name}" to ${next} racers? ${warnings.join(' ')}`)) return;
-		updateTeam((t) => ({ id: t.id, name: t.name, runners: resized.runners }));
-		if (typeof sel === 'number' && sel >= next - 1) setSel(null);
+		const previous = JSON.parse(JSON.stringify(team)) as TeamPreset;
+		const index = teams.findIndex((t) => t.id === team.id);
+		const wasSelected = fieldId === teamFieldId(team);
+		const apply = () => {
+			updateTeam((t) => ({ id: t.id, name: t.name, runners: resized.runners }));
+			if (typeof sel === 'number' && sel >= next - 1) setSel(null);
+			if (next >= size) return;
+			showUndoNotice({
+				text: `Field "${team.name}" changed to ${next} racers.`,
+				actionLabel: 'Undo',
+				timeout: UNDO_NOTICE_MS,
+				onAction: () => restoreFieldRecord(previous, index, wasSelected),
+			});
+		};
+		if (!warnings.length) {
+			apply();
+			return;
+		}
+		askConfirm({
+			promptId: 'resize-field',
+			title: 'Remove runners?',
+			message: `Change "${team.name}" to ${next} racers? ${warnings.join(' ')}`,
+			confirmLabel: 'Remove runners',
+			danger: true,
+			onConfirm: apply,
+		});
 	};
 	const handleDelete = () => {
-		if (!team || !confirm(`Delete "${team.name}"?`)) return;
-		onTeamsChange(teams.filter((t) => t.id !== team.id));
-		onFieldChange('default');
+		if (!team) return;
+		const previous = JSON.parse(JSON.stringify(team)) as TeamPreset;
+		const index = teams.findIndex((t) => t.id === team.id);
+		const wasSelected = fieldId === teamFieldId(team);
+		askConfirm({
+			promptId: 'delete-field',
+			title: 'Delete field?',
+			message: `Delete "${team.name}"? Its runners are removed and the field goes back to Default.`,
+			confirmLabel: 'Delete',
+			danger: true,
+			onConfirm: () => {
+				onTeamsChange(teams.filter((t) => t.id !== team.id));
+				onFieldChange('default');
+				showUndoNotice({
+					text: `Field "${team.name}" deleted.`,
+					actionLabel: 'Undo',
+					timeout: UNDO_NOTICE_MS,
+					onAction: () => restoreFieldRecord(previous, index, wasSelected),
+				});
+			},
+		});
 	};
 
 	// Whether cell `a` can trade places with cell `b`: your cell moves only with a
@@ -344,6 +399,7 @@ export function TeamModal(props: TeamModalProps) {
 
 	return (
 		<Modal isOpen={isOpen} onClose={onClose} title="Edit field" size="xl" className="v2-team-modal">
+			{confirmDialog}
 			<div class="v2-team-toolbar">
 				<CustomSelect value={fieldId} onChange={(v) => onFieldChange(v as string)} options={options} className="v2-team-select" />
 				<div class="v2-team-actions">
@@ -471,6 +527,7 @@ export function TeamModal(props: TeamModalProps) {
 								{tab === 'edit' && selRunner && (
 									<V2UmaPanel
 										key={sel}
+										course={props.course}
 										state={selRunner}
 										onChange={(upd) => setRunner(sel as number, { ...selRunner, ...upd })}
 										onLoad={(s) => setRunner(sel as number, { ...s, forcedSkillPositions: {} })}

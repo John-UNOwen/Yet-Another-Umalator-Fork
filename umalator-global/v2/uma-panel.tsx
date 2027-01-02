@@ -10,13 +10,16 @@ import { h, Fragment } from 'preact';
 import { useState, useMemo, useCallback, useRef, useEffect } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
 
-import { CustomSelect, IconSelect, Dropdown, Tooltip, Modal, Button, useBackdropClose } from './components';
+import { CustomSelect, IconSelect, Dropdown, Tooltip, useBackdropClose } from './components';
+import { useConfirmPrompt } from './components/ConfirmDialog';
+import { themePortalRoot } from './components/portal-root';
+import { SaveBuildDialog } from './components/SaveBuildDialog';
+import { showUndoNotice, UNDO_NOTICE_MS } from './components/UndoNotice';
+import { deleteBuild, restoreBuildRecord, saveBuild } from './saved-builds';
 import { SkillsSection } from './skills';
 import {
 	getSavedSlotNames,
-	saveHorseSlot,
 	loadHorseSlot,
-	deleteHorseSlot,
 	downloadHorseJson,
 	importHorseJsonMulti,
 	copyHorseToClipboard,
@@ -25,8 +28,11 @@ import {
 } from './storage';
 import type { ImportCandidate } from './storage';
 import { ImportPickerModal } from './import-picker';
-import { ChevronRight, Save, Upload, Download, Copy, Clipboard, Trash2, RotateCcw, Camera, LayoutGrid, Columns2 } from 'lucide-react';
+import { ChevronRight, Save, Upload, Download, Copy, Clipboard, Trash2, RotateCcw, Camera, LayoutGrid, Columns2, X } from 'lucide-react';
 import { OCRModal } from './ocr-modal';
+import { attachImportMeta, takeImportMeta } from './import-meta';
+import { courseAptitudeFix } from './career-import';
+import type { CourseAptitudeFix } from './career-import';
 
 // Import data - use global versions for English names
 import umas from '../umas.json';
@@ -38,6 +44,8 @@ import notInGame from '../not-in-game.json';
 import { BASE_PATH, resolveBase } from '../../components/base-path';
 import { randomMobIconUrl } from './icon-urls';
 import { track } from './analytics';
+import type { CourseAptitudeState, CourseShape } from '../../components/course-aptitudes';
+import { leftOutSentence } from './left-out';
 
 // ============================================
 // UNIQUE SKILL CALCULATION
@@ -125,7 +133,7 @@ umaAltIds.forEach(id => {
 });
 
 function searchNames(query: string): string[] {
-	const q = query.toUpperCase().replace(/\./g, '');
+	const q = query.trim().toUpperCase().replace(/\./g, '');
 	return umaAltIds.filter(oid => umaNamesForSearch[oid].indexOf(q) > -1);
 }
 
@@ -178,16 +186,18 @@ export function UmaPortrait({ outfitId, onSelect, hideNotInGame = false, rosterR
 	}, [onSelect]);
 
 	const handleKeyDown = useCallback((e: KeyboardEvent) => {
+		if (e.isComposing || (e as any).keyCode === 229) return;
 		const len = suggestions.length;
-		if (e.key === 'ArrowDown') {
+		const current = activeIdx >= 0 && activeIdx < len ? activeIdx : -1;
+		if (e.key === 'ArrowDown' && len > 0) {
 			e.preventDefault();
-			setActiveIdx(i => (i + 1) % len);
-		} else if (e.key === 'ArrowUp') {
+			setActiveIdx(current < 0 ? 0 : (current + 1) % len);
+		} else if (e.key === 'ArrowUp' && len > 0) {
 			e.preventDefault();
-			setActiveIdx(i => (i - 1 + len) % len);
-		} else if (e.key === 'Enter' && activeIdx >= 0) {
+			setActiveIdx(current < 0 ? len - 1 : (current - 1 + len) % len);
+		} else if (e.key === 'Enter' && len > 0) {
 			e.preventDefault();
-			handleSelect(suggestions[activeIdx]);
+			handleSelect(suggestions[current < 0 ? 0 : current]);
 		} else if (e.key === 'Escape') {
 			setIsSearchOpen(false);
 		}
@@ -286,7 +296,7 @@ export function UmaPortrait({ outfitId, onSelect, hideNotInGame = false, rosterR
 						</ul>
 					</div>
 				</div>,
-				document.body,
+				themePortalRoot(),
 			)}
 		</div>
 	);
@@ -557,6 +567,8 @@ interface V2UmaPanelProps {
 	onResetAll?: () => void;
 	title?: string;
 	courseDistance?: number;
+	/** The selected course, whose grades a game export uses. */
+	course: CourseShape;
 	hideNotInGame?: boolean;
 	wideSkills?: boolean;
 	setWideSkills?: (v: boolean) => void;
@@ -566,16 +578,63 @@ interface V2UmaPanelProps {
 	headerActions?: preact.ComponentChildren;
 }
 
-export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title = 'Umamusume', courseDistance, hideNotInGame = false, wideSkills = false, setWideSkills, globalsimSkillIds, headerActions }: V2UmaPanelProps) {
+interface UmaImportNotice {
+	leftOut: string[];
+	aptitudes?: CourseAptitudeState;
+}
+
+export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title = 'Umamusume', courseDistance, course, hideNotInGame = false, wideSkills = false, setWideSkills, globalsimSkillIds, headerActions }: V2UmaPanelProps) {
 	const [savedSlots, setSavedSlots] = useState<string[]>([]);
+	const [importNotice, setImportNotice] = useState<UmaImportNotice | null>(null);
+	const [panelNotice, setPanelNotice] = useState<string | null>(null);
 	const [isOCRModalOpen, setIsOCRModalOpen] = useState(false);
 	const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
 	const [saveModalName, setSaveModalName] = useState('');
-	const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
-	const [deleteSlotName, setDeleteSlotName] = useState('');
+	const [saveError, setSaveError] = useState('');
+	const { ask: askConfirm, dialog: confirmDialog } = useConfirmPrompt();
 	const [pickerCandidates, setPickerCandidates] = useState<ImportCandidate[] | null>(null);
-	const [ocrPortalHost, setOcrPortalHost] = useState<HTMLElement | null>(null);
+	const [ocrPortalHost, setOcrPortalHost] = useState<Element | null>(null);
 	const panelRef = useRef<HTMLDivElement>(null);
+	const selfChangeRef = useRef(false);
+
+	// A notice belongs to the imported uma. Other loads and swaps clear it, and the
+	// metadata they never carry cannot replay it.
+	useEffect(() => {
+		const meta = takeImportMeta(state);
+		if (meta) {
+			selfChangeRef.current = false;
+			setImportNotice(meta.leftOut.length || meta.aptitudes ? { leftOut: meta.leftOut, aptitudes: meta.aptitudes } : null);
+			return;
+		}
+		if (selfChangeRef.current) {
+			selfChangeRef.current = false;
+			return;
+		}
+		setImportNotice(null);
+	}, [state]);
+
+	const handlePanelChange = useCallback((updates: Partial<UmaState>) => {
+		if (updates.surfaceAptitude !== undefined || updates.distanceAptitude !== undefined) {
+			setImportNotice(prev => prev && prev.aptitudes
+				? (prev.leftOut.length ? { leftOut: prev.leftOut } : null)
+				: prev);
+		}
+		selfChangeRef.current = true;
+		onChange(updates);
+	}, [onChange]);
+
+	const handleUseAptitudes = useCallback((fix: CourseAptitudeFix) => {
+		if (!importNotice?.aptitudes) return;
+		const applied = { label: fix.toLabel, surface: fix.surface, distance: fix.distance };
+		setImportNotice(prev => prev && prev.aptitudes
+			? { ...prev, aptitudes: { ...prev.aptitudes, applied } }
+			: prev);
+		selfChangeRef.current = true;
+		onChange({
+			surfaceAptitude: fix.surface as UmaState['surfaceAptitude'],
+			distanceAptitude: fix.distance as UmaState['distanceAptitude'],
+		});
+	}, [importNotice, onChange]);
 
 	// Refresh saved slots list
 	const refreshSlots = useCallback(() => {
@@ -624,37 +683,56 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 		const uma = state.outfitId ? (umas as any)[state.outfitId.slice(0, 4)] : null;
 		const defaultName = uma?.name?.[1] || 'Horse';
 		setSaveModalName(defaultName);
+		setSaveError('');
 		setIsSaveModalOpen(true);
 	}, [state.outfitId]);
 
-	const handleSaveConfirm = useCallback(() => {
-		if (saveModalName && saveModalName.trim()) {
-			if (saveHorseSlot(saveModalName.trim(), state)) {
-				refreshSlots();
-				setIsSaveModalOpen(false);
-				setSaveModalName('');
-			}
-		}
-	}, [saveModalName, state, refreshSlots]);
-
 	const handleSaveOverwrite = useCallback((slotName: string) => {
-		if (saveHorseSlot(slotName, state)) {
-			refreshSlots();
+		setSaveError('');
+		const result = saveBuild(slotName, state);
+		if (!result.ok) {
+			setSaveError('Could not save: the browser refused to store it (storage full or blocked).');
+			return;
+		}
+		refreshSlots();
+		if (result.replaced) {
+			const replaced = result.replaced;
+			showUndoNotice({
+				text: `"${slotName}" replaced.`,
+				actionLabel: 'Undo',
+				timeout: UNDO_NOTICE_MS,
+				onAction: () => {
+					restoreBuildRecord(slotName, replaced);
+					refreshSlots();
+				},
+			});
 		}
 	}, [state, refreshSlots]);
 
 	const handleDeleteSlot = useCallback((slotName: string) => {
-		setDeleteSlotName(slotName);
-		setIsDeleteModalOpen(true);
-	}, []);
-
-	const handleDeleteConfirm = useCallback(() => {
-		if (deleteSlotName && deleteHorseSlot(deleteSlotName)) {
-			refreshSlots();
-		}
-		setIsDeleteModalOpen(false);
-		setDeleteSlotName('');
-	}, [deleteSlotName, refreshSlots]);
+		askConfirm({
+			promptId: 'delete-saved-build',
+			title: 'Delete build?',
+			message: `Delete "${slotName}"? Its notes are removed too.`,
+			confirmLabel: 'Delete',
+			danger: true,
+			onConfirm: () => {
+				const result = deleteBuild(slotName);
+				if (!result.ok || !result.removed) return;
+				const removed = result.removed;
+				refreshSlots();
+				showUndoNotice({
+					text: `"${slotName}" deleted.`,
+					actionLabel: 'Undo',
+					timeout: UNDO_NOTICE_MS,
+					onAction: () => {
+						restoreBuildRecord(slotName, removed);
+						refreshSlots();
+					},
+				});
+			},
+		});
+	}, [askConfirm, refreshSlots]);
 
 	const handleDownloadJson = useCallback(() => {
 		downloadHorseJson(state);
@@ -664,7 +742,8 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 		const success = await copyHorseToClipboard(state);
 		// The clipboard can refuse (no permission, an insecure page): say so
 		// instead of failing silently.
-		if (!success) window.alert('Could not copy the build: the browser blocked clipboard access.');
+		if (!success) setPanelNotice('Could not copy the build: the browser blocked clipboard access.');
+		else setPanelNotice(null);
 	}, [state]);
 
 	// Load handlers
@@ -676,34 +755,40 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 	}, [onLoad]);
 
 	const handleImportJson = useCallback(async () => {
-		const { candidates, skipped } = await importHorseJsonMulti();
+		setPanelNotice(null);
+		const { candidates, skipped } = await importHorseJsonMulti(course);
 		if (skipped.length > 0) {
-			alert(`Skipped ${skipped.length} file(s) that weren't valid uma JSON:\n${skipped.join('\n')}`);
+			setPanelNotice(`Skipped ${skipped.length} file(s) that weren't valid uma JSON: ${skipped.join(', ')}`);
 		}
 		if (candidates.length === 0) return;
 		if (candidates.length === 1) {
-			onLoad?.(candidates[0].data);
+			const candidate = candidates[0];
+			attachImportMeta(candidate.data, { leftOut: candidate.leftOut, aptitudes: candidate.aptitudes });
+			onLoad?.(candidate.data);
 			return;
 		}
 		setPickerCandidates(candidates);
-	}, [onLoad]);
+	}, [course, onLoad]);
 
 	const handlePasteFromClipboard = useCallback(async () => {
-		const pasted = await pasteHorseFromClipboard();
+		const pasted = await pasteHorseFromClipboard(course);
 		if (pasted && onLoad) {
-			onLoad(pasted);
+			attachImportMeta(pasted.data, { leftOut: pasted.leftOut, aptitudes: pasted.aptitudes });
+			onLoad(pasted.data);
 		}
-	}, [onLoad]);
+	}, [course, onLoad]);
 
 	// The OCR review goes through the same check as a JSON import, so a value
 	// the engine would reject never reaches the uma.
-	const handleOCRConfirm = useCallback((umaState: UmaState) => {
+	const handleOCRConfirm = useCallback((umaState: UmaState, leftOut: string[] = []) => {
 		const parsed = validateAndParseUmaJson(umaState);
 		if (!parsed) {
-			alert('The screenshot read has a value the simulator cannot use (check the stats, mood and aptitudes), so it was not loaded.');
+			setPanelNotice('The screenshot read has a value the simulator cannot use (check the stats, mood and aptitudes), so it was not loaded.');
 			return;
 		}
+		setPanelNotice(null);
 		track('ocr-import');
+		attachImportMeta(parsed, { leftOut });
 		onLoad?.(parsed);
 	}, [onLoad]);
 
@@ -752,7 +837,7 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 	const openOCR = useCallback(() => {
 		// A dialog portaled to body already sits above the page, so a nested one stays inside it.
 		const inDialog = panelRef.current?.closest('.v2-modal-overlay');
-		setOcrPortalHost(inDialog ? null : document.getElementById('app-v2'));
+		setOcrPortalHost(inDialog ? null : themePortalRoot());
 		setIsOCRModalOpen(true);
 	}, []);
 
@@ -822,6 +907,12 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 		/>
 	);
 
+	const importFix = importNotice?.aptitudes
+		? courseAptitudeFix(importNotice.aptitudes, { surface: state.surfaceAptitude, distance: state.distanceAptitude }, course)
+		: null;
+	const importLeftOut = importNotice?.leftOut.length ? leftOutSentence(importNotice.leftOut) : '';
+	const importAppliedLabel = importNotice?.aptitudes?.applied?.label;
+
 	return (
 		<div class="v2-uma-panel" ref={panelRef}>
 			{/* Header with actions */}
@@ -868,17 +959,50 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 				</div>
 			</div>
 
+			{importNotice && (
+				<div class="v2-uma-import-notice" role="status">
+					<div class="v2-uma-import-notice-body">
+						{importFix ? (
+							<span>
+								{importFix.lead}{' '}
+								<button type="button" class="v2-link-btn v2-course-aptitude-btn"
+									onClick={() => handleUseAptitudes(importFix)}>
+									{importFix.action}
+								</button>
+							</span>
+						) : importAppliedLabel ? (
+							<span>Aptitudes for {importAppliedLabel}.</span>
+						) : null}
+						{importLeftOut && <span>{importLeftOut}</span>}
+					</div>
+					<button type="button" class="v2-notice-close" aria-label="Dismiss import notice"
+						onClick={() => setImportNotice(null)}>
+						<X size={14} />
+					</button>
+				</div>
+			)}
+			{panelNotice && (
+				<div class="v2-uma-import-notice" role="status">
+					<div class="v2-uma-import-notice-body"><span>{panelNotice}</span></div>
+					<button type="button" class="v2-notice-close" aria-label="Dismiss message"
+						onClick={() => setPanelNotice(null)}>
+						<X size={14} />
+					</button>
+				</div>
+			)}
+			{saveError && <div class="v2-save-error" role="alert">{saveError}</div>}
+
 			{/* Character portrait and selector */}
 			<UmaPortrait outfitId={state.outfitId} onSelect={handleOutfitSelect} hideNotInGame={hideNotInGame} rosterRating={state.rosterRating} globalsimSkillIds={globalsimSkillIds} />
 
 			{/* Stats */}
 			<CollapsibleSection title="Stats" defaultOpen={true}>
-				<StatsGrid state={state} onChange={onChange} />
+				<StatsGrid state={state} onChange={handlePanelChange} />
 			</CollapsibleSection>
 
 			{/* Aptitudes */}
 			<CollapsibleSection title="Aptitudes" defaultOpen={true}>
-				<AptitudesSection state={state} onChange={onChange} />
+				<AptitudesSection state={state} onChange={handlePanelChange} />
 			</CollapsibleSection>
 
 			{/* Skills */}
@@ -926,7 +1050,7 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 			}>
 				<SkillsSection
 					skills={state.skills}
-					onChange={skills => onChange({ skills })}
+					onChange={skills => handlePanelChange({ skills })}
 					courseDistance={courseDistance}
 					strategy={state.strategy}
 					outfitId={state.outfitId || undefined}
@@ -941,11 +1065,11 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 						} else {
 							delete newPositions[skillId];
 						}
-						onChange({ forcedSkillPositions: newPositions });
+						handlePanelChange({ forcedSkillPositions: newPositions });
 					}}
 					uniqueSkillId={state.outfitId ? uniqueSkillForUma(state.outfitId, state.starCount) : undefined}
 					uniqueLv={state.uniqueLv}
-					onUniqueLvChange={lv => onChange({ uniqueLv: lv })}
+					onUniqueLvChange={lv => handlePanelChange({ uniqueLv: lv })}
 					starCount={state.starCount}
 				/>
 			</CollapsibleSection>
@@ -957,67 +1081,25 @@ export function V2UmaPanel({ state, onChange, onLoad, onReset, onResetAll, title
 			{pickerCandidates && (
 				<ImportPickerModal
 					candidates={pickerCandidates}
-					onPick={(data) => { onLoad?.(data); setPickerCandidates(null); }}
+					onPick={(candidate) => {
+						attachImportMeta(candidate.data, { leftOut: candidate.leftOut, aptitudes: candidate.aptitudes });
+						onLoad?.(candidate.data);
+						setPickerCandidates(null);
+					}}
 					onClose={() => setPickerCandidates(null)}
 				/>
 			)}
 
 			{/* Save Modal */}
-			<Modal
+			<SaveBuildDialog
 				isOpen={isSaveModalOpen}
+				uma={state}
+				defaultName={saveModalName}
 				onClose={() => setIsSaveModalOpen(false)}
-				title="Save Build"
-				size="sm"
-				footer={
-					<div class="v2-modal-actions">
-						<Button variant="ghost" onClick={() => setIsSaveModalOpen(false)}>
-							Cancel
-						</Button>
-						<Button variant="primary" onClick={handleSaveConfirm} disabled={!saveModalName.trim()}>
-							Save
-						</Button>
-					</div>
-				}
-			>
-				<div class="v2-save-modal-content">
-					<label class="v2-input-label">Build Name</label>
-					<input
-						type="text"
-						class="v2-input"
-						value={saveModalName}
-						onInput={(e) => setSaveModalName((e.target as HTMLInputElement).value)}
-						onKeyDown={(e) => {
-							if (e.key === 'Enter' && saveModalName.trim()) {
-								handleSaveConfirm();
-							}
-						}}
-						placeholder="Enter a name for this build"
-						autoFocus
-					/>
-				</div>
-			</Modal>
+				onSaved={refreshSlots}
+			/>
 
-			{/* Delete Confirmation Modal */}
-			<Modal
-				isOpen={isDeleteModalOpen}
-				onClose={() => setIsDeleteModalOpen(false)}
-				title="Delete Build"
-				size="sm"
-				footer={
-					<div class="v2-modal-actions">
-						<Button variant="ghost" onClick={() => setIsDeleteModalOpen(false)}>
-							Cancel
-						</Button>
-						<Button variant="danger" onClick={handleDeleteConfirm}>
-							Delete
-						</Button>
-					</div>
-				}
-			>
-				<p class="v2-delete-modal-text">
-					Are you sure you want to delete "<strong>{deleteSlotName}</strong>"?
-				</p>
-			</Modal>
+			{confirmDialog}
 		</div>
 	);
 }

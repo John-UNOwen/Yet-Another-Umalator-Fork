@@ -11,26 +11,12 @@ import type { ComponentChildren } from 'preact';
 import { createPortal } from 'preact/compat';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { CircleHelp } from 'lucide-react';
+import { themePortalRoot } from './portal-root';
 
 const HOVER_OPEN_MS = 150;
 const HOVER_CLOSE_MS = 200;
 const VIEWPORT_EDGE = 8;
 const CARD_GAP = 8;
-
-/** The portal renders under body, outside #app-v2 where the theme tokens live. */
-const THEME_VARS = [
-	'--color-surface-elevated',
-	'--color-border',
-	'--color-border-strong',
-	'--color-bg-subtle',
-	'--color-text',
-	'--color-text-secondary',
-	'--color-text-muted',
-	'--color-primary',
-	'--color-primary-hover',
-	'--shadow-lg',
-	'--glass-blur',
-] as const;
 
 type Placement = 'bottom' | 'top';
 
@@ -39,11 +25,6 @@ interface TipPosition {
 	top: number;
 	arrowLeft: number;
 	placement: Placement;
-}
-
-interface ThemeState {
-	vars: Record<string, string>;
-	classes: string;
 }
 
 interface HelpTipProps {
@@ -55,7 +36,6 @@ interface HelpTipProps {
 export function HelpTip({ ariaLabel, children }: HelpTipProps) {
 	const [open, setOpen] = useState(false);
 	const [pos, setPos] = useState<TipPosition | null>(null);
-	const [theme, setTheme] = useState<ThemeState | null>(null);
 	const [focusTick, setFocusTick] = useState(0);
 	const cardId = `v2-help-tip-${useId()}`;
 
@@ -83,28 +63,6 @@ export function HelpTip({ ariaLabel, children }: HelpTipProps) {
 		}
 	}, []);
 
-	const syncTheme = useCallback(() => {
-		const root = document.getElementById('app-v2');
-		if (!root) {
-			setTheme(null);
-			return;
-		}
-		const computed = getComputedStyle(root);
-		const vars: Record<string, string> = {};
-		for (const name of THEME_VARS) {
-			const value = computed.getPropertyValue(name).trim();
-			if (value) vars[name] = value;
-		}
-		const classes = ['glass', 'light'].filter((c) => root.classList.contains(c)).join(' ');
-		setTheme((prev) => {
-			if (prev && prev.classes === classes
-				&& THEME_VARS.every((name) => (prev.vars[name] ?? '') === (vars[name] ?? ''))) {
-				return prev;
-			}
-			return { vars, classes };
-		});
-	}, []);
-
 	const close = useCallback(() => {
 		clearHoverTimer();
 		clearCloseTimer();
@@ -120,12 +78,11 @@ export function HelpTip({ ariaLabel, children }: HelpTipProps) {
 	const openPinned = useCallback((focusCard: boolean) => {
 		clearHoverTimer();
 		clearCloseTimer();
-		syncTheme();
 		focusFirstRef.current = focusCard;
 		openRef.current = true;
 		pinnedRef.current = true;
 		setOpen(true);
-	}, [clearHoverTimer, clearCloseTimer, syncTheme]);
+	}, [clearHoverTimer, clearCloseTimer]);
 
 	const scheduleClose = useCallback(() => {
 		if (pinnedRef.current || !openRef.current || overButtonRef.current || overCardRef.current) return;
@@ -146,7 +103,6 @@ export function HelpTip({ ariaLabel, children }: HelpTipProps) {
 			hoverTimerRef.current = null;
 			if (!overButtonRef.current || openRef.current) return;
 			clearCloseTimer();
-			syncTheme();
 			openRef.current = true;
 			setOpen(true);
 		}, HOVER_OPEN_MS);
@@ -221,7 +177,6 @@ export function HelpTip({ ariaLabel, children }: HelpTipProps) {
 	// The card is fixed while the button moves with the page, so follow it on scroll and resize.
 	useLayoutEffect(() => {
 		if (!open) return;
-		syncTheme();
 		const update = () => {
 			const button = buttonRef.current;
 			const card = cardRef.current;
@@ -260,21 +215,11 @@ export function HelpTip({ ariaLabel, children }: HelpTipProps) {
 			update();
 		};
 		window.addEventListener('scroll', onScroll, true);
-		const root = document.getElementById('app-v2');
-		let observer: MutationObserver | null = null;
-		if (root && typeof MutationObserver !== 'undefined') {
-			observer = new MutationObserver(() => {
-				syncTheme();
-				update();
-			});
-			observer.observe(root, { attributes: true, attributeFilter: ['class'] });
-		}
 		return () => {
 			window.removeEventListener('resize', update);
 			window.removeEventListener('scroll', onScroll, true);
-			observer?.disconnect();
 		};
-	}, [open, syncTheme, close]);
+	}, [open, close]);
 
 	// Keyboard-opened cards move focus to the first focusable item, since the card is portalled.
 	useLayoutEffect(() => {
@@ -308,13 +253,12 @@ export function HelpTip({ ariaLabel, children }: HelpTipProps) {
 				<div
 					ref={cardRef}
 					id={cardId}
-					class={`v2-help-tip${theme?.classes ? ` ${theme.classes}` : ''}${pos ? ' ready' : ''}`}
+					class={`v2-help-tip${pos ? ' ready' : ''}`}
 					role="dialog"
 					aria-label={ariaLabel}
 					tabIndex={-1}
 					data-placement={pos?.placement ?? 'bottom'}
 					style={{
-						...(theme?.vars ?? {}),
 						left: `${pos?.left ?? 0}px`,
 						top: `${pos?.top ?? 0}px`,
 						opacity: pos ? 1 : 0,
@@ -326,7 +270,7 @@ export function HelpTip({ ariaLabel, children }: HelpTipProps) {
 					<div class="v2-help-tip-body">{children}</div>
 					<div class="v2-help-tip-arrow" aria-hidden="true" />
 				</div>,
-				document.body
+				themePortalRoot()
 			)}
 		</Fragment>
 	);

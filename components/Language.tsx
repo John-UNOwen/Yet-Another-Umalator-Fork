@@ -4,11 +4,31 @@ import { useCallback, useContext, useState, useEffect } from 'preact/hooks';
 import './Language.css';
 
 const LANG_KEY = CC_GLOBAL ? 'globalLanguage' : 'language';
-const defaultLanguage = localStorage.getItem(LANG_KEY) || (CC_GLOBAL ? 'en-global' : navigator.language.startsWith('ja') ? 'ja' : 'en-ja');
+function readDefaultLanguage(): string {
+    try {
+        const saved = localStorage.getItem(LANG_KEY);
+        if (saved) return saved;
+    } catch {
+        // Blocked storage leaves the language on its default.
+    }
+    if (CC_GLOBAL) return 'en-global';
+    try {
+        return navigator.language.startsWith('ja') ? 'ja' : 'en-ja';
+    } catch {
+        return 'en-global';
+    }
+}
+const defaultLanguage = readDefaultLanguage();
 
 export function useLanguageSelect() {
     const p = useState(defaultLanguage);
-    useEffect(() => localStorage.setItem(LANG_KEY, p[0]), [p[0]]);
+    useEffect(() => {
+        try {
+            localStorage.setItem(LANG_KEY, p[0]);
+        } catch {
+            // The choice lasts for this page.
+        }
+    }, [p[0]]);
     return p;
 }
 

@@ -1594,6 +1594,11 @@ body {
   opacity: 0.8;
 }
 
+.v2-histogram rect.tie {
+  fill: var(--color-text-muted);
+  opacity: 0.55;
+}
+
 .v2-histogram .zero-line {
   stroke: var(--color-text-muted);
   stroke-width: 1;
@@ -3069,6 +3074,7 @@ body {
   justify-content: center;
   background: rgba(0, 0, 0, 0.7);
   backdrop-filter: blur(4px);
+  color: var(--color-text);
   padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
   /* Above the phone nav bar (1000) and settings sheet (1100), below select
      dropdowns (1200) so a select inside a dialog still opens over it. */
@@ -3231,11 +3237,39 @@ body {
   min-width: 280px;
 }
 
+.v2-save-used {
+  margin-top: var(--space-sm);
+  font-size: var(--font-sm);
+  color: var(--color-warning);
+  overflow-wrap: anywhere;
+}
+
+.v2-save-error {
+  margin-top: var(--space-sm);
+  font-size: var(--font-sm);
+  color: var(--color-error);
+}
+
 .v2-delete-modal-text {
   margin: 0;
   font-size: var(--font-lg);
   color: var(--color-text);
   line-height: 1.5;
+}
+
+.v2-confirm-content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  min-width: 0;
+}
+
+.v2-confirm-message {
+  margin: 0;
+  font-size: var(--font-lg);
+  color: var(--color-text);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .v2-delete-modal-text strong {
@@ -3351,6 +3385,52 @@ body {
   display: flex;
   flex-direction: column;
   gap: var(--space-md);
+}
+
+.v2-uma-import-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  border-left: 3px solid var(--color-warning);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-overlay);
+  padding: var(--space-xs) var(--space-sm);
+  font-size: var(--font-sm);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+.v2-uma-import-notice-body {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+.v2-notice-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  padding: 2px;
+  border: none;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.v2-course-aptitude-btn {
+  display: inline;
+  text-align: left;
+}
+@media (pointer: coarse) {
+  .v2-notice-close {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .v2-course-aptitude-btn {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
 }
 
 /* Panel header with title and actions */
@@ -4603,6 +4683,7 @@ body {
   padding: var(--space-xs);
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  align-content: start;
 }
 
 .v2-skill-picker-item {
@@ -4654,6 +4735,7 @@ body {
 .v2-skill-picker-item-check {
   color: var(--color-primary);
   font-weight: 700;
+  white-space: nowrap;
 }
 
 /* Rarity indicators in picker */
@@ -4892,8 +4974,7 @@ body {
   outline-offset: 2px;
 }
 
-/* HelpTip mirrors #app-v2's theme tokens onto this node: the portal renders
-   under body, outside the element that carries the theme classes. */
+/* HelpTip portals into #app-v2, so the theme classes and tokens cascade here. */
 .v2-help-tip {
   position: fixed;
   z-index: 10000;
@@ -4917,18 +4998,18 @@ body {
   animation: none;
 }
 
-.v2-help-tip.glass {
+#app-v2.glass .v2-help-tip {
   backdrop-filter: blur(var(--glass-blur, 26px)) saturate(115%) brightness(0.72);
   -webkit-backdrop-filter: blur(var(--glass-blur, 26px)) saturate(115%) brightness(0.72);
 }
 
-.v2-help-tip.glass.light {
+#app-v2.glass.light .v2-help-tip {
   backdrop-filter: blur(var(--glass-blur, 26px)) saturate(110%) brightness(1.28);
   -webkit-backdrop-filter: blur(var(--glass-blur, 26px)) saturate(110%) brightness(1.28);
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  .v2-help-tip.glass {
+  #app-v2.glass .v2-help-tip {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
@@ -8441,6 +8522,13 @@ tr:hover .v2-skill-hide-btn {
 	background: var(--v2-card-bg-hover, rgba(255, 255, 255, 0.08));
 	outline: none;
 }
+.v2-import-picker-note {
+	display: block;
+	margin-top: 4px;
+	font-size: var(--font-sm);
+	color: var(--color-warning);
+	overflow-wrap: anywhere;
+}
 
 /* ============================================================
    GLASS THEME
@@ -8594,6 +8682,8 @@ tr:hover .v2-skill-hide-btn {
 #app-v2.glass .v2-password-card,
 #app-v2.glass .v2-dueling-rates-popover,
 #app-v2.glass .v2-skill-popover-stats,
+#app-v2.glass .v2-undo-notice,
+#app-v2.glass .v2-share-notice,
 #app-v2.glass .v2-mobile-nav {
   /* saturate() alone made busy backdrops MORE colourful and harder to read past.
      Pair it with a brightness clamp so bright artwork is pulled down under dark
@@ -8613,6 +8703,8 @@ tr:hover .v2-skill-hide-btn {
 #app-v2.glass.light .v2-password-card,
 #app-v2.glass.light .v2-dueling-rates-popover,
 #app-v2.glass.light .v2-skill-popover-stats,
+#app-v2.glass.light .v2-undo-notice,
+#app-v2.glass.light .v2-share-notice,
 #app-v2.glass.light .v2-mobile-nav {
   backdrop-filter: blur(var(--glass-blur)) saturate(110%) brightness(1.28);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(110%) brightness(1.28);
@@ -8666,6 +8758,14 @@ tr:hover .v2-skill-hide-btn {
 	border-radius: var(--radius-md);
 	padding: var(--space-md);
 	margin-top: var(--space-md);
+}
+.v2-stamina-advice {
+	margin-bottom: var(--space-md);
+}
+.v2-run-meta {
+	font-size: var(--font-xs);
+	color: var(--color-text-muted);
+	text-align: center;
 }
 .v2-gs-card-header,
 .v2-cd-card-header {
@@ -9194,11 +9294,11 @@ tr:hover .v2-skill-hide-btn {
 	.v2-cd-row-style { font-size: 11px; }
 	.v2-cd-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px 3px; margin-top: 2px; font-size: 10px; }
 	.v2-cd-stat-label { font-size: 8px; margin-right: 2px; }
-	.v2-cd-row-side { width: 70px; gap: 2px; }
+	.v2-cd-row-side { width: 70px; gap: 1px; }
 	.v2-cd-row-share { min-width: 0; }
-	.v2-cd-row-share-value { font-size: 15px; line-height: 1.1; }
-	.v2-cd-row-share-label { font-size: 9px; line-height: 1.15; }
-	.v2-cd-details-btn { padding: 2px 6px; font-size: 10px; line-height: 1.2; }
+	.v2-cd-row-share-value { font-size: 15px; line-height: 1.05; }
+	.v2-cd-row-share-label { font-size: 9px; line-height: 1.1; }
+	.v2-cd-details-btn { padding: 2px 6px; font-size: 10px; line-height: 1.2; min-height: 24px; }
 	.v2-league-table.v2-cd-style-table { font-size: var(--font-xs); }
 	.v2-league-table.v2-cd-style-table th,
 	.v2-league-table.v2-cd-style-table td { padding: 4px 4px; }
@@ -9487,6 +9587,7 @@ tr:hover .v2-skill-hide-btn {
 }
 
 .v2-opt-career { font-size: var(--font-sm); color: var(--color-text-secondary); }
+.v2-opt-career-fix { margin-top: var(--space-xs); }
 
 .v2-opt-pool-list {
   max-height: 420px;
@@ -9833,13 +9934,130 @@ tr:hover .v2-skill-hide-btn {
   .v2-opt-worth-cell { min-width: 200px; }
 }
 
-/* Copy Link result, shown for a moment above the page. */
-.v2-share-notice {
+/* Settings action that makes dismissed confirm prompts show again. */
+.v2-settings-reset {
+  width: 100%;
+  min-width: 200px;
+  padding: 0 var(--space-sm);
+  justify-content: flex-start;
+  text-align: left;
+  font-size: var(--font-base);
+  white-space: normal;
+}
+
+/* Undo and copied-link notices share a stack, above the phone's bottom bar and never over RUN. */
+.v2-notice-stack {
   position: fixed;
   left: 50%;
-  bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
-  z-index: 10001;
+  /* Above dialogs so an Undo stays reachable after a dialog action. */
+  z-index: 1160;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-sm);
+  max-width: calc(100vw - 32px);
+  pointer-events: none;
+}
+
+.v2-undo-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  width: max-content;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: var(--space-xs) var(--space-xs) var(--space-xs) var(--space-md);
+  background: var(--color-surface-elevated);
+  border: 1px solid var(--color-border-strong);
+  border-left: 3px solid var(--color-primary);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  color: var(--color-text);
+  font-size: var(--font-base);
+  pointer-events: auto;
+}
+
+.v2-undo-notice-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.v2-undo-notice-action {
+  flex: none;
+  min-height: 32px;
+  padding: var(--space-xs) var(--space-sm);
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-primary);
+  font-family: inherit;
+  font-size: var(--font-base);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.v2-undo-notice-action:hover {
+  background: var(--color-primary);
+  color: var(--color-primary-text);
+}
+
+.v2-undo-notice-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.v2-undo-notice-close:hover {
+  background: var(--color-surface-hover);
+  color: var(--color-text);
+}
+
+@media (pointer: coarse) {
+  .v2-undo-notice-action {
+    min-height: 44px;
+  }
+  .v2-undo-notice-close {
+    width: 44px;
+    height: 44px;
+  }
+  .v2-confirm-cancel,
+  .v2-confirm-ok,
+  .v2-save-cancel,
+  .v2-save-submit,
+  .v2-settings-reset,
+  .v2-mobile-settings .v2-reset-dismissed,
+  .rosterRemoveBtn {
+    min-height: 44px;
+  }
+  .v2-confirm-content .v2-checkbox,
+  .v2-save-modal-content .v2-input {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 768px) {
+  .v2-notice-stack {
+    bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+  }
+  .v2-undo-notice {
+    width: calc(100vw - 32px);
+  }
+}
+
+/* Copy Link result, shown above an Undo notice when both are visible. */
+.v2-share-notice {
+  max-width: calc(100vw - 32px);
   padding: var(--space-sm) var(--space-md);
   background: var(--color-surface-elevated);
   border: 1px solid var(--color-border-strong);
@@ -10049,6 +10267,36 @@ tr:hover .v2-skill-hide-btn {
   color: var(--color-primary);
   font-size: var(--font-sm);
   margin-bottom: var(--space-sm);
+}
+.v2-left-out {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: 100%;
+}
+.v2-left-out-btn {
+  padding: 2px 0;
+  border: none;
+  background: none;
+  color: var(--color-warning);
+  font-size: var(--font-sm);
+  text-align: left;
+  text-decoration: underline dotted;
+  cursor: pointer;
+}
+.v2-left-out-btn:hover,
+.v2-left-out-btn:focus-visible {
+  color: var(--color-text);
+}
+.v2-left-out-names {
+  color: var(--color-text-secondary);
+  font-size: var(--font-sm);
+  overflow-wrap: anywhere;
+}
+@media (pointer: coarse) {
+  .v2-left-out-btn {
+    min-height: 44px;
+  }
 }
 
 /* The gate grid, three to a row. */
@@ -10365,6 +10613,9 @@ tr:hover .v2-skill-hide-btn {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.v2-race-horse-leftout {
+  margin-top: 2px;
+}
 /* Phones: the name gets the row's width, and the finish place and Me? move to
    a second line, so names don't cut to a few letters. */
 @media (max-width: 480px) {
@@ -10431,6 +10682,7 @@ tr:hover .v2-skill-hide-btn {
   align-items: center;
   gap: var(--space-sm) var(--space-md);
   margin-top: var(--space-md);
+  margin-bottom: var(--space-md);
   padding: var(--space-sm) var(--space-md);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);

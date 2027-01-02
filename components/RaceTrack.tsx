@@ -148,8 +148,6 @@ function SectionText(props) {
 export function RaceTrack(props) {
 	const lang = useLanguage();
 	
-	const [draggedSkill, setDraggedSkill] = useState(null);	
-	const [dragOffset, setDragOffset] = useState({x: 0, y: 0});
 	const svgRef = useRef(null);
 
 
@@ -176,18 +174,6 @@ export function RaceTrack(props) {
 		text.setAttribute('y', y);
 		text.textContent = Math.round(x / w * courses[svg.dataset.courseid].distance) + 'm';
 		props.mouseMove && props.mouseMove(x / w);
-		
-		//dragging handler
-		if (draggedSkill) {
-			const newStart = Math.round(Math.max(0, Math.min(course.distance, x / w * course.distance - dragOffset.x)));
-			const skillLength = Math.max(50, draggedSkill.originalEnd - draggedSkill.originalStart); // Ensure minimum length of 50m
-			const newEnd = Math.round(Math.max(newStart + skillLength, Math.min(course.distance, newStart + skillLength)));
-			
-			
-			if (props.onSkillDrag) { 
-				props.onSkillDrag(draggedSkill.skillId, draggedSkill.umaIndex, newStart, newEnd); 
-			}
-		}
 	}
 
 	function doMouseLeave(e) {
@@ -200,27 +186,6 @@ export function RaceTrack(props) {
 		text.setAttribute('y', -5);
 		text.textContent = '';
 		props.mouseLeave && props.mouseLeave();
-		
-		
-		if (draggedSkill) {
-			setDraggedSkill(null);
-		}
-	}
-	
-	function handleSkillMouseDown(e, skillId, umaIndex, start, end) {
-		e.preventDefault();
-		e.stopPropagation();
-
-		// Get the main SVG element (the one with the race track)
-		const mainSvg = e.currentTarget.closest('.racetrackView');
-		const rect = mainSvg.getBoundingClientRect();
-		const w = rect.width - xOffset;
-		const x = e.clientX - rect.left - xOffset;
-		const dragX = x / w * course.distance;
-
-
-		setDraggedSkill({skillId, umaIndex, originalStart: start, originalEnd: end});
-		setDragOffset({x: dragX - start, y: 0});
 	}
 
 	const trackNameHeader = useMemo(() =>
@@ -381,27 +346,8 @@ export function RaceTrack(props) {
 				state.elem.push(<line x1={`${x}%`} y1="0" x2={`${x}%`} y2="100%" stroke={desc.color.stroke} stroke-width={x == 0 ? 4 : 2} />);
 			} else if (desc.type == RegionDisplayType.Textbox) {
 				const rects = desc.regions.map(r => {
-					// Check if this skill has a forced position
-					let start = r.start;
-					let end = r.end;
-					
-					if (desc.skillId && desc.umaIndex !== undefined) {
-						let horseState = null;
-						if (desc.umaIndex === 0 && props.uma1) {
-							horseState = props.uma1;
-						} else if (desc.umaIndex === 1 && props.uma2) {
-							horseState = props.uma2;
-						} else if (desc.umaIndex === 2 && props.pacer) {
-							horseState = props.pacer;
-						}
-						
-						if (horseState && horseState.forcedSkillPositions.has(desc.skillId)) {
-							const forcedPos = horseState.forcedSkillPositions.get(desc.skillId);
-							start = forcedPos;
-							end = forcedPos + (r.end - r.start); // Maintain original skill length
-						}
-					}
-					
+					const start = r.start;
+					const end = r.end;
 					const x = start / course.distance * 100;
 					const w = (end - start) / course.distance * 100;
 					let i = 0;
@@ -418,36 +364,7 @@ export function RaceTrack(props) {
 					state.rungs[i % 10].push({start, end});
 					const y = 90 - 10 * i;
 					return (
-						<svg class="drag-textbox" x={x+'%'} y={y+'%'} width={w+'%'} height="10%" 
-							onMouseDown={(e) => {
-								if (desc.skillId && desc.umaIndex !== undefined) {
-									e.preventDefault();
-									e.stopPropagation();
-									handleSkillMouseDown(e, desc.skillId, desc.umaIndex, start, end);
-								}
-							}}
-							onMouseEnter={(e) => {
-								if (desc.skillId) {
-									e.preventDefault();
-									e.stopPropagation();
-									e.currentTarget.style.cursor = 'grab';
-								}
-							}}
-							onMouseLeave={(e) => {
-								if (desc.skillId) {
-									e.preventDefault();
-									e.stopPropagation();
-									e.currentTarget.style.cursor = 'default';
-								}
-							}}
-							onMouseMove={(e) => {
-								if (desc.skillId) {
-									e.preventDefault();
-									e.stopPropagation();
-									e.currentTarget.style.cursor = 'grab';
-								}
-							}}
-							style={{cursor: 'grab'}}>
+						<svg class="drag-textbox" x={x+'%'} y={y+'%'} width={w+'%'} height="10%">
 							<rect x="0" y="0" width="100%" height="100%" fill={desc.color.fill} stroke={desc.color.stroke} />
 							<text x="0" y="50%" font-size="12px" dominant-baseline="central">{desc.text}</text>
 						</svg>
@@ -478,7 +395,7 @@ export function RaceTrack(props) {
 		<IntlProvider definition={lang == 'ja' ? STRINGS_ja : STRINGS_en}>
 			<div class="racetrackWrapper" style={`--track-width:${totalWidth}px;--track-height:${totalHeight}px`}>
 				{trackNameHeader}
-				<svg version="1.1" viewBox={`0 0 ${totalWidth} ${totalHeight}`} xmlns="http://www.w3.org/2000/svg" class="racetrackView" data-courseid={props.courseid} onMouseMove={doMouseMove} onMouseLeave={doMouseLeave} onMouseUp={() => setDraggedSkill(null)}>
+				<svg version="1.1" viewBox={`0 0 ${totalWidth} ${totalHeight}`} xmlns="http://www.w3.org/2000/svg" class="racetrackView" data-courseid={props.courseid} onMouseMove={doMouseMove} onMouseLeave={doMouseLeave}>
 					<svg x={props.xOffset} y={props.yOffset} width={props.width} height={props.height}>
 						{almostEverything}
 						{regions}

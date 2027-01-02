@@ -169,12 +169,12 @@ function ComponentDemo() {
                 <Dropdown
                   trigger={<Button variant="secondary" icon={<ChevronDown size={14} />} iconPosition="right">Actions</Button>}
                   items={[
-                    { id: 'save', label: 'Save', icon: <Save size={16} />, onClick: () => alert('Save clicked') },
-                    { id: 'export', label: 'Export', icon: <Download size={16} />, onClick: () => alert('Export clicked') },
+                    { id: 'save', label: 'Save', icon: <Save size={16} />, onClick: () => console.log('Save clicked') },
+                    { id: 'export', label: 'Export', icon: <Download size={16} />, onClick: () => console.log('Export clicked') },
                     { id: 'divider1', label: '', divider: true },
-                    { id: 'settings', label: 'Settings', icon: <Settings size={16} />, onClick: () => alert('Settings clicked') },
+                    { id: 'settings', label: 'Settings', icon: <Settings size={16} />, onClick: () => console.log('Settings clicked') },
                     { id: 'divider2', label: '', divider: true },
-                    { id: 'delete', label: 'Delete', icon: <Trash2 size={16} />, danger: true, onClick: () => alert('Delete clicked') },
+                    { id: 'delete', label: 'Delete', icon: <Trash2 size={16} />, danger: true, onClick: () => console.log('Delete clicked') },
                   ]}
                 />
               </div>
@@ -183,9 +183,9 @@ function ComponentDemo() {
                 <Dropdown
                   trigger={<Button variant="ghost">Menu</Button>}
                   items={[
-                    { id: 'item1', label: 'Item One', onClick: () => alert('Item 1') },
-                    { id: 'item2', label: 'Item Two', onClick: () => alert('Item 2') },
-                    { id: 'item3', label: 'Item Three', onClick: () => alert('Item 3') },
+                    { id: 'item1', label: 'Item One', onClick: () => console.log('Item 1') },
+                    { id: 'item2', label: 'Item Two', onClick: () => console.log('Item 2') },
+                    { id: 'item3', label: 'Item Three', onClick: () => console.log('Item 3') },
                   ]}
                 />
               </div>

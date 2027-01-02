@@ -10,17 +10,21 @@ import { h } from 'preact';
 import { useState, useCallback, useEffect, useRef, useMemo } from 'preact/hooks';
 import { Button, Tooltip, Modal, Dropdown } from './components';
 import type { DropdownItem } from './components';
+import { SaveBuildDialog } from './components/SaveBuildDialog';
+import { useConfirmPrompt } from './components/ConfirmDialog';
+import { showUndoNotice, UNDO_NOTICE_MS } from './components/UndoNotice';
+import { deleteBuild, restoreBuildRecord } from './saved-builds';
 import { Save, Trash2, Upload, Users, FolderPlus, Folder, FolderOpen, ChevronRight, ChevronDown, ArrowLeft, Layers, List, Flag } from 'lucide-react';
 import {
 	SavedSlot,
 	TraineeFolder,
 	getAllSavedSlots,
-	deleteHorseSlot,
 	updateSlotMemo,
-	saveHorseSlot,
 	getFolders,
 	createFolder,
 	deleteFolder,
+	getFolderDeleteSnapshot,
+	restoreFolder,
 	renameFolder,
 	moveSlotToFolder,
 	toggleFolderCollapsed,
@@ -29,76 +33,6 @@ import { TraineeCardPreview } from './trainee-card-preview';
 import type { UmaState } from './uma-panel';
 
 import umas from '../umas.json';
-
-// ============================================
-// SAVE TRAINEE MODAL
-// ============================================
-
-interface SaveTraineeModalProps {
-	isOpen: boolean;
-	onClose: () => void;
-	onSave: (name: string) => void;
-	defaultName: string;
-}
-
-function SaveTraineeModal({ isOpen, onClose, onSave, defaultName }: SaveTraineeModalProps) {
-	const [name, setName] = useState(defaultName);
-	const inputRef = useRef<HTMLInputElement>(null);
-
-	// Reset and focus when modal opens
-	useEffect(() => {
-		if (isOpen) {
-			setName(defaultName);
-			setTimeout(() => inputRef.current?.select(), 50);
-		}
-	}, [isOpen, defaultName]);
-
-	const handleSubmit = useCallback((e: Event) => {
-		e.preventDefault();
-		if (name.trim()) {
-			onSave(name.trim());
-			onClose();
-		}
-	}, [name, onSave, onClose]);
-
-	const handleKeyDown = useCallback((e: KeyboardEvent) => {
-		if (e.key === 'Enter') {
-			handleSubmit(e);
-		}
-	}, [handleSubmit]);
-
-	return (
-		<Modal
-			isOpen={isOpen}
-			onClose={onClose}
-			title="Save build"
-			size="sm"
-			footer={
-				<>
-					<Button variant="ghost" onClick={onClose}>Cancel</Button>
-					<Button variant="primary" onClick={handleSubmit} disabled={!name.trim()}>
-						Save
-					</Button>
-				</>
-			}
-		>
-			<div class="v2-save-trainee-form">
-				<label class="v2-save-trainee-label">
-					Name
-					<input
-						ref={inputRef}
-						type="text"
-						class="v2-save-trainee-input"
-						value={name}
-						onInput={(e) => setName((e.target as HTMLInputElement).value)}
-						onKeyDown={handleKeyDown}
-						placeholder="Enter a name for this build"
-					/>
-				</label>
-			</div>
-		</Modal>
-	);
-}
 
 // ============================================
 // CREATE FOLDER MODAL
@@ -185,35 +119,47 @@ interface TraineeCardProps {
 function TraineeCard({ slot, onLoadToUma1, onLoadToUma2, onDelete, onMoveToFolder, showUma2Button, folders, pickLabel }: TraineeCardProps) {
 	const [memo, setMemo] = useState(slot.memo || '');
 	const memoTimeoutRef = useRef<number | null>(null);
+	const memoValueRef = useRef(slot.memo || '');
+	const memoDirtyRef = useRef(false);
+
+	const flushMemo = useCallback(() => {
+		if (memoTimeoutRef.current) {
+			clearTimeout(memoTimeoutRef.current);
+			memoTimeoutRef.current = null;
+		}
+		if (!memoDirtyRef.current) return;
+		memoDirtyRef.current = false;
+		updateSlotMemo(slot.name, memoValueRef.current);
+	}, [slot.name]);
 
 	// Debounced memo save
 	const handleMemoChange = useCallback((value: string) => {
 		setMemo(value);
-
+		memoValueRef.current = value;
+		memoDirtyRef.current = true;
 		if (memoTimeoutRef.current) {
 			clearTimeout(memoTimeoutRef.current);
 		}
+		memoTimeoutRef.current = window.setTimeout(flushMemo, 500);
+	}, [flushMemo]);
 
-		memoTimeoutRef.current = window.setTimeout(() => {
-			updateSlotMemo(slot.name, value);
-		}, 500);
-	}, [slot.name]);
-
-	// Cleanup timeout on unmount
 	useEffect(() => {
-		return () => {
-			if (memoTimeoutRef.current) {
-				clearTimeout(memoTimeoutRef.current);
-			}
+		const onVisibility = () => {
+			if (document.visibilityState === 'hidden') flushMemo();
 		};
-	}, []);
+		document.addEventListener('visibilitychange', onVisibility);
+		window.addEventListener('pagehide', flushMemo);
+		return () => {
+			document.removeEventListener('visibilitychange', onVisibility);
+			window.removeEventListener('pagehide', flushMemo);
+			flushMemo();
+		};
+	}, [flushMemo]);
 
 	const handleDelete = useCallback((e: MouseEvent) => {
 		e.stopPropagation();
-		if (confirm(`Delete "${slot.name}"?`)) {
-			onDelete();
-		}
-	}, [slot.name, onDelete]);
+		onDelete();
+	}, [onDelete]);
 
 	return (
 		<div class="v2-trainee-card">
@@ -226,6 +172,7 @@ function TraineeCard({ slot, onLoadToUma1, onLoadToUma2, onDelete, onMoveToFolde
 						placeholder="Add notes..."
 						value={memo}
 						onInput={(e) => handleMemoChange((e.target as HTMLTextAreaElement).value)}
+						onBlur={flushMemo}
 						rows={1}
 					/>
 				)}
@@ -309,13 +256,6 @@ function FolderSection({ folder, slots, onToggle, onDelete, onRename, readOnly, 
 		if (e.key === 'Escape') setEditing(false);
 	}, [handleFinishEdit]);
 
-	const handleDeleteFolder = useCallback((e: MouseEvent) => {
-		e.stopPropagation();
-		if (confirm(`Delete folder "${folder.name}"? Builds inside will be ungrouped, not deleted.`)) {
-			onDelete();
-		}
-	}, [folder.name, onDelete]);
-
 	return (
 		<div class="v2-folder-section">
 			<div class="v2-folder-section-header" onClick={onToggle}>
@@ -341,7 +281,7 @@ function FolderSection({ folder, slots, onToggle, onDelete, onRename, readOnly, 
 				</div>
 				{!readOnly && (
 					<Tooltip content="Delete folder" position="top">
-						<button class="v2-folder-delete-btn" onClick={handleDeleteFolder}>
+						<button class="v2-folder-delete-btn" onClick={(e) => { e.stopPropagation(); onDelete(); }}>
 							<Trash2 size={14} />
 						</button>
 					</Tooltip>
@@ -368,13 +308,6 @@ interface FolderCardProps {
 }
 
 function FolderCard({ folder, count, onClick, onDelete }: FolderCardProps) {
-	const handleDelete = useCallback((e: MouseEvent) => {
-		e.stopPropagation();
-		if (confirm(`Delete folder "${folder.name}"? Builds inside will be ungrouped, not deleted.`)) {
-			onDelete();
-		}
-	}, [folder.name, onDelete]);
-
 	return (
 		<div class="v2-folder-card" onClick={onClick}>
 			<div class="v2-folder-card-icon">
@@ -385,7 +318,7 @@ function FolderCard({ folder, count, onClick, onDelete }: FolderCardProps) {
 				<span class="v2-folder-card-count">{count} build{count !== 1 ? 's' : ''}</span>
 			</div>
 			<Tooltip content="Delete folder" position="top">
-				<button class="v2-folder-card-delete" onClick={handleDelete}>
+				<button class="v2-folder-card-delete" onClick={(e) => { e.stopPropagation(); onDelete(); }}>
 					<Trash2 size={14} />
 				</button>
 			</Tooltip>
@@ -428,6 +361,7 @@ export function TraineesTab({
 	const [saveTarget, setSaveTarget] = useState<1 | 2>(1);
 	const [viewMode, setViewMode] = useState<ViewMode>('sections');
 	const [drilldownFolder, setDrilldownFolder] = useState<string | null>(null);
+	const { ask: askConfirm, dialog: confirmDialog } = useConfirmPrompt();
 
 	// Load slots and folders on mount
 	const refresh = useCallback(() => {
@@ -476,19 +410,32 @@ export function TraineesTab({
 		setSaveModalOpen(true);
 	}, []);
 
-	const handleSave = useCallback((name: string) => {
-		const uma = saveTarget === 1 ? currentUma1 : currentUma2;
-		// If in drill-down mode inside a folder, save into that folder
-		const folder = viewMode === 'drilldown' && drilldownFolder ? drilldownFolder : undefined;
-		// No memo argument: overwriting a slot keeps its note, as the UMA panel's save does.
-		if (!saveHorseSlot(name, uma, undefined, folder)) window.alert(`Could not save "${name}": the browser refused to store it (storage full or blocked).`);
-		refresh();
-	}, [saveTarget, currentUma1, currentUma2, refresh, viewMode, drilldownFolder]);
-
 	const handleDelete = useCallback((name: string) => {
-		deleteHorseSlot(name);
+		const result = deleteBuild(name);
+		if (!result.ok || !result.removed) return;
+		const removed = result.removed;
 		refresh();
+		showUndoNotice({
+			text: `"${name}" deleted.`,
+			actionLabel: 'Undo',
+			timeout: UNDO_NOTICE_MS,
+			onAction: () => {
+				restoreBuildRecord(name, removed);
+				refresh();
+			},
+		});
 	}, [refresh]);
+
+	const requestDeleteBuild = useCallback((name: string) => {
+		askConfirm({
+			promptId: 'delete-saved-build',
+			title: 'Delete build?',
+			message: `Delete "${name}"? Its notes are removed too.`,
+			confirmLabel: 'Delete',
+			danger: true,
+			onConfirm: () => handleDelete(name),
+		});
+	}, [askConfirm, handleDelete]);
 
 	const handleCreateFolder = useCallback((name: string) => {
 		createFolder(name);
@@ -496,10 +443,32 @@ export function TraineesTab({
 	}, [refresh]);
 
 	const handleDeleteFolder = useCallback((name: string) => {
-		deleteFolder(name);
+		const snapshot = getFolderDeleteSnapshot(name);
+		if (!deleteFolder(name)) return;
 		if (drilldownFolder === name) setDrilldownFolder(null);
 		refresh();
+		if (!snapshot) return;
+		showUndoNotice({
+			text: `Folder "${name}" deleted.`,
+			actionLabel: 'Undo',
+			timeout: UNDO_NOTICE_MS,
+			onAction: () => {
+				restoreFolder(name, snapshot);
+				refresh();
+			},
+		});
 	}, [refresh, drilldownFolder]);
+
+	const requestDeleteFolder = useCallback((name: string) => {
+		askConfirm({
+			promptId: 'delete-folder',
+			title: 'Delete folder?',
+			message: `Delete folder "${name}"? Builds inside are kept, not deleted.`,
+			confirmLabel: 'Delete',
+			danger: true,
+			onConfirm: () => handleDeleteFolder(name),
+		});
+	}, [askConfirm, handleDeleteFolder]);
 
 	const handleRenameFolder = useCallback((oldName: string, newName: string) => {
 		renameFolder(oldName, newName);
@@ -536,7 +505,7 @@ export function TraineesTab({
 					slot={slot}
 					onLoadToUma1={() => handleLoadToUma1(slot.data)}
 					onLoadToUma2={() => handleLoadToUma2(slot.data)}
-					onDelete={() => handleDelete(slot.name)}
+					onDelete={() => requestDeleteBuild(slot.name)}
 					onMoveToFolder={(f) => handleMoveToFolder(slot.name, f)}
 					showUma2Button={showUma2Button}
 					folders={pickLabel ? [] : folders}
@@ -591,12 +560,15 @@ export function TraineesTab({
 					</div>
 				) : renderCards(folderSlots)}
 
-				<SaveTraineeModal
+				<SaveBuildDialog
 					isOpen={saveModalOpen}
-					onClose={() => setSaveModalOpen(false)}
-					onSave={handleSave}
+					uma={saveTarget === 1 ? currentUma1 : currentUma2}
 					defaultName={getDefaultName(saveTarget)}
+					folder={drilldownFolder ?? undefined}
+					onClose={() => setSaveModalOpen(false)}
+					onSaved={refresh}
 				/>
+				{confirmDialog}
 			</div>
 		);
 	}
@@ -680,7 +652,7 @@ export function TraineesTab({
 								folder={folder}
 								slots={folderSlots}
 								onToggle={() => handleToggleFolder(folder.name)}
-								onDelete={() => handleDeleteFolder(folder.name)}
+								onDelete={() => requestDeleteFolder(folder.name)}
 								onRename={(n) => handleRenameFolder(folder.name, n)}
 								readOnly={!!pickLabel}
 							>
@@ -703,7 +675,7 @@ export function TraineesTab({
 									folder={folder}
 									count={(grouped.get(folder.name) || []).length}
 									onClick={() => setDrilldownFolder(folder.name)}
-									onDelete={() => handleDeleteFolder(folder.name)}
+									onDelete={() => requestDeleteFolder(folder.name)}
 								/>
 							))}
 						</div>
@@ -715,17 +687,19 @@ export function TraineesTab({
 			)}
 
 			{/* Modals */}
-			<SaveTraineeModal
+			<SaveBuildDialog
 				isOpen={saveModalOpen}
-				onClose={() => setSaveModalOpen(false)}
-				onSave={handleSave}
+				uma={saveTarget === 1 ? currentUma1 : currentUma2}
 				defaultName={getDefaultName(saveTarget)}
+				onClose={() => setSaveModalOpen(false)}
+				onSaved={refresh}
 			/>
 			<CreateFolderModal
 				isOpen={folderModalOpen}
 				onClose={() => setFolderModalOpen(false)}
 				onCreate={handleCreateFolder}
 			/>
+			{confirmDialog}
 		</div>
 	);
 }

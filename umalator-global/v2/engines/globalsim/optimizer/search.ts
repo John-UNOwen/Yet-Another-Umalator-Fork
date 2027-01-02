@@ -255,6 +255,14 @@ export function createController(): SearchController {
 // A non-finite CI (one common seed: SEM undefined) proves nothing, so it is a
 // tie — the same honest answer as no common seeds at all.
 const isTie = (ci: [number, number]) => !(Number.isFinite(ci[0]) && Number.isFinite(ci[1])) || (ci[0] <= 0 && ci[1] >= 0);
+
+/** Stage G measures the empty build for the "Buying nothing" line only when
+ *  one more build at the verification seed count is at most 1% of the run. */
+export const REFERENCE_MAX_SHARE = 0.01;
+export function referenceAffordable(extraRaces: number, runRaces: number): boolean {
+	return Number.isFinite(extraRaces) && Number.isFinite(runRaces) && extraRaces > 0 && runRaces > 0
+		&& extraRaces <= runRaces * REFERENCE_MAX_SHARE;
+}
 /** §D.3 sequential-test bounds at SEQ_ADOPT_Z (config.ts): the adoption tests
  *  peek at a growing sample, so they use the corrected boundary, not 1.96. A
  *  diff under two common seeds has no SEM and never counts as significant. */
@@ -885,6 +893,27 @@ async function runSingleScenario(
 		}
 		const ranked = rankedOf();
 		if (!ranked.length) throw new Error('optimizer: verification produced no measurable builds');
+		// The empty build is already a candidate (gainVsCurrent pairs against it,
+		// or it made the shortlist), so only a normal run that stopped short of
+		// measuring it pays for the extra verification races, and only when cheap.
+		let extraReference: ScoredBuild | undefined;
+		if (!vs && !stoppedEarly && !ctrl.stopped() && !ranked.some(({ b }) => b.selection.length === 0)) {
+			const spent = ev.racesRun();
+			const tail = pool.length * n + pool.length * Math.max(0, skillsGuess) * contribSeeds;
+			if (referenceAffordable(n, spent + tail + n)) {
+				const refBuild = remember(refOf([]));
+				await ensureG([{ ns: NS_VERIFY, scenarioIdx: si, build: refBuild, positions: Array.from({ length: n }, (_, i) => i) }]);
+				const obj = ev.objective(NS_VERIFY, si, refBuild, objective, undefined);
+				const stats = ev.stats(NS_VERIFY, si, refBuild);
+				if (obj && obj.n > 0 && Number.isFinite(obj.mean)) {
+					const sp = costOf(space, [], true);
+					extraReference = {
+						build: refBuild, sp, leftover: space.budget - sp, skillCount: 0,
+						obj, stats: stats ?? undefined, provisional: false,
+					};
+				}
+			}
+		}
 		const pairedCiVs = (b: BuildRefLite): [number, number] => {
 			const p = ev.paired(NS_VERIFY, si, ranked[0].b, b, vpick);
 			return p ? p.ci95 : [0, 0]; // no common seeds ⇒ cannot claim a difference: honest tie
@@ -922,7 +951,7 @@ async function runSingleScenario(
 		// reported apart (`reference`) unless it won. A set `shortlistSize` takes
 		// it out of the rows and cuts them to that many builds (restart ends can
 		// outnumber it). Without the setting the rows stay as they were.
-		const reference = vs && best.build.id !== vs.id ? rows.find(r => r.build.id === vs.id) : undefined;
+		const reference = vs ? (best.build.id !== vs.id ? rows.find(r => r.build.id === vs.id) : undefined) : extraReference;
 		if (cfg.shortlistSize != null) rows = rows.filter(r => r !== reference).slice(0, Math.max(1, cfg.shortlistSize));
 		// Per-skill worth of every reported build, from races already run plus the
 		// drops the setting still owes. The worth pass runs after the search, so

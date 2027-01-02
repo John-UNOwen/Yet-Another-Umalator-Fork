@@ -45,7 +45,11 @@ export const cloneRunnerTally = (t: RunnerTally): RunnerTally => ({ races: t.rac
 export function addRunnerRace(t: RunnerTally, finishOrder: number | null | undefined, activations: Record<string, number> | undefined): void {
 	t.races++;
 	if (typeof finishOrder === 'number' && finishOrder >= 0 && finishOrder < t.placing.length) t.placing[finishOrder]++;
-	for (const [id, n] of Object.entries(activations ?? {})) if (n > 0) t.activated[id] = (t.activated[id] ?? 0) + 1;
+	for (const [id, n] of Object.entries(activations ?? {})) {
+		// The engine reports its rushing event as kakari in skillEvents. It is not a skill.
+		if (id === 'kakari' || !(n > 0)) continue;
+		t.activated[id] = (t.activated[id] ?? 0) + 1;
+	}
 }
 
 /** Count a runner's own compact record (an errored record is skipped). */

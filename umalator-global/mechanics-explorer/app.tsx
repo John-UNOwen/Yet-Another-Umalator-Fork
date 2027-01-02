@@ -106,6 +106,7 @@ function App() {
 				<div class="mx-panel">
 					<V2UmaPanel
 						state={uma}
+						course={course}
 						onChange={onUmaChange}
 						onReset={() => setUma(defaultUmaState)}
 						onResetAll={() => setUma(defaultUmaState)}

@@ -7,6 +7,8 @@
  * The final object with `chara_info` holds the fully-trained uma state.
  */
 
+import { CourseShape, CourseAptitudeGrades, courseGrades, courseLabel } from './course-aptitudes';
+
 const APT_MAP: Record<number, string> = {1:'G',2:'F',3:'E',4:'D',5:'C',6:'B',7:'A',8:'S'};
 const STRATEGY_MAP: Record<number, string> = {1:'Nige',2:'Senkou',3:'Sasi',4:'Oikomi'};
 const STRATEGY_PROPER_KEYS: Record<number, string> = {
@@ -31,7 +33,7 @@ function isGameExportResponse(obj: any): boolean {
  * Convert a game API response object (with chara_info) to our JSON import format.
  * Returns a plain object matching the UmaState JSON shape, or null if conversion fails.
  */
-export function convertGameExport(obj: any): Record<string, any> | null {
+export function convertGameExport(obj: any, course: CourseShape): Record<string, any> | null {
 	if (!isGameExportResponse(obj)) return null;
 
 	const ci = obj.chara_info;
@@ -39,17 +41,17 @@ export function convertGameExport(obj: any): Record<string, any> | null {
 	// Strategy
 	const strategy = STRATEGY_MAP[ci.race_running_style] || 'Senkou';
 
-	// Surface aptitude (turf)
-	const surfaceAptitude = APT_MAP[ci.proper_ground_turf] || 'A';
-
-	// Distance aptitude — pick the highest among all four distances
-	const distVals = [
-		ci.proper_distance_short || 1,
-		ci.proper_distance_mile || 1,
-		ci.proper_distance_middle || 1,
-		ci.proper_distance_long || 1,
-	];
-	const distanceAptitude = APT_MAP[Math.max(...distVals)] || 'A';
+	// Surface and distance grades are the selected course's, not the best of each group.
+	const picked = courseGrades(course, {
+		turf: ci.proper_ground_turf,
+		dirt: ci.proper_ground_dirt,
+		short: ci.proper_distance_short,
+		mile: ci.proper_distance_mile,
+		middle: ci.proper_distance_middle,
+		long: ci.proper_distance_long,
+	});
+	const surfaceAptitude = APT_MAP[picked.surface ?? 0] || 'A';
+	const distanceAptitude = APT_MAP[picked.distance ?? 0] || 'A';
 
 	// Strategy aptitude — pick the one matching the running style
 	const stratKey = STRATEGY_PROPER_KEYS[ci.race_running_style] || 'proper_running_style_senko';
@@ -84,23 +86,46 @@ export function convertGameExport(obj: any): Record<string, any> | null {
 		mood,
 		skills,
 		forcedSkillPositions: {},
+		aptitudesForCourse: courseLabel(course),
 	};
+}
+
+/** The export's own grades, kept so another course can reuse them. */
+function readGameExportAptitudes(ci: any): CourseAptitudeGrades {
+	const grade = (key: string): number | null =>
+		typeof ci[key] === 'number' && Number.isFinite(ci[key]) ? ci[key] : null;
+	return {
+		distanceShort: grade('proper_distance_short'),
+		distanceMile: grade('proper_distance_mile'),
+		distanceMiddle: grade('proper_distance_middle'),
+		distanceLong: grade('proper_distance_long'),
+		groundTurf: grade('proper_ground_turf'),
+		groundDirt: grade('proper_ground_dirt'),
+	};
+}
+
+/** A parsed import text and whether it came from the raw game API export format. */
+export interface ParsedImportText {
+	data: any;
+	gameExport: boolean;
+	/** The export's raw grades, present only for a game API export. */
+	aptitudes?: CourseAptitudeGrades;
 }
 
 /**
  * Try to parse import text, handling both our native JSON format
  * and raw game API export format (concatenated JSON objects).
- * Returns a parsed object in our format, or null if unparseable.
+ * Returns the parsed object and its source, or null if unparseable.
  */
-export function tryParseImportText(text: string): any {
+export function tryParseImportText(text: string, course: CourseShape): ParsedImportText | null {
 	// 1. Try standard JSON.parse
 	try {
 		const json = JSON.parse(text);
 		// If it parses and has chara_info, it's a single game response object
-		const converted = convertGameExport(json);
-		if (converted) return converted;
+		const converted = convertGameExport(json, course);
+		if (converted) return { data: converted, gameExport: true, aptitudes: readGameExportAptitudes(json.chara_info) };
 		// Otherwise it's presumably our native format
-		return json;
+		return { data: json, gameExport: false };
 	} catch (_) {
 		// JSON.parse failed — might be concatenated objects
 	}
@@ -112,8 +137,8 @@ export function tryParseImportText(text: string): any {
 
 		// Find the LAST object with chara_info (final trained state)
 		for (let i = arr.length - 1; i >= 0; i--) {
-			const converted = convertGameExport(arr[i]);
-			if (converted) return converted;
+			const converted = convertGameExport(arr[i], course);
+			if (converted) return { data: converted, gameExport: true, aptitudes: readGameExportAptitudes(arr[i].chara_info) };
 		}
 	} catch (_) {
 		// Still can't parse

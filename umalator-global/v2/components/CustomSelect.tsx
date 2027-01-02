@@ -10,6 +10,7 @@ import { h, Fragment } from 'preact';
 import { createPortal } from 'preact/compat';
 import { useState, useRef, useEffect, useLayoutEffect } from 'preact/hooks';
 import { ChevronDown, Check } from 'lucide-react';
+import { themePortalRoot } from './portal-root';
 
 export interface SelectOption {
 	value: string | number | null;
@@ -164,7 +165,7 @@ export function CustomSelect({
 				</button>
 			))}
 		</div>,
-		document.body
+		themePortalRoot()
 	);
 
 	return (

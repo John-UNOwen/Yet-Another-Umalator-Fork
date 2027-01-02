@@ -21,6 +21,7 @@ interface RawTrainedChara {
 	create_time?: unknown;
 	rank_score?: unknown;
 	talent_level?: unknown;
+	rarity?: unknown;
 	running_style?: unknown;
 	speed?: unknown; stamina?: unknown; power?: unknown; guts?: unknown; wiz?: unknown;
 	proper_distance_short?: unknown; proper_distance_mile?: unknown;
@@ -58,6 +59,7 @@ function readRecord(rawInput: unknown): DecodedUma | null {
 		create_time: optStr(raw.create_time),
 		rank_score: optNum(raw.rank_score),
 		talent_level: optNum(raw.talent_level),
+		rarity: optNum(raw.rarity),
 		running_style: optNum(raw.running_style),
 		speed: num(raw.speed),
 		stamina: num(raw.stamina),

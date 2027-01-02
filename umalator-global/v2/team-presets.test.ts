@@ -107,6 +107,7 @@ test('horseACT race: horses, player, finish, conditions and per-course aptitudes
 	t.equal(r.horses[1].uma.surfaceAptitude, 'A', 'dirt grade 7 on a dirt course');
 	t.equal(r.horses[1].uma.distanceAptitude, 'S', 'mile grade 8 on a mile course');
 	t.equal(r.horses[1].unknownSkills, 1, 'an id Global lacks is counted');
+	t.deepEqual(r.horses[1].unknownSkillNames, ['999999'], 'and named for the row and notice');
 	t.notOk(r.horses[1].uma.skills.includes('999999'), 'and left out');
 	t.deepEqual(r.warnings, []);
 	t.end();

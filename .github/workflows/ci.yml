@@ -305,8 +305,21 @@ jobs:
       - name: career import
         run: npm run test:career-import
 
+      - name: imports
+        run: npm run test:imports
+
       - name: skill hints
         run: npm run test:skill-hints
+
+      - name: optimizer store
+        run: npm run test:optimizer-store
+
+      - name: dismissed confirm prompts
+        run: npm run test:dismissed-prompts
+
+      - name: session merge and saved-build undo
+        run: npm run test:session-sync
+
 
       - name: team presets and race import
         run: npm run test:team
@@ -316,6 +329,9 @@ jobs:
 
       - name: skill zone
         run: npm run test:skill-zone
+
+      - name: results and chart fixes
+        run: npm run test:ui-fixes
 
       - name: team league
         run: npm run test:league

@@ -69,16 +69,6 @@
 
 .drag-textbox {
 	transition: opacity 0.2s ease;
-	cursor: grab !important;
-}
-
-.drag-textbox:hover {
-	cursor: grab !important;
-}
-
-.drag-textbox:active {
-	cursor: grabbing !important;
-	opacity: 0.6;
 }
 
 .drag-textbox text {

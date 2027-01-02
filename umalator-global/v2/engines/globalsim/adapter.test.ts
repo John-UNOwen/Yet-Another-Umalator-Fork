@@ -186,6 +186,20 @@ test('forcedSkillPositions are ignored with a flag (no GlobalSim equivalent)', t
 	t.end();
 });
 
+test('forcedSkillPositions leave the built request byte-identical', t => {
+	const plain = horse();
+	const forced = horse().set('forcedSkillPositions', ImmMap({ '202171': 450 }));
+	const build = (h: HorseState) => buildGlobalSimRequest({
+		courseId: 10504, groundCondition: GroundCondition.Good, weather: Weather.Sunny,
+		season: Season.Spring, time: Time.Midday, seed: 1, runners: [{ horse: h, gateIndex: 0, isPlayer: true }],
+	}, CONFIG);
+	const a = build(plain), b = build(forced);
+	t.ok(a.ok === true && b.ok === true, 'both requests are valid');
+	if (a.ok !== true || b.ok !== true) return t.end();
+	t.equal(JSON.stringify(a.value), JSON.stringify(b.value), 'the engine request never carries forced positions');
+	t.end();
+});
+
 test('runners emitted in canonical order; playerHorseIndex follows the tested uma', t => {
 	const runners = [
 		{ horse: horse(), gateIndex: 5, isPlayer: true },

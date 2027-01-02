@@ -1,3 +1,6 @@
+// HorseDefTypes' Record defaults read this esbuild-time constant (see adapter.test.ts).
+(globalThis as any).CC_GLOBAL = true;
+
 import test from 'tape';
 import { decodeRoster, saveRoster, loadRoster, DecodedUma } from './roster-decoder';
 
@@ -203,7 +206,7 @@ test('storage: a corrupt payload reads as empty rather than throwing', async t =
 	t.end();
 });
 
-import { aptToLetter, bestStrategyKey, decodedUmaToUmaState, getCharInfo, RosterCourse } from './roster-mapping';
+import { aptToLetter, bestStrategyKey, decodedUmaToUmaState, getCharInfo, rosterAptitudes, rosterStars, rosterUniqueLv, RosterCourse } from './roster-mapping';
 
 const TURF_SPRINT: RosterCourse = { surface: 1, distanceType: 1 }; // Turf, Short
 const DIRT_LONG: RosterCourse   = { surface: 2, distanceType: 4 }; // Dirt, Long
@@ -252,7 +255,7 @@ test('decodedUmaToUmaState: ties break to the outfit canonical strategy, not Oik
 	t.end();
 });
 
-test('decodedUmaToUmaState: maps stats, talent level and skills', t => {
+test('decodedUmaToUmaState: maps stats, stars and skills', t => {
 	const s = decodedUmaToUmaState(UMA, TURF_SPRINT);
 	t.equal(s.outfitId, '100101');
 	t.equal(s.speed, 1200);
@@ -260,19 +263,39 @@ test('decodedUmaToUmaState: maps stats, talent level and skills', t => {
 	t.equal(s.power, 900);
 	t.equal(s.guts, 400);
 	t.equal(s.wisdom, 500);
-	t.equal(s.starCount, 3, 'starCount comes from talent_level (the star/awakening level)');
-	t.equal(s.uniqueLv, 1, "uniqueLv is derived from stars via v2's formula, not talent_level itself");
+	t.equal(s.starCount, 3, 'a share code falls back to the outfit base rarity (100101 is a 3-star outfit)');
+	t.equal(s.uniqueLv, 1, 'no unique row to read, so the star formula is the fallback');
 	t.equal(s.mood, 2, 'mood defaults to Great, matching upstream');
 	t.ok(Array.isArray(s.skills), 'skills is an array of string ids');
 	t.end();
 });
 
-test('decodedUmaToUmaState: a 5-star uma maps stars and derives uniqueLv', t => {
-	const s = decodedUmaToUmaState({ ...UMA, talent_level: 5 }, TURF_SPRINT);
-	t.equal(s.starCount, 5, '5 stars');
-	t.equal(s.uniqueLv, 3, '5 % 3 + floor(5/3) = 3');
-	const clamped = decodedUmaToUmaState({ ...UMA, talent_level: 8 }, TURF_SPRINT);
-	t.equal(clamped.starCount, 5, 'an out-of-range talent_level clamps to 5 rather than corrupting starCount');
+test('decodedUmaToUmaState: stars come from rarity and uniqueLv from the unique skill row', t => {
+	const s = decodedUmaToUmaState({
+		...UMA, rarity: 5, talent_level: 1,
+		skills: [{ id: 100011, level: 5 }, { id: 200011, level: 1 }],
+	}, TURF_SPRINT);
+	t.equal(s.starCount, 5, 'rarity 5 is five stars, not the awakening level 1');
+	t.equal(s.uniqueLv, 5, 'the outfit unique skill row level is uniqueLv');
+	t.equal(s.skills.includes('100011'), true, 'the unique skill stays on the build');
+
+	const clamped = decodedUmaToUmaState({
+		...UMA, rarity: 8, skills: [{ id: 100011, level: 9 }],
+	}, TURF_SPRINT);
+	t.equal(clamped.starCount, 5, 'an out-of-range rarity clamps to 5');
+	t.equal(clamped.uniqueLv, 6, 'a unique level clamps to the engine ceiling');
+	t.end();
+});
+
+test('rosterStars: the share code fallback reads the unique form, not the awakening level', t => {
+	// 101101 (Grass Wonder) is a 2-star outfit: 10111 is its low unique, 100111 its 3-star form.
+	const low = { ...UMA, card_id: 101101, talent_level: 5, skills: [{ id: 10111, level: 2 }] };
+	t.equal(rosterStars(low), 2, 'a low unique keeps the 2-star outfit at 2 stars');
+	t.equal(rosterUniqueLv(low, 2), 2, 'its unique row level is used as is');
+	const high = { ...low, skills: [{ id: 100111, level: 2 }] };
+	t.equal(rosterStars(high), 3, 'the 3-star unique form means it was limit broken to at least 3 stars');
+	t.equal(rosterStars({ ...UMA, talent_level: 5 }), 3, 'talent_level 5 on a 3-star outfit does not invent 5 stars');
+	t.equal(rosterStars({ ...UMA, rarity: 4, talent_level: 1 }), 4, 'data.json rarity wins over talent_level');
 	t.end();
 });
 
@@ -409,6 +432,7 @@ const JSON_UMA = {
 	create_time: '2025-11-02 08:12:37',
 	rank_score: 21000,
 	talent_level: 5,
+	rarity: 4,
 	running_style: 2,
 	speed: 1200, stamina: 1100, power: 900, guts: 400, wiz: 500,
 	proper_distance_short: 2, proper_distance_mile: 5, proper_distance_middle: 8, proper_distance_long: 7,
@@ -432,6 +456,7 @@ test('parseRosterJson: maps an UmaExtractor record onto DecodedUma', t => {
 	t.equal(u.running_style, 2, 'the actual running style is carried through');
 	t.equal(u.rank_score, 21000);
 	t.equal(u.talent_level, 5);
+	t.equal(u.rarity, 4, 'the star rarity field is kept');
 	t.equal(u.speed, 1200);
 	t.equal(u.wisdom, 500, "data.json calls it 'wiz'; DecodedUma calls it 'wisdom'");
 	t.equal(u.apt_short, 2);
@@ -445,6 +470,19 @@ test('parseRosterJson: maps an UmaExtractor record onto DecodedUma', t => {
 	t.equal(u.apt_sashi, 6);
 	t.equal(u.apt_oikomi, 4);
 	t.deepEqual(u.skills, [{ id: 200011, level: 1 }, { id: 200012, level: 2 }]);
+	t.end();
+});
+
+test('parseRosterJson: a data.json record maps stars and the exact unique level', t => {
+	const raw = {
+		...JSON_UMA, card_id: 100101, rarity: 5, talent_level: 1,
+		skill_array: [{ skill_id: 100011, level: 5 }, { skill_id: 200011, level: 1 }],
+	};
+	const [u] = parseRosterJson(JSON.stringify([raw]));
+	const s = decodedUmaToUmaState(u, TURF_SPRINT);
+	t.equal(u.rarity, 5);
+	t.equal(s.starCount, 5, 'five stars from rarity');
+	t.equal(s.uniqueLv, 5, 'unique level from the 100011 row, not talent_level 1');
 	t.end();
 });
 
@@ -566,5 +604,17 @@ test('decodedUmaToUmaState: falls back to inference when running_style is absent
 test('decodedUmaToUmaState: ignores an out-of-range running_style', t => {
 	const s = decodedUmaToUmaState({ ...UMA, running_style: 9 }, TURF_SPRINT);
 	t.equal(s.strategy, 'Senkou', 'garbage style falls back to the inference rather than breaking');
+	t.end();
+});
+
+test('rosterAptitudes: raw grades on the 1-8 scale, also for v1/v2 0-9 values', t => {
+	t.same(rosterAptitudes(UMA), {
+		distanceShort: 2, distanceMile: 5, distanceMiddle: 8, distanceLong: 7,
+		groundTurf: 8, groundDirt: 1,
+	}, 'in-range grades stay put');
+	t.same(rosterAptitudes({ ...UMA, apt_short: 0, apt_long: 9 }), {
+		distanceShort: 1, distanceMile: 5, distanceMiddle: 8, distanceLong: 8,
+		groundTurf: 8, groundDirt: 1,
+	}, '0 and 9 clamp to the endpoint grades');
 	t.end();
 });

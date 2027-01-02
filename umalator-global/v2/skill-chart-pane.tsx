@@ -26,6 +26,7 @@ import ringIcons from '../../icons-ring.json';
 import notInGame from '../not-in-game.json';
 import { resolveBase } from '../../components/base-path';
 import { skillIconUrl } from './icon-urls';
+import { hidesOwnedSkill, noEffectText, showsNoEffect, winRateChangeCell, winRateChangeOf } from './chart-fixes';
 
 interface SkillChartPaneProps {
 	data: SkillChartResult[];
@@ -48,6 +49,7 @@ interface SkillChartPaneProps {
 	/** GlobalSim mode: active skill table — rows outside it are hidden (decision D5). */
 	globalsimSkillIds?: ReadonlySet<string> | null;
 	dirty?: boolean;
+	stopped?: boolean;
 	selectedSkillId?: string;
 	hiddenSkills: Set<string>;
 	onHideSkill: (skillId: string) => void;
@@ -73,9 +75,10 @@ function formatMeanCell(info: any) {
 	const pct = (rate: number) => `${(rate * 100).toFixed(1)}%`;
 	const title = `Mean ± 95% CI over ${gs.n} paired seeds`
 		+ (Number.isFinite(gs.winRate) ? `\nAhead of the base in ${pct(gs.winRate)} of races, behind in ${pct(gs.lossRate)}, tied in ${pct(gs.tieRate)}` : '');
+	const noEffect = showsNoEffect(mean, gs.ci95, gs.n);
 	return (
 		<span class="v2-gs-chart-mean" title={title}>
-			{Number.isFinite(mean) ? `${mean.toFixed(2).replace('-0.00', '0.00')} ±${Number.isFinite(half) ? half.toFixed(2) : '—'} L` : '—'}
+			{noEffect ? noEffectText(gs.n) : Number.isFinite(mean) ? `${mean.toFixed(2).replace('-0.00', '0.00')} ±${Number.isFinite(half) ? half.toFixed(2) : '—'} L` : '—'}
 		</span>
 	);
 }
@@ -207,11 +210,7 @@ export function SkillChartPane(props: SkillChartPaneProps) {
 		let data = props.data;
 
 		if (props.hideOwned) {
-			data = data.filter(row => {
-				const groupId = skillmeta[row.id]?.groupId;
-				if (!groupId) return true;
-				return !props.hasSkills.has(groupId);
-			});
+			data = data.filter(row => !hidesOwnedSkill(row.id, props.hasSkills));
 		}
 
 		if (props.hidePurple) {
@@ -286,6 +285,13 @@ export function SkillChartPane(props: SkillChartPaneProps) {
 	// globalsim block, so the classic table — columns and rows — renders as
 	// before. Mean margin stays the primary margin sort (classic behavior).
 	...(gsActive ? [{
+		header: (c: any) => <span onClick={c.header.column.getToggleSortingHandler()} title="Paired races behind this row">Races</span>,
+		id: 'gsn',
+		accessorFn: (row: SkillChartResult) => row.globalsim?.n ?? NaN,
+		cell: (info: any) => Number.isFinite(info.getValue()) ? info.getValue().toLocaleString('en-US') : <span>—</span>,
+		sortingFn: sortMissingLow,
+		sortDescFirst: true,
+	}, {
 		header: (c: any) => <span onClick={c.header.column.getToggleSortingHandler()}>Fires</span>,
 		id: 'gsact',
 		accessorFn: (row: SkillChartResult) => row.globalsim?.activationRate ?? NaN,
@@ -306,20 +312,15 @@ export function SkillChartPane(props: SkillChartPaneProps) {
 		sortingFn: sortMissingLow,
 		sortDescFirst: true,
 	}, {
-		header: (c: any) => <span onClick={c.header.column.getToggleSortingHandler()} title="% of races that were lost without the skill and won (1st place) with it">Wins gained</span>,
+		header: (c: any) => <span onClick={c.header.column.getToggleSortingHandler()} title="Net change in 1st-place rate: races gained minus races lost, as % of races. Hover a cell for gained and lost.">Win rate change</span>,
 		id: 'gswins',
-		accessorFn: (row: SkillChartResult) => row.globalsim?.winsGained ?? NaN,
+		accessorFn: (row: SkillChartResult) => winRateChangeOf(row.globalsim ?? {}),
 		cell: (info: any) => {
-			const gained = info.getValue() as number;
-			if (!Number.isFinite(gained)) return <span>—</span>;
+			const net = info.getValue() as number;
+			if (!Number.isFinite(net)) return <span>—</span>;
 			const gs = info.row.original.globalsim;
-			const pct = (rate: number) => `${(rate * 100).toFixed(1)}%`;
-			const shown = pct(gained);
-			return (
-				<span title={`Lost without it, won with it: ${shown} of races · Won without it, lost with it: ${pct(gs.winsLost)} · 1st place ${pct(gs.firstRateBase)} → ${pct(gs.firstRateSkill)}`}>
-					{shown === '0.0%' ? shown : `+${shown}`}
-				</span>
-			);
+			const cell = winRateChangeCell(gs);
+			return <span title={cell.title}>{cell.text}</span>;
 		},
 		sortingFn: sortMissingLow,
 		sortDescFirst: true,
@@ -433,8 +434,14 @@ export function SkillChartPane(props: SkillChartPaneProps) {
 	}, []);
 
 	return (
-		<div class={`v2-skill-chart-wrapper${props.dirty ? ' dirty' : ''}`} ref={root}>
-			<table class="v2-skill-chart-table">
+		<Fragment>
+			{props.stopped ? (
+				<div class="v2-opt-notice" role="status">
+					Stopped early. The Races column shows how many races each skill got.
+				</div>
+			) : null}
+			<div class={`v2-skill-chart-wrapper${props.dirty ? ' dirty' : ''}`} ref={root}>
+				<table class="v2-skill-chart-table">
 				{gsActive && props.dirty && (
 					<caption
 						class="v2-skill-chart-note"
@@ -502,6 +509,7 @@ export function SkillChartPane(props: SkillChartPaneProps) {
 					})}
 				</tbody>
 			</table>
-		</div>
+			</div>
+		</Fragment>
 	);
 }

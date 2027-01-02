@@ -8,6 +8,7 @@
 
 import { h, Fragment } from 'preact';
 import { createPortal } from 'preact/compat';
+import { themePortalRoot } from './portal-root';
 import type { ComponentChildren } from 'preact';
 import { useState, useRef, useEffect, useCallback, useLayoutEffect } from 'preact/hooks';
 
@@ -134,7 +135,7 @@ export function Tooltip({
 			{content}
 			<div class="v2-tooltip-arrow" />
 		</div>,
-		document.body
+		themePortalRoot()
 	);
 
 	return (

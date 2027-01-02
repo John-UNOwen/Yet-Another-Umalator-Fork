@@ -1,10 +1,12 @@
 import { h } from 'preact';
 import { useMemo } from 'preact/hooks';
 import { DecodedUma } from './roster-decoder';
-import { getCharInfo, decodedUmaToUmaState, unknownSkillCount, aptToLetter, RosterCourse } from './roster-mapping';
+import { getCharInfo, decodedUmaToUmaState, aptToLetter, RosterCourse } from './roster-mapping';
 import { calcTotalSP } from './roster-sp';
 import { getSkillIcon } from '../skills';
 import { STRATEGY_LABELS } from '../uma-panel';
+import { leftOutSkillNames } from '../left-out';
+import { LeftOutSkills } from '../components/LeftOutSkills';
 import notInGameData from '../../not-in-game.json';
 import skillnames from '../../skillnames.json';
 
@@ -54,7 +56,7 @@ interface RosterUmaCardProps {
 export function RosterUmaCard({ uma, course, showUma2, onLoadUma1, onLoadUma2, onPromote, pickLabel }: RosterUmaCardProps) {
 	const { charName, outfitName, iconSrc } = useMemo(() => getCharInfo(uma.card_id), [uma.card_id]);
 	const sp = useMemo(() => calcTotalSP(uma.skills), [uma.skills]);
-	const unknown = useMemo(() => unknownSkillCount(uma), [uma]);
+	const leftOut = useMemo(() => leftOutSkillNames(uma.skills.map(s => s.id)), [uma.skills]);
 	const mapped = useMemo(() => decodedUmaToUmaState(uma, course), [uma, course]);
 	const outfitNotInGame = NOT_IN_GAME_OUTFITS.has(String(uma.card_id));
 
@@ -115,10 +117,8 @@ export function RosterUmaCard({ uma, course, showUma2, onLoadUma1, onLoadUma2, o
 					<span title={`Trained ${uma.create_time}`}>{uma.create_time.slice(0, 10)}</span>
 				)}
 				{uma.rank_score != null && <span>Rating {uma.rank_score}</span>}
-				{unknown > 0 && (
-					<span class="rosterCardWarn" title="Skills Global doesn't have: not counted in SP and not loaded">
-						{unknown} unrecognised
-					</span>
+				{leftOut.length > 0 && (
+					<LeftOutSkills names={leftOut} className="rosterCardLeftOut" />
 				)}
 			</div>
 

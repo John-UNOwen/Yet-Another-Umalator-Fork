@@ -10,6 +10,7 @@ import { h, Fragment } from 'preact';
 import { createPortal } from 'preact/compat';
 import { useState, useRef, useEffect, useLayoutEffect } from 'preact/hooks';
 import { ChevronDown } from 'lucide-react';
+import { themePortalRoot } from './portal-root';
 import { Tooltip } from './Tooltip';
 
 interface DropdownPosition {
@@ -138,7 +139,7 @@ export function IconSelect({
 				</Tooltip>
 			))}
 		</div>,
-		document.body
+		themePortalRoot()
 	);
 
 	return (

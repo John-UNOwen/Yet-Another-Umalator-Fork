@@ -9,6 +9,7 @@
 import { h, Fragment } from 'preact';
 import { useState, useMemo, useCallback, useRef, useEffect } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
+import { themePortalRoot } from './components/portal-root';
 import { X, Search, Plus, ArrowUpDown, ChevronDown, GitCompare } from 'lucide-react';
 import { Dropdown, SegmentedControl, useBackdropClose } from './components';
 
@@ -24,6 +25,7 @@ import { isInheritedSkill } from './skill-chart-utils';
 import skillmeta from '../skill_meta.json';
 import skillnames from '../skillnames.json';
 import { skillDisplayName } from './skill-name';
+import { activationLabel, durationNote } from './skill-details';
 import notInGame from '../not-in-game.json';
 import { BASE_PATH } from '../../components/base-path';
 
@@ -396,18 +398,6 @@ function parseCondition(conditionStr: string): string[][] {
 	return triggers.map(trigger => trigger.split('&').filter(c => c.trim() !== ''));
 }
 
-// Determine activation type based on condition
-function getActivationType(conditionStr: string): string {
-	// Check for random keywords (Wit Check skills)
-	const lower = conditionStr.toLowerCase();
-	if (lower.includes('_random') || lower.includes('random_')) {
-		return 'Wit Check';
-	}
-
-	// Default to Guaranteed (all other skills)
-	return 'Guaranteed';
-}
-
 // ============================================
 // SKILL CHIP - Expandable skill display
 // ============================================
@@ -601,7 +591,7 @@ export function SkillDetailsBody({ skillId, skill, courseDistance, lv }: SkillDe
 			<div class="v2-skill-detail-row">
 				<span class="v2-skill-detail-label">Activation:</span>
 				<span class="v2-skill-detail-value">
-					{getActivationType(alternatives.map((a: any) => a.condition).join('@'))}
+					{activationLabel(skill, alternatives.map((a: any) => a.condition).join('@'))}
 				</span>
 			</div>
 
@@ -635,18 +625,12 @@ export function SkillDetailsBody({ skillId, skill, courseDistance, lv }: SkillDe
 
 						{alt.baseDuration > 0 && (() => {
 							const baseSec = alt.baseDuration / 10000;
-							const effSec = courseDistance ? baseSec * (courseDistance / 1000) : 0;
-							const ds = alt.durationScaling;
+							const note = durationNote(alt, courseDistance);
 							return (
 							<div class="v2-skill-detail-row">
 								<span class="v2-skill-detail-label">Duration:</span>
 								<span class="v2-skill-detail-value">
-									{baseSec.toFixed(1)} s
-									{courseDistance && !ds && ` (effective ${effSec.toFixed(1)} s @ ${courseDistance}m)`}
-									{courseDistance && ds === 3 && ` (${effSec.toFixed(1)}–${(effSec * 4).toFixed(1)} s @ ${courseDistance}m, scales with HP)`}
-									{courseDistance && ds === 7 && ` (${effSec.toFixed(1)}–${(effSec * 3).toFixed(1)} s @ ${courseDistance}m, scales with HP)`}
-									{courseDistance && ds === 2 && ` (${(effSec * 0.8).toFixed(1)}–${(effSec * 1.6).toFixed(1)} s @ ${courseDistance}m, scales with lead gap)`}
-									{courseDistance && ds && ![2,3,7].includes(ds) && ` (${effSec.toFixed(1)} s+ @ ${courseDistance}m, variable duration)`}
+									{baseSec.toFixed(1)} s{note ? ` ${note}` : ''}
 								</span>
 							</div>
 							);
@@ -697,6 +681,7 @@ interface SkillPickerModalProps {
 	isOpen: boolean;
 	onClose: () => void;
 	onSelect: (skillId: string) => void;
+	onRemove?: (skillId: string) => void;
 	selectedSkills: string[];
 	hideNotInGame: boolean;
 	/** GlobalSim mode: active skill table — skills outside it are hidden (decision D5). */
@@ -705,7 +690,7 @@ interface SkillPickerModalProps {
 	outfitId?: string;
 }
 
-export function SkillPickerModal({ isOpen, onClose, onSelect, selectedSkills, hideNotInGame, globalsimSkillIds, outfitId }: SkillPickerModalProps) {
+export function SkillPickerModal({ isOpen, onClose, onSelect, onRemove, selectedSkills, hideNotInGame, globalsimSkillIds, outfitId }: SkillPickerModalProps) {
 	const [searchQuery, setSearchQuery] = useState('');
 	const inputRef = useRef<HTMLInputElement>(null);
 	const [showUnreleased, setShowUnreleased] = useState(false);
@@ -773,7 +758,7 @@ export function SkillPickerModal({ isOpen, onClose, onSelect, selectedSkills, hi
 
 	// Filter and sort skills
 	const filteredSkills = useMemo(() => {
-		const query = searchQuery.toUpperCase();
+		const query = searchQuery.trim().toUpperCase();
 		const filtered = allSkillIds.filter(id => {
 			// Check search query first (most selective usually)
 			if (query && skillSearchIndex[id].indexOf(query) === -1) return false;
@@ -810,24 +795,38 @@ export function SkillPickerModal({ isOpen, onClose, onSelect, selectedSkills, hi
 		return filtered.sort(getSortComparator(sortOption));
 	}, [searchQuery, activeFilters, activeIconTypes, sortOption, hideNotInGame, showUnreleased, globalsimSkillIds, outfitId]);
 
+	const toggleSkill = useCallback((skillId: string) => {
+		if (selectedSkills.includes(skillId)) {
+			onRemove?.(skillId);
+			return;
+		}
+		onSelect(skillId);
+		// Keep typing to replace the search that found this skill.
+		const input = inputRef.current;
+		if (input) {
+			input.focus();
+			input.select();
+			setTimeout(() => inputRef.current?.select(), 0);
+		}
+	}, [selectedSkills, onSelect, onRemove]);
+
 	const handleKeyDown = useCallback((e: KeyboardEvent) => {
+		if (e.isComposing || (e as any).keyCode === 229) return;
 		const len = filteredSkills.length;
-		if (e.key === 'ArrowDown') {
+		if (e.key === 'ArrowDown' && len > 0) {
 			e.preventDefault();
-			setActiveIdx(i => Math.min(i + 1, len - 1));
-		} else if (e.key === 'ArrowUp') {
+			setActiveIdx(i => (i < 0 ? 0 : Math.min(i + 1, len - 1)));
+		} else if (e.key === 'ArrowUp' && len > 0) {
 			e.preventDefault();
-			setActiveIdx(i => Math.max(i - 1, 0));
-		} else if (e.key === 'Enter' && activeIdx >= 0 && activeIdx < len) {
+			setActiveIdx(i => (i < 0 ? len - 1 : Math.max(i - 1, 0)));
+		} else if (e.key === 'Enter' && len > 0) {
 			e.preventDefault();
-			const skillId = filteredSkills[activeIdx];
-			if (!selectedSkills.includes(skillId)) {
-				onSelect(skillId);
-			}
+			const idx = activeIdx >= 0 && activeIdx < len ? activeIdx : 0;
+			toggleSkill(filteredSkills[idx]);
 		} else if (e.key === 'Escape') {
 			onClose();
 		}
-	}, [filteredSkills, activeIdx, selectedSkills, onSelect, onClose]);
+	}, [filteredSkills, activeIdx, toggleSkill, onClose]);
 
 	// Scroll active item into view
 	useEffect(() => {
@@ -1028,16 +1027,13 @@ export function SkillPickerModal({ isOpen, onClose, onSelect, selectedSkills, hi
 								key={id}
 								type="button"
 								class={`v2-skill-picker-item ${rarityClass} ${isSelected ? 'selected' : ''} ${i === activeIdx ? 'active' : ''}`}
-								onClick={() => {
-									if (!isSelected) {
-										onSelect(id);
-									}
-								}}
-								disabled={isSelected}
+								onClick={() => toggleSkill(id)}
+								aria-pressed={isSelected}
+								title={isSelected ? 'Added. Click to remove' : undefined}
 							>
 								<img src={icon} alt="" class="v2-skill-picker-item-icon" />
 								<span class="v2-skill-picker-item-name">{name}</span>
-								{isSelected && <span class="v2-skill-picker-item-check">✓</span>}
+								{isSelected && <span class="v2-skill-picker-item-check">✓ Added</span>}
 							</button>
 						);
 					})}
@@ -1051,7 +1047,7 @@ export function SkillPickerModal({ isOpen, onClose, onSelect, selectedSkills, hi
 		</div>
 	);
 
-	return createPortal(modal, document.body);
+	return createPortal(modal, themePortalRoot());
 }
 
 // ============================================
@@ -1224,6 +1220,7 @@ export function SkillsSection({ skills, onChange, courseDistance, forcedSkillPos
 				isOpen={isPickerOpen}
 				onClose={() => setIsPickerOpen(false)}
 				onSelect={handleAddSkill}
+				onRemove={handleRemoveSkill}
 				selectedSkills={skills}
 				hideNotInGame={hideNotInGame}
 				globalsimSkillIds={globalsimSkillIds}

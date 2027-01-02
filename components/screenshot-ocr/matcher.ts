@@ -255,7 +255,7 @@ function aboveInColumn(line: OcrLine, lines: readonly OcrLine[]): OcrLine | unde
  * unique skill's level. `markerOnRow` asks the pixels what shape the marker at a line's end is, which
  * is the only way to tell `◎` from `○` once the reader has drawn both as a letter.
  */
-export function skillReads(lines: readonly OcrLine[], entries: readonly NameEntry[], options: Partial<MatchOptions> = {}, levelOnRow?: (line: OcrLine, lines: readonly OcrLine[]) => number | null, markerOnRow?: (line: OcrLine) => ReadMarker | null): SkillRead[] {
+export function skillReads(lines: readonly OcrLine[], entries: readonly NameEntry[], options: Partial<MatchOptions> = {}, levelOnRow?: (line: OcrLine, lines: readonly OcrLine[]) => number | null, markerOnRow?: (line: OcrLine) => ReadMarker | null, onUnmatched?: (text: string) => void): SkillRead[] {
 	const o = { ...DEFAULT_MATCH, ...options };
 	const rowLevel = (line: OcrLine) => levelOf(line.text) ?? levelOnRow?.(line, lines) ?? null;
 	const markerOn = (line: OcrLine) => markerOnRow?.(line) ?? null;
@@ -292,7 +292,10 @@ export function skillReads(lines: readonly OcrLine[], entries: readonly NameEntr
 			: line.box;
 		const level = rowLevel(line) ?? (tail ? rowLevel(tail) : null);
 		const match = tail ? triedJoined(text, level, markerOn(tail) ?? markerOn(line)) : alone.get(line) ?? null;
-		if (!match) continue;
+		if (!match) {
+			onUnmatched?.(text);
+			continue;
+		}
 		reads.push({ text, name: match.name, match, level, box });
 	}
 	return reads;

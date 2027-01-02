@@ -244,6 +244,9 @@ Everything else is shared as before:
 ```
 v2/components/
 ├── Modal.tsx           # Native-feeling modal dialogs
+├── ConfirmDialog.tsx   # Dismissable confirm dialog and useConfirmPrompt hook
+├── UndoNotice.tsx      # One-at-a-time Undo notice and its host
+├── SaveBuildDialog.tsx # Save name suggestion, inline used-name warning, Replace with Undo
 ├── Button.tsx          # Styled button component
 ├── CustomSelect.tsx    # Dropdown select with icons
 ├── IconSelect.tsx      # Icon-based selector
@@ -293,6 +296,12 @@ v2/
 - Uses `horseStateToJson()` to serialize HorseState
 - Skills exported as array of skill IDs
 - Includes all stats, aptitudes, strategy, mood, skills, and forced positions
+- A raw game API export takes its distance and surface grades from the selected course, like
+  the roster and career imports. The panel notice names the course and lists any skills
+  Global lacks that were left out. It has a close X and clears when the uma is replaced or
+  reset. Editing surface or distance drops only the aptitude part of the notice. When the
+  selected course would use different raw grades, the notice offers one click to apply
+  them. The raw grades stay in the notice's state and are not added to `UmaState`.
 
 **OCR Screenshot Import:**
 - `v2/ocr-modal.tsx` recognises screenshots on the device: `components/screenshot-ocr/ocr.worker.ts`
@@ -379,11 +388,18 @@ Hachimi format is still read, but the UI does not mention it.
 | umadump career snapshot | `career_data/<identity>/turns/turn_<turn>_<revision>.json`, written by the umadump daemon while the career runs | `single_mode_load_common.chara_info` |
 
 Both apply: outfit, star level, unique level (the level of the outfit's own unique, as
-`uniqueSkillForUma()` names it), the five stats (`wiz` becomes wisdom), aptitudes (distance =
-best of the four, surface = turf, strategy aptitude = the *actual* running style's own grade),
+`uniqueSkillForUma()` names it), the five stats (`wiz` becomes wisdom), aptitudes for the
+selected course (distance and surface are that course's own grades, from one helper shared
+with the roster and race imports, strategy aptitude = the *actual* running style's own grade),
 strategy, mood (`motivation - 3`, game 0-5 to app -2..2), learned skills, hint levels, and the
-SP budget. Aptitude numbers are the game's `ProperGrade` enum, 1=G to 8=S. The merged uma goes
-back through `validateAndParseUmaJson`, so a bad value cannot reach the sim.
+SP budget. Aptitude numbers are the game's `ProperGrade` enum, 1=G to 8=S. The import line
+names the course whose grades it used, and changing the course afterwards does not rewrite
+them, as for a roster or race import. The career section then offers one click to apply the
+new course's grades from the same raw grades, while Uma 1 still has the career's outfit and
+surface and distance still match the applied letters. The `aptitudes` field is plain JSON
+with both the raw grades and the applied course, so a saved career can restore the offer.
+The merged uma goes back through
+`validateAndParseUmaJson`, so a bad value cannot reach the sim.
 
 The keys differ per format. The dump reads `character.cardId`, `character.limitBreakCount`,
 `stats`, `aptitudes.runningStyle` with its `style*` grades, and `skillPoint`. The snapshot is
@@ -410,8 +426,9 @@ touched. While Uma 1 still holds the opened build, the optimizer keeps working f
 build was made for (`openedBuild` in `app-v2.tsx`), so another run doesn't count the build's skills
 as learned.
 
-An import replaces the app's hint levels and Fast Learner instead of merging, so one career's
-discounts never carry into the next. A file that can't tell about Fast Learner clears it.
+An import replaces the career's hints and the uma's Fast Learner instead of merging, so one
+career's discounts never carry into the next. The user's own hint levels are parked at the import
+and return when the career is parked or cleared. A file that can't tell about Fast Learner clears it.
 
 The candidate pool differs for the same reason. A dump limits it to its `IsGet≠1` rows that the
 app can offer. A snapshot carries no offer list, so the pool is rebuilt from the two things that put
@@ -430,6 +447,50 @@ objects, and `IsGet=1` rows are the real list), `raceEvaluations` (per-NPC bond 
 different capture door), `scenarioId`/`routeId`/`entryProgramId` (career context with no
 verified mapping onto an app course), and in a snapshot the race history, the support-card and
 fan-club state, the training levels and `live_data_set`.
+
+### Optimizer state, hints and results
+
+The optimizer pane keeps its settings, last finished or stopped run, career import and the
+app's hint levels in localStorage. `v2/optimizer-store.ts` writes one versioned record
+(`umalator_v2_optimizer`) and a version 2 hint record (`umalator_v2_skill_hints`) holding the
+user's own map and the career's parked map, validates both on load, drops old, corrupt or
+foreign data and filters skill ids missing from the current tables. A version 1 hint record
+migrates: with a saved career its active map becomes that career's map, else it becomes the
+user's own. A saved result carries the uma, the settings it ran with, `setupKey` and when it
+ran. A measured record was about 12 KB. A record past 300 KB keeps the settings and drops the
+run instead. Writes happen when a run ends and on settings the user edited in this pane (400 ms
+debounce), and a failed save is ignored so it never breaks a run. The record and hint record
+are shared across tabs: a tab writes optimizer settings only after its own pane edit or run,
+and hints only after its own hint edit, so a tab that only changes mode or uma does not
+overwrite what another tab saved. Each tab keeps showing the state it loaded.
+
+A career import belongs to its outfit. When Uma 1 holds another outfit the career is parked
+instead of cleared, and returning to that outfit brings the career, its pool, blocked skills,
+hints and budget back. The pane keeps its own SP budget for outfits without a career. The
+career's budget is capped at the optimizer's 20,000 SP limit and a career budget edit belongs
+to that career. Clearing the career drops its hints and shows Undo. Undo restores the career,
+both hint sets and any link hint overlay, or keeps the career parked when Uma 1 holds another
+outfit. Importing another career drops the previous career's hints until Undo restores it,
+while the user's own hints stay parked and return. The Skill chart and Optimizer share the active
+hint map: an edit updates the career's map while its outfit is shown and the user's own map
+otherwise. Fast Learner lives on the uma, so swapping outfits does not carry it across. A
+career import's Undo restores the previous uma, both hint sets, the previous career (pool,
+budget, summary, aptitudes), Fast Learner and opened build. Reset, Swap and build loads undo
+with the career and its hints when the outfit returns. Share links carry the shown hint map.
+A link never changes the saved career hints: while its Uma 1 has the career outfit the link's
+hints show on top, and they drop when the outfit changes so the career's own hints return.
+
+While a run is going, results from the previous run stay on screen under a label. A run that
+fails its checks or stops before a build keeps them. The RUN button in another mode asks
+before stopping the optimizer, Compare, skill chart or team run (ids `stop-optimizer`,
+`stop-compare`, `stop-skill-chart`, `stop-team`), and the second press of RUN within 500 ms is
+ignored. While the optimizer runs the page warns on leave (`leave-during-run`, with a checkbox
+in the progress card, cleared through `undismissPrompt` in `dismissed-prompts.ts`). When Uma 1
+changed since the run, the stale notice offers "Use the uma from this run" with Undo. Forced
+skill positions do not mark optimizer results outdated and are ignored when comparing Uma 1
+with the run's uma. The results show the buying-nothing line when Stage G measured it: the
+empty build is verified only when one more build at the verification seed count is at most 1%
+of the run. When #1 wins a statistical tie by being cheaper, a line says so.
 
 ### Fields, Team mode and race import
 
@@ -496,7 +557,7 @@ per-race tallies, win rate with a Wilson 95% interval, average place of each tea
 all runners, head-to-head shares between teams, and the last-run comparison. A team with no races shows
 a dash for its win rate. Until the next run, the results carry the same outdated notice as Compare when
 a ticked team, course, conditions, format, races or ticks change. Renaming a team or auto-rerolling the
-seed leaves them current. Results show standings and
+seed leaves them current. Head-to-head cells are coloured only when their Wilson 95% interval clears 50%. Results show standings and
 each team opens to its umas with `RunnerRow` and `RunnerDetails` (`v2/compare-details.tsx`). The drawer
 in Team mode edits a team's name, each uma, or fills an uma from Umas. Team share links use `u2` and
 carry the format, races per lineup and ticked teams. Old Compare Team-layout sessions and links open as
@@ -511,7 +572,9 @@ per horse, built in Rust by `run_compact_field` (wasm and the native addon) or b
 (`run_compact_groups`) has no field block, so the pool never packs such jobs across setup keys, and
 the worker runs any packed part that asks for it on its own. The native addon must be rebuilt to have
 it, else the sim-server lane uses the fallback. `engines/globalsim/field-stats.ts` tallies placings
-and skill activations. Compare keeps the two umas' own tallies in every layout. Only compact Compare
+and skill activations. Compare keeps the two umas' own tallies in every layout. In head-to-head the card
+and details count both mirrored races per seed for placings, matching the place bars. Skill activations
+keep the primary-race count, the details show share of that many races, and the note's title says head-to-head counts skills in one race of each mirrored pair. The engine's kakari rushing event is not a skill and stays out of the tallies. Only compact Compare
 jobs ask for field records (`fieldRecords: true`, part of the setupKey), and they keep one tally per
 field runner in field order. The representative full runs, the skill chart and the optimizer never
 ask. Field records cover the first 20,000 samples (`FIELD_RECORD_SEED_LIMIT`), and later samples run
@@ -522,7 +585,7 @@ skill activation rates, then a by-style table and the other umas with win rate, 
 Details, and says which races and how many the numbers cover. It supplies `RunnerRow` and
 `RunnerDetails` to Team mode.
 
-**Full-field race stats card** (`results-pane.tsx` `GlobalSimStatsBlock`): ahead rates, ties (only when there are any), mean margin with its CI, full spurt rate, HP survival and rushing. Every compact record carries `hpEmptyPos`, the player's position on the first frame with no HP left, when HP ran out. `hp_empty_point` in `globalsim-wasm` builds it for the wasm, native and GPU lanes (all go through `compact_record`), and `hpEmptyPoint` in `metrics.ts` is its JS twin, which `compact-parity.test.ts` pins. The aggregate keeps a histogram of the whole metres still to run when HP ran out (`hpEmptyLeft1/2`), so the tile's "HP lasted to N m from the finish" (default 50, kept in localStorage `umalator_v2_hp_survival_m`) recounts with `hpSurvivalRate` without re-running. A record that says HP ran out but has no position (a native addon built before the field) is left out of that rate. Team mode reports its own standings and runner rows instead of this card.
+**Full-field race stats card** (`results-pane.tsx` `GlobalSimStatsBlock`): ahead rates, ties (only when there are any), mean margin with its CI, full spurt rate, HP survival and rushing. Every compact record carries `hpEmptyPos`, the player's position on the first frame with no HP left, when HP ran out. `hp_empty_point` in `globalsim-wasm` builds it for the wasm, native and GPU lanes (all go through `compact_record`), and `hpEmptyPoint` in `metrics.ts` is its JS twin, which `compact-parity.test.ts` pins. The aggregate keeps a histogram of the whole metres still to run when HP ran out (`hpEmptyLeft1/2`), so the tile's "HP lasted to N m from the finish" (default 50, kept in localStorage `umalator_v2_hp_survival_m`) recounts with `hpSurvivalRate` without re-running. A record that says HP ran out but has no position (a native addon built before the field) is left out of that rate. Team mode reports its own standings and runner rows instead of this card. The per-uma card says HP never ran out, while the full-field tile names its threshold, HP lasted to N m. Ties in the margin histogram are neutral, even when a bin holds both sides. A stamina warning appears when at least half of an uma's races run out of HP with 100 m or more to go and full spurt is under 80%. It ends with Try more stamina or recovery skills, using both umas in one sentence when their numbers match. Results state the run's own samples, seed and paired setting. Changing samples, seed, paired seeds, builds, course, conditions or field marks them outdated, while an auto-rerolled seed does not. A stopped Compare run says Stopped at X of Y samples.
 
 **Where a skill fires (Skill mode).** A compact record made with a `trackSkillId` also carries
 `activationSpans`: `[start, end]` in metres for each activation of that skill, in order (an instant or
@@ -549,7 +612,8 @@ Team modal) reads one real race:
 
 Both carry the game's `race_horse_data` per horse, which maps like a roster uma
 (`decodedUmaToUmaState`, aptitudes for the race's own course), plus stars from `rarity`, the unique
-level from its skill row and mood from `motivation - 3`. The game's ground names are off by one from
+level from its skill row and mood from `motivation - 3`. Skills Global lacks are left out of the
+uma and named per horse in the list, and again in the notice after saving or using the race. The game's ground names are off by one from
 the English labels: `Good`, `Soft`, `Hard`, `Bad` are the app's GroundCondition 1 to 4 (Firm, Good,
 Soft, Heavy). The season `CherryBlossom` is season 5, which the engine calls Sakura. The picked
 horses can be saved to a Saved folder named after the race, or **Use as team** makes the other 8 a
@@ -596,6 +660,70 @@ through the `storage` event, so one tab's write doesn't drop a field another tab
 - Example: `https://john-unowen.github.io/Yet-Another-Umalator-Fork/?preset=8`
 - Loads Champions Meeting/LoH event settings
 - Takes priority over hash-based state
+
+**Opening a link over your own setup:** `v2/previous-setup.ts` keeps the whole previous setup
+(course, conditions, both umas, field settings, hint sets, mode, samples, team format and ticks)
+in its own key `umalator_v2_previous_setup` before the link applies, then offers "Loaded a shared
+setup." with "Restore mine" through `UndoNotice`. A backup saved in the old flat hint form still
+loads and restores its hints into the active set. Restore mine brings back the previous hint
+sets, while the career, its budget and the optimizer record stay as they were before the link.
+The offer stays across reloads until it is used or closed, never times out, and is not made
+when the previous setup was the untouched default or already equal to the link's. Opening a
+second link keeps the first stored setup. A transient notice that replaces the share offer
+leaves the backup in place, and the offer comes back when that notice is undone, closed or
+times out. Only Restore mine or the share notice's X clears the backup. Restoring it leaves
+fields and teams the link added in storage and does not duplicate them.
+
+### Saving, Undo and confirm prompts
+
+- `v2/dismissed-prompts.ts` keeps prompts the user chose never to see again in the one key
+  `umalator_v2_dismissed` as `{promptId: true}`. Ids are stable, unknown ids are kept when writing,
+  and a blocked, full or junk value falls back to this page's memory. The settings dropdown and the
+  phone's More sheet have "Show dismissed messages again", disabled with nothing dismissed.
+- `v2/components/ConfirmDialog.tsx` is built on `Modal` with a "Don't ask again" checkbox saved
+  only on confirm. Its `useConfirmPrompt` hook runs the action at once when the prompt is already
+  dismissed. Focus starts on Cancel for a danger prompt, Escape cancels, and focus returns to the
+  opener. Native `confirm()` and `alert()` are gone, and the only browser dialog left is the
+  leave-page warning. Deletions of a saved build,
+  folder, field and team use this dialog, and shrinking a field can use it. Every one of those
+  deletions and a field shrink shows Undo whether or not the prompt ran. Undo restores only that
+  record into the current list: a build keeps its data, saved time, memo and folder, a folder keeps
+  its order and gets its remaining builds back, a field keeps its id and selection, and a team
+  keeps its id, position and tick. Undo for Use as team removes the field and teams that action
+  added from the current lists. Roster removal also offers Undo.
+- `v2/components/UndoNotice.tsx` shows one notice at a time, with an action button and a close X,
+  `role="status"`, 12 seconds for small edits (paused while hovered or focused) and no timeout
+  for a loaded share link. A persistent notice replaced by a transient one stays stored and returns
+  when that notice is undone, closed or times out. `onClose` runs on the action, X or timeout, never
+  on replacement. The notice sits above dialogs, the phone's bottom bar and RUN. The copied-link
+  notice stacks above the Undo notice, so it never covers its action. Race import puts its
+  left-out sentence in the Undo notice text, naming the loaded field or the count of teams.
+- Portaled dialogs, notices, menus, tooltips and help cards render into the theme root through
+  `v2/components/portal-root.ts`, so they inherit the light, dark, glass and colour palette classes
+  and tokens. Import race's Use as team box sits above the horse list with the normal gap below it.
+- Every Uma 1 or Uma 2 replacement (load, paste, JSON import, career import, Open in Compare,
+  Reset, Swap, Reset both, and the optimizer's Use the uma from this run) goes through
+  `applyUmaChanges` in `app-v2.tsx`, which names the replaced uma ("Uma 1 replaced.") and
+  restores the exact previous uma. For a career import it also restores both hint sets, the
+  previous career, Fast Learner and opened build. No notice appears when the slot held the default
+  uma or the same build. `v2/components/SaveBuildDialog.tsx` suggests a free name ("Name 2"), says inline when
+  a name is used, turns Save into Replace, and Undo restores the old build with its folder and
+  notes through `v2/saved-builds.ts`. Picking an existing build in the Save menu saves in one click
+  with the replaced notice and Undo, and shows the storage error if the save fails.
+- `v2/session-sync.ts` merges two tabs' session edits in whole units: uma1, uma2, samples, mode,
+  field and team each move as one value, and course, preset, ground, weather, season and time move
+  together. No value nested inside a uma or field is merged. A tab shows only changes made by its
+  own actions: storage events never adopt the other tab's session and a save never applies the
+  merged result. Only units this tab changed since its own last saved or loaded state are written
+  over the stored session. A tab with no edit never writes. A hidden clean tab never writes an
+  older session over a newer one. Each tab draws its own automatic seed, and an automatic seed
+  alone is not an edit and does not overwrite another tab's field. The session saves on `pagehide`
+  and when the tab goes hidden, and saved-build notes save on blur, when the tab hides and when the
+  Saved tab unmounts. Debounced saves take the Web Lock `umalator_v2_session_save`, so two tabs
+  that save at the same moment merge instead of overwriting each other. When storage rejects a
+  session write, a warning says so and clears once a later save works. Blocked storage must not
+  blank the page: all direct `localStorage` reads and writes on the load path catch, including the
+  language in `components/Language.tsx`.
 
 ### `CC_GLOBAL` (Global-only app)
 
@@ -976,7 +1104,7 @@ interface VelocityOverlayProps {
 
 ## Simulation Limitations
 
-The app runs a **full field**: the tested uma plus the field's mobs (eight in the built-in fields in `umalator-global/v2/engines/globalsim/mob-presets.json`, 1 to 17 in a custom one), so position, speed and HP traces and the finish margin come from a real race, not a solo run. Compare is paired-seed (both builds over the same seeds), and the skill chart measures each skill against the baseline build. Its Wins gained column is the share of races lost without the skill and won (1st place) with it, and the Mean cell's tooltip gives the ahead, behind and tied shares. A tie is a pair of bit-identical races: with paired random streams, a seed where the builds' difference never touches the race (a skill that does not fire, or two identical builds) finishes both races at exactly the same time. Compare shows its Ties tile only when a run has one. Compare takes up to `MAX_SAMPLES` (a million, in `v2/storage.ts`) samples and is the only mode that shows the header's Samples box. The skill chart has its own Races per skill setting (`umalator_v2_chart_races` in localStorage, default 200, capped at `CHART_MAX_SEEDS`). Counts of 50 or fewer run one round with every skill getting all the races. Above 50, every skill gets 25 races first and only skills that look useful get the full count. The setting stays out of share links.
+The app runs a **full field**: the tested uma plus the field's mobs (eight in the built-in fields in `umalator-global/v2/engines/globalsim/mob-presets.json`, 1 to 17 in a custom one), so position, speed and HP traces and the finish margin come from a real race, not a solo run. Compare is paired-seed (both builds over the same seeds), and the skill chart measures each skill against the baseline build. Its Win rate change column shows the net change in 1st-place rate (races gained minus races lost), with the gained and lost shares in the tooltip. The Races column gives the paired races behind each row, and a Mean cell with all margins zero says No effect in N races. A stopped chart says Stopped early and points to the Races column. Hide Owned hides the owned skill and its lower tiers, not upgrades. Skill boxes on the track are not draggable. Forced skill positions in old sessions and links still load and re-share, are ignored by the engine and do not mark results outdated. A tie is a pair of bit-identical races: with paired random streams, a seed where the builds' difference never touches the race (a skill that does not fire, or two identical builds) finishes both races at exactly the same time. Compare shows its Ties tile only when a run has one. Compare takes up to `MAX_SAMPLES` (a million, in `v2/storage.ts`) samples and is the only mode that shows the header's Samples box. The skill chart has its own Races per skill setting (`umalator_v2_chart_races` in localStorage, default 200, capped at `CHART_MAX_SEEDS`). Counts of 50 or fewer run one round with every skill getting all the races. Above 50, every skill gets 25 races first and only skills that look useful get the full count. The setting stays out of share links.
 
 The caveats below are inherited from the removed single-uma solver. They have **not** been re-validated against GlobalSim, so treat them as open questions rather than current facts:
 
@@ -1041,7 +1169,7 @@ The old v1 scheme (hand-edited `?v=YYYYMMDD[x]` version queries on `bundle.js`,
 
 `ci.yml` runs on push and pull request: the engine's own `cargo test`, the wasm-vs-native byte
 parity check on the PGO wasm build, the GlobalSim suites (compact-record parity and the full-spurt judge included),
-`test:optimizer`, and the career import, skill hints, team presets, league, league acceptance, share link, skill zone, lane plan, skill drift, mechanics, base-path,
+`test:optimizer`, and the optimizer store, dismissed prompts, ui fixes, session-sync, career import, imports, skill hints, team presets, league, league acceptance, share link, skill zone, lane plan, skill drift, mechanics, base-path,
 data sync and `uma-skill-tools` suites. It does not run `test:optimizer:slow` or `test:roster`.
 
 `sync-upstream-data.yml` runs daily and pulls the upstream game data. It pushes the result to the

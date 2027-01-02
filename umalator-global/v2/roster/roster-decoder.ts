@@ -105,6 +105,9 @@ async function gzip(text: string): Promise<Uint8Array<ArrayBuffer>> {
 export interface DecodedUma {
 	card_id: number;
 	talent_level?: number;
+	/** The game's star level (1-5). Present only from a data.json import: the share code
+	 *  does not encode it. */
+	rarity?: number;
 	rank_score?: number;
 	create_time?: string;
 	/** The uma's actual running style (1=nige, 2=senko, 3=sashi, 4=oikomi). Present only from

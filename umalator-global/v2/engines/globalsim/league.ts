@@ -447,6 +447,15 @@ export function wilson95(wins: number, races: number, z = 1.96): [number, number
 	return [Math.max(0, center - half), Math.min(1, center + half)];
 }
 
+/** Green or red only when the 95% interval clears 50%; otherwise neutral. */
+export function h2hOutcome(ahead: number, met: number): 'win' | 'loss' | null {
+	const [lo, hi] = wilson95(ahead, met);
+	if (!Number.isFinite(lo)) return null;
+	if (lo > 0.5) return 'win';
+	if (hi < 0.5) return 'loss';
+	return null;
+}
+
 export interface TeamStanding {
 	/** Index into the selected team list. */
 	team: number;
@@ -551,7 +560,13 @@ export function teamResultsKey(setup: Omit<TeamRunSetup, 'seed'>): string {
 	return JSON.stringify([
 		setup.courseId, setup.ground, setup.weather, setup.season, setup.time,
 		setup.runnersPerTeam, setup.teamsPerRace, setup.racesPerLineup,
-		setup.teams.map((t) => ({ id: t.id, runners: t.runners.slice(0, setup.runnersPerTeam) })),
+		setup.teams.map((t) => ({
+			id: t.id,
+			runners: t.runners.slice(0, setup.runnersPerTeam).map((u) => {
+				const { forcedSkillPositions: _, ...rest } = u as typeof u & { forcedSkillPositions?: unknown };
+				return rest;
+			}),
+		})),
 	]);
 }
 

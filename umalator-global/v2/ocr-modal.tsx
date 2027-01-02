@@ -22,6 +22,7 @@ import type { MergedRead, Read, SkillRead } from '../../components/screenshot-oc
 import { STAT_LABELS } from '../../components/screenshot-ocr/layout';
 import type { AptitudeKey, StatKey } from '../../components/screenshot-ocr/layout';
 import type { Box } from '../../components/screenshot-ocr/contract';
+import { matchName } from '../../components/screenshot-ocr/matcher';
 import type { NameEntry } from '../../components/screenshot-ocr/matcher';
 import { manifestKey } from '../../components/screenshot-ocr/model-cache';
 import { resolveOutfit } from '../../components/screenshot-ocr/outfit';
@@ -48,7 +49,7 @@ function ocrUnsupportedReason(): string | null {
 interface OCRModalProps {
 	isOpen: boolean;
 	onClose: () => void;
-	onConfirm: (state: UmaState) => void;
+	onConfirm: (state: UmaState, leftOut: string[]) => void;
 }
 
 /** The pool a skill line can be matched against: this fork's names, minus what the player cannot have.
@@ -57,6 +58,10 @@ const OFFERED: NameEntry[] = Object.entries(skillnames as Record<string, string 
 	.map(([id, v]) => ({ id, name: Array.isArray(v) ? v[0] : v }))
 	.filter((e) => !(notInGame as { skills: string[] }).skills.includes(e.id) && /[a-z]/i.test(e.name));
 const NAME_OF = new Map(OFFERED.map((e) => [e.id, e.name]));
+/** Skill names a screen can show that Global lacks, for naming what an import leaves out. */
+const LEFT_OUT_ENTRIES: NameEntry[] = Object.entries(skillnames as Record<string, string | string[]>)
+	.map(([id, v]) => ({ id, name: Array.isArray(v) ? v[0] : v }))
+	.filter((e) => (notInGame as { skills: string[] }).skills.includes(e.id) && /[a-z]/i.test(e.name));
 
 const APTITUDE_OPTIONS = GRADES.map((g) => ({ value: g, label: g }));
 /** What each stage of the worker's progress means to the person waiting on it. */
@@ -165,6 +170,14 @@ export function OCRModal({ isOpen, onClose, onConfirm }: OCRModalProps) {
 
 	const merged = useMemo(() => mergeReads(results.map((r) => r.read)), [results]);
 	const missing = useMemo(() => gaps(merged), [merged]);
+	const leftOutSkills = useMemo(() => {
+		const names: string[] = [];
+		for (const text of merged.unmatchedSkills) {
+			const match = matchName(text, LEFT_OUT_ENTRIES);
+			if (match && !names.includes(match.name)) names.push(match.name);
+		}
+		return names;
+	}, [merged]);
 
 	const worker = useCallback((): Worker => {
 		if (workerRef.current) return workerRef.current;
@@ -323,10 +336,10 @@ export function OCRModal({ isOpen, onClose, onConfirm }: OCRModalProps) {
 		const state = validateAndParseUmaJson(draft);
 		if (!state) setError('That build did not pass validation. Check the stats and the aptitudes.');
 		else {
-			onConfirm(state);
+			onConfirm(state, leftOutSkills);
 			onClose();
 		}
-	}, [draft, onConfirm, onClose]);
+	}, [draft, onConfirm, onClose, leftOutSkills]);
 
 	const percent = progress && progress.total ? Math.round((progress.done / progress.total) * 100) : 0;
 
@@ -376,7 +389,7 @@ export function OCRModal({ isOpen, onClose, onConfirm }: OCRModalProps) {
 					</div>
 				</div>
 			) : phase === 'review' ? (
-				<Review merged={merged} missing={missing} pairs={results.map((r, i) => ({ url: shots[i]?.url ?? '', read: r.read }))} notes={results.flatMap((r) => r.statNotes)} draft={draft} skills={edits.skills} statEdits={edits.stats} edit={edit} setStat={setStat} setAptitude={setAptitude} setSurface={setSurface} setDistance={setDistance} setSkill={setSkill} outfit={outfit} onOutfit={(v) => { edit('epithet', v); edit('outfitId', ''); }} onPickOutfit={(id, title) => { edit('epithet', title); edit('outfitId', id); }} />
+				<Review merged={merged} missing={missing} leftOut={leftOutSkills} pairs={results.map((r, i) => ({ url: shots[i]?.url ?? '', read: r.read }))} notes={results.flatMap((r) => r.statNotes)} draft={draft} skills={edits.skills} statEdits={edits.stats} edit={edit} setStat={setStat} setAptitude={setAptitude} setSurface={setSurface} setDistance={setDistance} setSkill={setSkill} outfit={outfit} onOutfit={(v) => { edit('epithet', v); edit('outfitId', ''); }} onPickOutfit={(id, title) => { edit('epithet', title); edit('outfitId', id); }} />
 			) : (
 				<div class="v2-ocr-upload">
 					<div class="v2-ocr-section">
@@ -411,9 +424,10 @@ export function OCRModal({ isOpen, onClose, onConfirm }: OCRModalProps) {
 
 const STAT_FIELD: Record<StatKey, keyof UmaDraft> = { Speed: 'speed', Stamina: 'stamina', Power: 'power', Guts: 'guts', Wit: 'wisdom' };
 
-function Review({ merged, missing, pairs, notes, draft, skills, statEdits, edit, setStat, setAptitude, setSurface, setDistance, setSkill, outfit, onOutfit, onPickOutfit }: {
+function Review({ merged, missing, leftOut, pairs, notes, draft, skills, statEdits, edit, setStat, setAptitude, setSurface, setDistance, setSkill, outfit, onOutfit, onPickOutfit }: {
 	merged: MergedRead;
 	missing: string[];
+	leftOut: readonly string[];
 	pairs: readonly { url: string; read: Read }[];
 	notes: readonly StatNote[];
 	draft: UmaDraft;
@@ -431,6 +445,13 @@ function Review({ merged, missing, pairs, notes, draft, skills, statEdits, edit,
 }) {
 	const byStat = new Map(notes.map((n) => [n.stat, n]));
 	const skillOptions = (s: SkillRead) => s.match.ids.map((id) => ({ value: id, label: NAME_OF.get(id) ?? id }));
+	const [statDrafts, setStatDrafts] = useState<Partial<Record<StatKey, string>>>({});
+	const setStatDraft = (label: StatKey, raw: string) => setStatDrafts((held) => ({ ...held, [label]: raw }));
+	const clearStatDraft = (label: StatKey) => setStatDrafts((held) => {
+		const next = { ...held };
+		delete next[label];
+		return next;
+	});
 
 	return (
 		<div class="v2-ocr-review">
@@ -469,8 +490,16 @@ function Review({ merged, missing, pairs, notes, draft, skills, statEdits, edit,
 									<input
 										class="v2-ocr-input"
 										type="number"
-										value={draft[STAT_FIELD[label]] as number}
-										onInput={(e) => setStat(label, Number((e.target as HTMLInputElement).value))}
+										value={statDrafts[label] ?? String(draft[STAT_FIELD[label]])}
+										onInput={(e) => {
+											const raw = (e.target as HTMLInputElement).value;
+											setStatDraft(label, raw);
+											const n = Number(raw);
+											if (raw.trim() !== '' && Number.isFinite(n)) {
+												setStat(label, Math.max(1, Math.min(2000, Math.round(n))));
+											}
+										}}
+										onBlur={() => clearStatDraft(label)}
 									/>
 									{merged.stats[label].value === null && statEdits?.[label] === undefined && (
 										<span class="v2-ocr-review-value" style={{ color: 'var(--color-warning)' }}>not read, default shown</span>
@@ -531,6 +560,13 @@ function Review({ merged, missing, pairs, notes, draft, skills, statEdits, edit,
 							</div>
 						</div>
 						{missing.length > 0 && <div class="v2-ocr-review-item"><span class="v2-ocr-review-value">Not read, set them in the panel after importing: {missing.join(', ')}</span></div>}
+						{leftOut.length > 0 && (
+							<div class="v2-ocr-review-item">
+								<span class="v2-ocr-review-value" style={{ color: 'var(--color-warning)' }}>
+									{leftOut.length} skill{leftOut.length === 1 ? '' : 's'} left out (not in Global): {leftOut.join(', ')}
+								</span>
+							</div>
+						)}
 					</div>
 				</div>
 			</div>

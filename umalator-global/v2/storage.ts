@@ -14,6 +14,8 @@ import umas from '../umas.json'; // Use global version for English names
 import skilldata from '../skill_data.json'; // Use Global version
 import courseData from '../course_data.json';
 import { tryParseImportText } from '../../components/gameExportParser';
+import { CourseShape, CourseAptitudeGrades, CourseAptitudeState, courseLabel } from '../../components/course-aptitudes';
+import { leftOutSkillNames } from './left-out';
 import { MAX_FIELD_SIZE } from './engines/globalsim/mobs';
 import {
 	MAX_RUNNERS_PER_TEAM, MIN_RUNNERS_PER_TEAM, MIN_TEAMS_PER_RACE, MAX_TEAMS_PER_RACE, MAX_TICKED_TEAMS,
@@ -24,7 +26,7 @@ import { encodeShareText, decodeShareText, isShareText } from './share-link-code
 // LocalStorage keys
 const HORSE_SLOTS_KEY = 'umalator_v2_horse_slots';
 const FOLDERS_KEY = 'umalator_v2_trainee_folders';
-const SESSION_KEY = 'umalator_v2_session';
+export const SESSION_KEY = 'umalator_v2_session';
 const PREFERENCES_KEY = 'umalator_v2_prefs';
 
 // ============================================
@@ -231,6 +233,32 @@ export function deleteHorseSlot(name: string): boolean {
 	}
 }
 
+/** The stored record of one saved build, as read from storage. */
+export interface StoredHorseSlot {
+	data: any;
+	savedAt: number;
+	memo?: string;
+	folder?: string;
+}
+
+/** Put a previously read saved-build record back exactly as it was. */
+export function restoreHorseSlot(name: string, slot: StoredHorseSlot): boolean {
+	try {
+		const slots = getHorseSlots();
+		slots[name] = {
+			data: slot.data,
+			savedAt: slot.savedAt,
+			...(slot.memo !== undefined ? { memo: slot.memo } : {}),
+			...(slot.folder !== undefined ? { folder: slot.folder } : {}),
+		};
+		localStorage.setItem(HORSE_SLOTS_KEY, JSON.stringify(slots));
+		return true;
+	} catch (e) {
+		console.error('Failed to restore horse slot:', e);
+		return false;
+	}
+}
+
 /**
  * Update the memo for a saved slot
  */
@@ -315,6 +343,45 @@ export function deleteFolder(name: string): boolean {
 		return true;
 	} catch (e) {
 		console.error('Failed to delete folder:', e);
+		return false;
+	}
+}
+
+/** The folder record and member build names read before deleting a folder. */
+export interface FolderDeleteSnapshot {
+	folder: { order: number; collapsed: boolean };
+	builds: string[];
+}
+
+export function getFolderDeleteSnapshot(name: string): FolderDeleteSnapshot | null {
+	const folders = loadFoldersRaw();
+	const folder = folders[name];
+	if (!folder) return null;
+	const builds = Object.entries(getHorseSlots())
+		.filter(([, slot]) => slot.folder === name)
+		.map(([key]) => key);
+	return { folder: { order: folder.order, collapsed: folder.collapsed }, builds };
+}
+
+/** Put the deleted folder back and group its remaining builds under it again. */
+export function restoreFolder(name: string, snapshot: FolderDeleteSnapshot): boolean {
+	try {
+		const folders = loadFoldersRaw();
+		folders[name] = { order: snapshot.folder.order, collapsed: snapshot.folder.collapsed };
+		saveFoldersRaw(folders);
+		const slots = getHorseSlots();
+		let changed = false;
+		for (const build of snapshot.builds) {
+			const slot = slots[build];
+			if (slot && slot.folder !== name) {
+				slot.folder = name;
+				changed = true;
+			}
+		}
+		if (changed) localStorage.setItem(HORSE_SLOTS_KEY, JSON.stringify(slots));
+		return true;
+	} catch (e) {
+		console.error('Failed to restore folder:', e);
 		return false;
 	}
 }
@@ -414,6 +481,24 @@ export function downloadHorseJson(horse: UmaState): void {
 export interface ImportCandidate {
 	name: string;     // source file name (display + fallback)
 	data: UmaState;   // parsed + validated
+	/** Display names of the skill ids the Global table lacks and left out. */
+	leftOut: string[];
+	/** The selected course whose grades a game export used, when it was one. */
+	aptitudesFor?: string;
+	/** Raw grades and the applied course, for a game export. */
+	aptitudes?: CourseAptitudeState;
+}
+
+function appliedAptitudes(course: CourseShape, raw: CourseAptitudeGrades | undefined, data: UmaState): CourseAptitudeState | undefined {
+	if (!raw) return undefined;
+	return {
+		grades: raw,
+		applied: {
+			label: courseLabel(course),
+			surface: data.surfaceAptitude,
+			distance: data.distanceAptitude,
+		},
+	};
 }
 
 /**
@@ -421,14 +506,16 @@ export interface ImportCandidate {
  * return all valid candidates plus the names of files that failed to parse.
  * Never rejects; invalid files are skipped.
  */
-export function importHorseJsonMulti(): Promise<{ candidates: ImportCandidate[]; skipped: string[] }> {
+export function importHorseJsonMulti(course: CourseShape): Promise<{ candidates: ImportCandidate[]; skipped: string[] }> {
 	return new Promise((resolve) => {
 		const input = document.createElement('input');
 		input.type = 'file';
 		input.accept = '.json,application/json';
 		input.multiple = true;
 
+		let cancelTimer: number | undefined;
 		input.onchange = async (e) => {
+			clearTimeout(cancelTimer);
 			const files = Array.from((e.target as HTMLInputElement).files || []);
 			if (files.length === 0) {
 				resolve({ candidates: [], skipped: [] });
@@ -441,10 +528,17 @@ export function importHorseJsonMulti(): Promise<{ candidates: ImportCandidate[];
 			for (const file of files) {
 				try {
 					const text = await file.text();
-					const json = tryParseImportText(text);
-					const parsed = json ? validateAndParseUmaJson(json) : null;
+					const parsedText = tryParseImportText(text, course);
+					const parsed = parsedText ? validateAndParseUmaJson(parsedText.data) : null;
 					if (parsed) {
-						candidates.push({ name: file.name, data: parsed });
+						const aptitudes = appliedAptitudes(course, parsedText!.aptitudes, parsed);
+						candidates.push({
+							name: file.name,
+							data: parsed,
+							leftOut: leftOutSkillNames(Array.isArray(parsedText!.data?.skills) ? parsedText!.data.skills : []),
+							...(parsedText!.gameExport ? { aptitudesFor: courseLabel(course) } : {}),
+							...(aptitudes ? { aptitudes } : {}),
+						});
 					} else {
 						skipped.push(file.name);
 					}
@@ -457,7 +551,10 @@ export function importHorseJsonMulti(): Promise<{ candidates: ImportCandidate[];
 			resolve({ candidates, skipped });
 		};
 
-		input.oncancel = () => resolve({ candidates: [], skipped: [] });
+		// Some engines fire cancel as the dialog opens, before change can arrive.
+		input.oncancel = () => {
+			cancelTimer = window.setTimeout(() => resolve({ candidates: [], skipped: [] }), 500);
+		};
 		input.click();
 	});
 }
@@ -478,11 +575,20 @@ export async function copyHorseToClipboard(horse: UmaState): Promise<boolean> {
 /**
  * Paste horse state from clipboard
  */
-export async function pasteHorseFromClipboard(): Promise<UmaState | null> {
+export async function pasteHorseFromClipboard(course: CourseShape): Promise<{ data: UmaState; leftOut: string[]; aptitudesFor?: string; aptitudes?: CourseAptitudeState } | null> {
 	try {
 		const text = await navigator.clipboard.readText();
-		const json = tryParseImportText(text);
-		return json ? validateAndParseUmaJson(json) : null;
+		const parsedText = tryParseImportText(text, course);
+		if (!parsedText) return null;
+		const data = validateAndParseUmaJson(parsedText.data);
+		if (!data) return null;
+		const aptitudes = appliedAptitudes(course, parsedText.aptitudes, data);
+		return {
+			data,
+			leftOut: leftOutSkillNames(Array.isArray(parsedText.data?.skills) ? parsedText.data.skills : []),
+			...(parsedText.gameExport ? { aptitudesFor: courseLabel(course) } : {}),
+			...(aptitudes ? { aptitudes } : {}),
+		};
 	} catch (e) {
 		console.error('Failed to paste from clipboard:', e);
 		return null;
@@ -651,6 +757,27 @@ export function knownCourseId(id: unknown, fallback = 10506): number {
 	return typeof id === 'number' && Object.prototype.hasOwnProperty.call(courseData, String(id)) ? id : fallback;
 }
 
+/** Validate a parsed session object, filling defaults for missing fields. */
+export function parseSessionValue(value: unknown): SessionState | null {
+	if (!value || typeof value !== 'object') return null;
+	const json = value as Record<string, any>;
+	return {
+		courseId: knownCourseId(json.courseId),
+		selectedPresetId: json.selectedPresetId ?? null,
+		ground: groundOf(json.ground),
+		weather: weatherOf(json.weather),
+		season: seasonOf(json.season),
+		time: timeOf(json.time),
+		samples: typeof json.samples === 'number' ? Math.max(1, Math.min(MAX_SAMPLES, json.samples)) : 500,
+		// All four modes come back as saved (Optimizer used to load as Compare).
+		mode: json.mode === 'skill' || json.mode === 'optimizer' || json.mode === 'team' ? json.mode : 'compare',
+		uma1: validateAndParseUmaJson(json.uma1) || defaultUmaState,
+		uma2: validateAndParseUmaJson(json.uma2) || defaultUmaState,
+		field: parseFieldSettings(json.field),
+		team: parseTeamSession(json.team),
+	};
+}
+
 /**
  * Load session state from localStorage
  */
@@ -658,25 +785,7 @@ export function loadSession(): SessionState | null {
 	try {
 		const stored = localStorage.getItem(SESSION_KEY);
 		if (!stored) return null;
-
-		const json = JSON.parse(stored);
-
-		// Validate and return with defaults for missing fields
-		return {
-			courseId: knownCourseId(json.courseId),
-			selectedPresetId: json.selectedPresetId ?? null,
-			ground: groundOf(json.ground),
-			weather: weatherOf(json.weather),
-			season: seasonOf(json.season),
-			time: timeOf(json.time),
-			samples: typeof json.samples === 'number' ? Math.max(1, Math.min(MAX_SAMPLES, json.samples)) : 500,
-			// All four modes come back as saved (Optimizer used to load as Compare).
-			mode: json.mode === 'skill' || json.mode === 'optimizer' || json.mode === 'team' ? json.mode : 'compare',
-			uma1: validateAndParseUmaJson(json.uma1) || defaultUmaState,
-			uma2: validateAndParseUmaJson(json.uma2) || defaultUmaState,
-			field: parseFieldSettings(json.field),
-			team: parseTeamSession(json.team),
-		};
+		return parseSessionValue(JSON.parse(stored));
 	} catch (e) {
 		console.error('Failed to load session:', e);
 		return null;

@@ -14,6 +14,7 @@
 import { h } from 'preact';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
+import { themePortalRoot } from './components/portal-root';
 import { RefreshCw } from 'lucide-react';
 
 declare const CC_BUILD_ID: string;
@@ -102,7 +103,7 @@ export function UpdateBanner({ visible, busy, onDismiss }: UpdateBannerProps) {
 				<span>
 					{busy
 						? 'Reload when your run finishes. Reloading now ends it.'
-						: 'Reload to update. Your builds, field and race settings are kept; Optimizer settings and hint levels reset.'}
+						: 'Reload to update. Your builds, field, race settings, optimizer results, career and hints are kept.'}
 				</span>
 			</div>
 			<div class="v2-update-banner-actions">
@@ -114,6 +115,6 @@ export function UpdateBanner({ visible, busy, onDismiss }: UpdateBannerProps) {
 				</button>
 			</div>
 		</div>,
-		document.body,
+		themePortalRoot(),
 	);
 }

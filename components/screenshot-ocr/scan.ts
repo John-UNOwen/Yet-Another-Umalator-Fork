@@ -210,7 +210,10 @@ export async function scanScreen(engine: OcrEngine, image: Preprocessed, names: 
 		const glyph = beside ? markerShape(image.rgba, image.width, beside.box, true) : null;
 		return glyph ? { glyph, uncertain: false } : null;
 	};
-	const skills: SkillRead[] = skillReads(skillLines(lines), names, {}, levelBeside, markerOnRow).map((s) => ({ ...s, box: s.box ? at(s.box, image.scale) : undefined }));
+	const unmatched: string[] = [];
+	const skills: SkillRead[] = skillReads(skillLines(lines), names, {}, levelBeside, markerOnRow, (text) => {
+		if (!unmatched.includes(text)) unmatched.push(text);
+	}).map((s) => ({ ...s, box: s.box ? at(s.box, image.scale) : undefined }));
 	const head = header(lines);
 	const shown = unscale(lines, image.scale);
 	// Both are in the screenshot's pixels, so the fallback compares a card chip and a skill row in one space.
@@ -221,6 +224,7 @@ export async function scanScreen(engine: OcrEngine, image: Preprocessed, names: 
 			stats,
 			aptitudes,
 			skills,
+			unmatchedSkills: unmatched,
 			name: head.name ?? undefined,
 			epithet: head.epithet ?? undefined,
 			uniqueLevel: level ?? undefined,

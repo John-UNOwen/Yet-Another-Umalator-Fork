@@ -123,7 +123,10 @@
 .rosterHint { font-size: var(--font-sm); color: var(--color-text-muted); }
 .rosterHint a { color: var(--color-primary); }
 .rosterError { padding: 6px 8px; border-radius: var(--radius-sm); background: var(--color-surface-overlay); color: var(--color-primary); font-size: var(--font-sm); }
-.rosterNotice { padding: 6px 8px; border-radius: var(--radius-sm); background: var(--color-surface-overlay); color: var(--color-text-muted); font-size: var(--font-sm); }
+.rosterNotice { display: flex; align-items: flex-start; gap: 6px; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--color-surface-overlay); color: var(--color-text-muted); font-size: var(--font-sm); }
+.rosterNotice > span { flex: 1; min-width: 0; }
+.rosterNoticeClose { display: inline-flex; align-items: center; justify-content: center; flex: none; padding: 2px; border: none; background: none; color: inherit; cursor: pointer; }
+@media (pointer: coarse) { .rosterNoticeClose { min-width: 44px; min-height: 44px; } }
 
 /* .v2-button-* carry a FIXED height (md 34px), while .v2-input is padding-driven and
    computes to ~40px — the fixed height defeats flex stretch and the row looks ragged.

@@ -14,7 +14,7 @@ import { Button, CustomSelect, HelpTip, NumberInput, Tooltip } from './component
 import type { MobPreset } from './engines/globalsim/mobs';
 import {
 	MAX_RUNNERS_PER_TEAM, MAX_TEAMS_PER_RACE, MIN_RUNNERS_PER_TEAM, MIN_TEAMS_PER_RACE,
-	RACES_PER_LINEUP_MAX, RACES_PER_LINEUP_MIN, TeamFormat, lineupCount, plannedRaceCount,
+	RACES_PER_LINEUP_MAX, RACES_PER_LINEUP_MIN, TeamFormat, h2hOutcome, lineupCount, plannedRaceCount,
 	runProblem, teamSizeProblem, tickLimitProblem,
 } from './engines/globalsim/league';
 import type { LeagueResults } from './engines/globalsim/league-run';
@@ -423,7 +423,7 @@ export function TeamPane(props: TeamPaneProps) {
 														return (
 															<td
 																key={colTeam}
-																class={Number.isFinite(value) ? (value > 0.5 ? 'win' : value < 0.5 ? 'loss' : '') : ''}
+																class={Number.isFinite(value) ? (h2hOutcome(ahead, met) ?? '') : ''}
 																title={`${ahead} of ${met} races`}
 															>
 																{pct(value)}

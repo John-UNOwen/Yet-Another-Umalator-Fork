@@ -31,6 +31,8 @@ interface ModalProps {
 	closeOnBackdrop?: boolean;
 	closeOnEscape?: boolean;
 	className?: string;
+	/** Selector for the element that takes focus when the dialog opens. */
+	initialFocus?: string;
 }
 
 export function Modal({
@@ -42,7 +44,8 @@ export function Modal({
 	size = 'md',
 	closeOnBackdrop = true,
 	closeOnEscape = true,
-	className = ''
+	className = '',
+	initialFocus
 }: ModalProps) {
 	const panelRef = useRef<HTMLDivElement>(null);
 	const backdrop = useBackdropClose(closeOnBackdrop ? onClose : undefined);
@@ -54,8 +57,14 @@ export function Modal({
 		if (!isOpen) return;
 		const opener = document.activeElement as HTMLElement | null;
 		const panel = panelRef.current;
+		const chosen = initialFocus ? panel?.querySelector<HTMLElement>(initialFocus) : null;
+		const field = panel?.querySelector<HTMLElement>('input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled])');
 		const first = panel?.querySelector<HTMLElement>(FOCUSABLE);
-		(first ?? panel)?.focus();
+		const target = chosen ?? field ?? first ?? panel;
+		target?.focus();
+		if (target && target === field && (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) {
+			target.select();
+		}
 		openStack.push(titleId);
 		function trapTab(e: KeyboardEvent) {
 			if (e.key !== 'Tab' || !panel || !isTop(titleId)) return;
@@ -74,7 +83,14 @@ export function Modal({
 			document.removeEventListener('keydown', trapTab);
 			const at = openStack.indexOf(titleId);
 			if (at >= 0) openStack.splice(at, 1);
-			if (opener && document.contains(opener)) opener.focus();
+			if (opener && document.contains(opener)) {
+				// A dialog that reopened before this cleanup runs owns focus now.
+				const openerInOpenDialog = openStack.some((id) => {
+					const titleEl = document.getElementById(id);
+					return !!titleEl?.closest('.v2-modal')?.contains(opener);
+				});
+				if (openStack.length === 0 || openerInOpenDialog) opener.focus();
+			}
 		};
 	}, [isOpen]);
 

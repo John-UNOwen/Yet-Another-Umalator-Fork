@@ -22,6 +22,7 @@ import { uniqueSkillForUma } from '../../components/HorseDefTypes';
 import courseData from '../course_data.json';
 import skilldata from '../skill_data.json';
 import tracknames from '../tracknames.json';
+import { leftOutSkillNames } from './left-out';
 
 export type RaceSource = 'horseACT' | 'Hakuraku';
 
@@ -41,6 +42,8 @@ export interface RaceHorse {
 	uma: UmaState;
 	/** Skills the app's Global data does not know, left out of `uma`. */
 	unknownSkills: number;
+	/** Display names of those skills, for the list and the notice after use. */
+	unknownSkillNames: string[];
 }
 
 export interface RaceConditions {
@@ -223,6 +226,9 @@ function convertHorse(
 	// A career mob has card_id 0, so the outer entry's name is the only one there is.
 	const name = typeof rec.chara_name === 'string' && rec.chara_name ? rec.chara_name
 		: rec.card_id === 0 && extra.name ? extra.name : info.charName;
+	const unknownSkillIds = skills
+		.map((s) => String(s.id))
+		.filter((id) => !(id in (skilldata as Record<string, unknown>)));
 	return {
 		gate: isNum(rec.frame_order) ? rec.frame_order - 1 : -1,
 		name,
@@ -233,7 +239,8 @@ function convertHorse(
 		isTeam: extra.isTeam,
 		iconSrc: info.iconSrc,
 		uma,
-		unknownSkills: skills.filter((s) => !(String(s.id) in (skilldata as Record<string, unknown>))).length,
+		unknownSkills: unknownSkillIds.length,
+		unknownSkillNames: leftOutSkillNames(unknownSkillIds),
 	};
 }
 

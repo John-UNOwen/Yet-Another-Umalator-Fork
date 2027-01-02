@@ -17,6 +17,8 @@ import {
 } from './race-import';
 import { MAX_FIELD_SIZE } from './engines/globalsim/mobs';
 import { TEAM_LABELS, TeamData, TeamTag, uniqueName } from './team-presets';
+import { leftOutSentence } from './left-out';
+import { LeftOutSkills } from './components/LeftOutSkills';
 
 /** Larger than any real race export (those are 45 KB to 0.5 MB). */
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
@@ -40,6 +42,8 @@ export interface RaceTeamChoice {
 	useConditions: boolean;
 	/** The team carries the race's teams: open them as three Team mode teams. */
 	asTeams: boolean;
+	/** Skills the used horses lost because Global lacks them. */
+	leftOut: string[];
 }
 
 interface RaceImportModalProps {
@@ -167,10 +171,11 @@ export function RaceImportModal({ isOpen, onClose, fallbackCourseId, onSaved, on
 			const memo = [`Gate ${h.gate + 1}`, h.finish ? `finished ${ordinal(h.finish)}` : '', race.source].filter(Boolean).join(' · ');
 			if (saveHorseSlot(name, h.uma, memo, folder)) saved++;
 		}
+		const leftOut = [...new Set(pickedHorses.flatMap((h) => h.unknownSkillNames))];
 		if (saved < pickedHorses.length) {
-			setError(`Saved ${saved} of ${pickedHorses.length}: the browser refused to store the rest (storage full or blocked).`);
+			setError(`Saved ${saved} of ${pickedHorses.length}: the browser refused to store the rest (storage full or blocked).${leftOut.length ? ` ${leftOutSentence(leftOut)}.` : ''}`);
 		} else {
-			setNotice(`Saved ${saved} uma${saved === 1 ? '' : 's'} to the "${folder}" folder in Saved.`);
+			setNotice(`Saved ${saved} uma${saved === 1 ? '' : 's'} to the "${folder}" folder in Saved.${leftOut.length ? ` ${leftOutSentence(leftOut)}.` : ''}`);
 			setError('');
 		}
 		if (saved) onSaved(saved, folder);
@@ -185,6 +190,8 @@ export function RaceImportModal({ isOpen, onClose, fallbackCourseId, onSaved, on
 		// team order: your 2 teammates, then each rival team.
 		let field = fieldRunners;
 		if (teamsOn && !keepGates) field = [...field].sort((a, b) => tagOf(a) - tagOf(b));
+		const used = [...field, ...(loadMe ? [me] : [])];
+		const leftOut = [...new Set(used.flatMap((h) => h.unknownSkillNames))];
 		onUseAsTeam({
 			race,
 			me,
@@ -197,6 +204,7 @@ export function RaceImportModal({ isOpen, onClose, fallbackCourseId, onSaved, on
 			useGates: keepGates,
 			useConditions,
 			asTeams: teamsOn,
+			leftOut,
 		});
 	}, [race, me, canTeam, gatesFit, others, loadMe, useGates, useConditions, asTeams, tags, onUseAsTeam]);
 
@@ -266,18 +274,6 @@ export function RaceImportModal({ isOpen, onClose, fallbackCourseId, onSaved, on
 							{me ? `You: ${me.name}${me.trainer ? ` (${me.trainer})` : ''}` : 'Mark which horse is yours to use the race as a team.'}
 						</span>
 					</div>
-					<div class="v2-race-horses" role="list">
-						{race.horses.map((h) => (
-							<RaceHorseRow
-								key={h.gate}
-								horse={h}
-								checked={picked.has(h.gate)}
-								isMe={h.gate === meGate}
-								onToggle={() => toggle(h.gate)}
-								onMe={() => setMeGate(h.gate === meGate ? null : h.gate)}
-							/>
-						))}
-					</div>
 					<div class="v2-race-import-options">
 						<span class="v2-race-import-options-title">Use as team</span>
 						<Checkbox checked={loadMe} onChange={setLoadMe} label="Load my horse into Uma 1" />
@@ -300,6 +296,18 @@ export function RaceImportModal({ isOpen, onClose, fallbackCourseId, onSaved, on
 						{me && !others.length && (
 							<span class="v2-race-import-hint">This race has no other runners, so it can't make a field.</span>
 						)}
+					</div>
+					<div class="v2-race-horses" role="list">
+						{race.horses.map((h) => (
+							<RaceHorseRow
+								key={h.gate}
+								horse={h}
+								checked={picked.has(h.gate)}
+								isMe={h.gate === meGate}
+								onToggle={() => toggle(h.gate)}
+								onMe={() => setMeGate(h.gate === meGate ? null : h.gate)}
+							/>
+						))}
 					</div>
 					{error && <div class="v2-race-import-error" role="alert">{error}</div>}
 					{notice && <div class="v2-race-import-notice" role="status">{notice}</div>}
@@ -326,6 +334,7 @@ function RaceHorseRow({ horse: h, checked, isMe, onToggle, onMe }: {
 				<div class="v2-race-horse-sub">
 					{[h.trainer, STRATEGY_LABELS[u.strategy] ?? u.strategy, `${u.surfaceAptitude}/${u.distanceAptitude}/${u.strategyAptitude}`].filter(Boolean).join(' · ')}
 				</div>
+				<LeftOutSkills names={h.unknownSkillNames} className="v2-race-horse-leftout" />
 				<div class="v2-trainee-stats-preview">
 					{(['speed', 'stamina', 'power', 'guts', 'wisdom'] as const).map((k, i) => (
 						<span class="v2-trainee-stat" key={k}>

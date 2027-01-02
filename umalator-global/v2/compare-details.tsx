@@ -21,6 +21,7 @@ import { umaDisplayName } from './trainee-card-preview';
 import { STRATEGY_LABELS } from './uma-panel';
 import type { UmaState } from './uma-state';
 import { runnerAvgPlace, summarizeFieldByStyle, type RunnerTally } from './engines/globalsim/field-stats';
+import { skillActivationNote } from './compare-display';
 import { resolveBase } from '../../components/base-path';
 import icons from '../../icons.json';
 import skillmeta from '../../skill_meta.json';
@@ -41,6 +42,8 @@ export interface CompareTallies {
 	fieldSeeds?: number;
 	fieldSeedLimit?: number | null;
 	skills: [string[], string[]];
+	/** Races where the skill activations were counted, when below own races. */
+	activationRaces?: [number, number];
 }
 
 const STAT_LABELS: [keyof UmaState, string][] = [['speed', 'SPD'], ['stamina', 'STA'], ['power', 'POW'], ['guts', 'GUT'], ['wisdom', 'WIT']];
@@ -66,6 +69,8 @@ export interface RunnerView {
 	uma: UmaState;
 	portrait: string;
 	tally: RunnerTally;
+	/** Primary-race count for skill activation shares when below tally.races. */
+	activationRaces?: number;
 	skills: string[];
 	colorClass?: string;
 }
@@ -93,6 +98,8 @@ export function RunnerDetails({ runner, onClose }: { runner: RunnerView | null; 
 	}, [runner, t]);
 	if (!runner || !t) return null;
 	const fired = rows.filter((r) => r.n > 0).length;
+	const skillRaces = runner?.activationRaces ?? t.races;
+	const activationNote = skillActivationNote(skillRaces, t.races);
 	const maxPlace = Math.max(1, ...t.placing);
 	return (
 		<Modal isOpen onClose={onClose} title={runner.name} size="lg" className="v2-cd-modal">
@@ -131,7 +138,7 @@ export function RunnerDetails({ runner, onClose }: { runner: RunnerView | null; 
 			<section class="v2-cd-section">
 				<h4 class="v2-cd-section-title">
 					Skill activations
-					<span class="v2-cd-section-note">{fired} of {rows.length} activated · share of races</span>
+					<span class="v2-cd-section-note" title={activationNote.title || undefined}>{fired} of {rows.length} activated · {activationNote.text}</span>
 				</h4>
 				{rows.length === 0 ? (
 					<p class="v2-cd-empty">No skills.</p>
@@ -139,13 +146,13 @@ export function RunnerDetails({ runner, onClose }: { runner: RunnerView | null; 
 					<div class="v2-cd-skills">
 						{rows.map(({ id, n }) => {
 							const src = skillIconUrl((skillmeta as Record<string, { iconId?: string }>)[id]?.iconId);
-							const rate = t.races > 0 ? n / t.races : 0;
+							const rate = skillRaces > 0 ? n / skillRaces : 0;
 							return (
 								<div key={id} class={`v2-cd-skill${n === 0 ? ' never' : ''}`}>
 									{src ? <img src={src} alt="" /> : <span class="v2-cd-skill-icon-blank" />}
 									<span class="v2-cd-skill-name">{skillDisplayName(id)}</span>
 									<span class="v2-cd-skill-bar"><span style={{ width: `${rate * 100}%` }} /></span>
-									<span class="v2-cd-skill-pct">{pct(n, t.races)}</span>
+									<span class="v2-cd-skill-pct">{pct(n, skillRaces)}</span>
 								</div>
 							);
 						})}
@@ -197,6 +204,7 @@ export function RunnerDetailsCard({ tallies, roster }: { tallies: CompareTallies
 			uma,
 			portrait: runnerPortrait(uma, 90 + i),
 			tally: tallies.own[i],
+			activationRaces: tallies.activationRaces?.[i],
 			skills: tallies.skills[i],
 			colorClass: `uma${i + 1}`,
 		};

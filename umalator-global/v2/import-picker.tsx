@@ -6,11 +6,11 @@ import { h } from 'preact';
 import { Modal } from './components';
 import { TraineeCardPreview, umaDisplayName } from './trainee-card-preview';
 import type { ImportCandidate } from './storage';
-import type { UmaState } from './uma-panel';
+import { leftOutSentence } from './left-out';
 
 interface ImportPickerModalProps {
 	candidates: ImportCandidate[];
-	onPick: (data: UmaState) => void;
+	onPick: (candidate: ImportCandidate) => void;
 	onClose: () => void;
 }
 
@@ -23,10 +23,18 @@ export function ImportPickerModal({ candidates, onPick, onClose }: ImportPickerM
 						key={`${c.name}-${i}`}
 						type="button"
 						class="v2-import-picker-card"
-						onClick={() => onPick(c.data)}
+						onClick={() => onPick(c)}
 						title={c.name}
 					>
 						<TraineeCardPreview data={c.data} name={umaDisplayName(c.data.outfitId, c.name)} />
+						{c.aptitudesFor && (
+							<span class="v2-import-picker-note">Aptitudes for {c.aptitudesFor}</span>
+						)}
+						{c.leftOut.length > 0 && (
+							<span class="v2-import-picker-note" title={c.leftOut.join(', ')}>
+								{leftOutSentence(c.leftOut)}
+							</span>
+						)}
 					</button>
 				))}
 			</div>

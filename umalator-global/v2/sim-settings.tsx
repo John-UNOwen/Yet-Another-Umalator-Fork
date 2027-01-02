@@ -247,7 +247,7 @@ export function SimAdvancedControls({
 			)}
 
 			<span class="v2-globalsim-notice">
-				Compare, skill chart and the optimizer run the GlobalSim full-field engine (full field, margin in lengths). The skill chart's Wins gained is the share of races lost without a skill and won with it.
+				Compare, skill chart and the optimizer run the GlobalSim full-field engine (full field, margin in lengths). The skill chart's Win rate change is the net change in 1st-place rate: races gained minus races lost.
 				{typeof globalsimUncoveredCount === 'number' && globalsimUncoveredCount > 0 && (
 					` ${globalsimUncoveredCount} in-game skill${globalsimUncoveredCount === 1 ? ' is' : 's are'} not yet supported by GlobalSim.`
 				)}

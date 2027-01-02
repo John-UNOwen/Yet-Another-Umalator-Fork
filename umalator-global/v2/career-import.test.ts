@@ -16,10 +16,18 @@ import skillmeta from '../../skill_meta.json';
 import careerUnbuyable from '../career-unbuyable.json';
 import careerCardSkills from '../career-card-skills.json';
 import {
-	isCareerDump, isUmadumpCareer, isUmadumpManifest, convertCareerDump, mergeCareerUma,
-	CAREER_DUMP_KIND, UMADUMP_ARCHIVE_TYPE,
+	isCareerDump, isUmadumpCareer, isUmadumpManifest, convertCareerDump as convertRaw,
+	applyCareerCourse, courseAptitudeFix, mergeCareerUma, CAREER_DUMP_KIND, UMADUMP_ARCHIVE_TYPE,
 } from './career-import';
 import { defaultUmaState } from './uma-state';
+import type { RosterCourse } from './roster/roster-mapping';
+
+/** Turf sprint: the selected course these fixtures import for. */
+const COURSE: RosterCourse = { surface: 1, distanceType: 1 };
+const convertCareerDump = (obj: any, file?: string) => {
+	const imp = convertRaw(obj, file);
+	return imp ? applyCareerCourse(imp, COURSE) : imp;
+};
 
 /** A real outfit so the outfit-lookup warning stays quiet in the base fixture. */
 const OUTFIT = '101002';
@@ -79,7 +87,7 @@ test('maps the uma: outfit, stars, stats, aptitudes, style, mood', (t) => {
 	t.equal(imp.uma.starCount, 5, '4 limit breaks = 5 stars');
 	t.equal(imp.uma.speed, 1600, 'speed');
 	t.equal(imp.uma.wisdom, 990, 'wiz maps to wisdom');
-	t.equal(imp.uma.distanceAptitude, 'S', 'best of the four distances (mile 8 = S)');
+	t.equal(imp.uma.distanceAptitude, 'A', 'the selected course grade (turf sprint: short 7 = A), not best mile 8');
 	t.equal(imp.uma.surfaceAptitude, 'A', 'turf 7 = A');
 	t.equal(imp.uma.strategy, 'Senkou', 'runningStyle 2 = Senkou');
 	t.equal(imp.uma.strategyAptitude, 'A', 'the running style’s own grade (senko 7 = A)');
@@ -394,7 +402,7 @@ test('maps a snapshot: outfit, stars, stats, aptitudes, style, mood, unique leve
 	t.equal(imp.uma.starCount, 5, 'rarity 4 is 5 stars');
 	t.equal(imp.uma.speed, 1597, 'speed');
 	t.equal(imp.uma.wisdom, 955, 'wiz maps to wisdom');
-	t.equal(imp.uma.distanceAptitude, 'S', 'best of the four distances (mile 8 = S)');
+	t.equal(imp.uma.distanceAptitude, 'A', 'the selected course grade (turf sprint: short 7 = A), not best mile 8');
 	t.equal(imp.uma.surfaceAptitude, 'A', 'turf 7 = A');
 	t.equal(imp.uma.strategy, 'Senkou', 'race_running_style 2 = Senkou');
 	t.equal(imp.uma.strategyAptitude, 'A', 'that style’s own grade (senko 7 = A)');
@@ -408,6 +416,51 @@ test('maps a snapshot: outfit, stars, stats, aptitudes, style, mood, unique leve
 	t.ok(imp.summary.includes('turn 78') && imp.summary.includes('2941 SP'), 'the summary names the turn and the SP');
 	t.notOk(imp.warnings.filter((w) => !/pool comes from the hint tiers/.test(w)).length,
 		`the one note is the pool one: ${imp.warnings.join(' | ')}`);
+	t.end();
+});
+
+test('aptitudes follow the selected course: dirt and the chosen distance', (t) => {
+	const raw = convertRaw(snapshot({
+		proper_ground_turf: 7, proper_ground_dirt: 2,
+		proper_distance_short: 8, proper_distance_long: 6,
+	}))!;
+	const dirtLong = applyCareerCourse(raw, { surface: 2, distanceType: 4 });
+	t.equal(dirtLong.uma.surfaceAptitude, 'F', 'dirt 2 = F, not turf 7 = A');
+	t.equal(dirtLong.uma.distanceAptitude, 'B', 'long 6 = B, not best short 8 = S');
+	t.ok(dirtLong.summary.includes('aptitudes for Dirt Long'), `summary names the course: ${dirtLong.summary}`);
+	t.equal(dirtLong.aptitudes.applied?.label, 'Dirt Long', 'and the applied course is kept with the grades');
+	t.deepEqual(JSON.parse(JSON.stringify(dirtLong.aptitudes)), dirtLong.aptitudes, 'aptitudes is plain JSON');
+	const merged = mergeCareerUma(defaultUmaState, dirtLong);
+	t.equal(merged.surfaceAptitude, 'F');
+	t.equal(merged.distanceAptitude, 'B');
+	t.end();
+});
+
+test('course aptitude fix offers the selected course grades while the letters match', (t) => {
+	const grades = {
+		distanceShort: 7, distanceMile: 8, distanceMiddle: 3, distanceLong: 1,
+		groundTurf: 7, groundDirt: 2,
+	};
+	const sapporo = { surface: 1, distanceType: 1, distance: 1200, raceTrackId: 10001 };
+	const tokyoMile = { surface: 1, distanceType: 2, distance: 1600, raceTrackId: 10006 };
+	const tokyoSprint = { surface: 1, distanceType: 1, distance: 1200, raceTrackId: 10006 };
+	const raw = convertRaw(snapshot())!;
+	const imp = applyCareerCourse(raw, sapporo);
+	t.equal(imp.aptitudes.applied?.label, 'Sapporo 1200m Turf');
+	const current = { surface: imp.uma.surfaceAptitude!, distance: imp.uma.distanceAptitude! };
+	t.equal(courseAptitudeFix(imp.aptitudes, current, sapporo), null, 'same course, same grades: no offer');
+	const fix = courseAptitudeFix(imp.aptitudes, current, tokyoMile)!;
+	t.equal(fix.lead, 'These grades are for Sapporo 1200m Turf.');
+	t.equal(fix.action, 'Use the grades for Tokyo 1600m Turf (A/S)');
+	t.equal(fix.surface, 'A');
+	t.equal(fix.distance, 'S');
+	t.equal(courseAptitudeFix(imp.aptitudes, { surface: 'A', distance: 'S' }, tokyoMile), null,
+		'edited distance: no offer');
+	t.equal(courseAptitudeFix(imp.aptitudes, { surface: 'A', distance: 'A' }, tokyoSprint), null,
+		'other course has the same surface and distance letters: no offer');
+	t.equal(courseAptitudeFix({ grades }, current, tokyoMile), null, 'no applied course: no offer');
+	t.equal(courseAptitudeFix(imp.aptitudes, current, tokyoMile)?.action, 'Use the grades for Tokyo 1600m Turf (A/S)',
+		'the offer returns once the letters match the applied ones again');
 	t.end();
 });
 
@@ -569,8 +622,8 @@ test('reports what a snapshot cannot give', (t) => {
 	const noWiz = convertCareerDump(snapshot({ wiz: undefined }))!;
 	t.ok(noWiz.warnings.some((w) => /Only 4 of 5 stats/.test(w)), 'a missing stat is reported');
 
-	const noDist = convertCareerDump(snapshot({ proper_distance_long: undefined }))!;
-	t.ok(noDist.warnings.some((w) => /Distance aptitudes incomplete/.test(w)), 'a missing distance grade is reported');
+	const noDist = convertCareerDump(snapshot({ proper_distance_short: undefined }))!;
+	t.ok(noDist.warnings.some((w) => /no readable sprint grade/.test(w)), 'a missing selected distance grade is reported');
 
 	const badOutfit = convertCareerDump(snapshot({ card_id: 99999900 }))!;
 	t.ok(badOutfit.warnings.some((w) => /not in the local uma data/.test(w)), 'unknown outfit reported');

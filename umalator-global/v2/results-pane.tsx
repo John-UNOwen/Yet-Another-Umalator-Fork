@@ -14,6 +14,9 @@ import { skillDisplayName } from './skill-name';
 import { CompareRoster, RunnerDetailsCard } from './compare-details';
 import type { RunnerTally } from './engines/globalsim/field-stats';
 import { hpSurvivalRate } from './engines/globalsim/metrics';
+import { buildHistogramBins, histogramBarSegments } from './histogram';
+import { staminaAdvice, staminaAdviceText } from './stamina-guidance';
+import { compareDisplayTallies } from './compare-display';
 
 // ============================================
 // TYPES
@@ -130,6 +133,8 @@ export interface GlobalSimStats {
 	distanceM: number;
 	sampleCount: number;
 	doneSeeds: number;
+	seedBase?: number;
+	paired?: boolean;
 	own?: [RunnerTally, RunnerTally];
 	skills?: [string[], string[]];
 }
@@ -225,33 +230,7 @@ interface HistogramProps {
 }
 
 function Histogram({ results, width = 400, height = 100, markerValue }: HistogramProps) {
-	const { bins, maxCount } = useMemo(() => {
-		if (results.length === 0) return { bins: [], maxCount: 0 };
-
-		// A loop, not Math.min(...results): spreading over ~130k margins overflows the call stack.
-		let min = Infinity, max = -Infinity;
-		for (const v of results) { if (v < min) min = v; if (v > max) max = v; }
-		const range = max - min || 1;
-		const binCount = 30;
-		const binWidth = range / binCount;
-
-		const bins: { start: number; end: number; count: number }[] = [];
-		for (let i = 0; i < binCount; i++) {
-			bins.push({
-				start: min + i * binWidth,
-				end: min + (i + 1) * binWidth,
-				count: 0
-			});
-		}
-
-		results.forEach(val => {
-			const idx = Math.min(Math.floor((val - min) / binWidth), binCount - 1);
-			bins[idx].count++;
-		});
-
-		const maxCount = Math.max(...bins.map(b => b.count));
-		return { bins, maxCount };
-	}, [results]);
+	const { bins, maxCount } = useMemo(() => buildHistogramBins(results), [results]);
 
 	if (bins.length === 0) {
 		return <div class="v2-histogram-empty">No data</div>;
@@ -259,21 +238,25 @@ function Histogram({ results, width = 400, height = 100, markerValue }: Histogra
 
 	const barWidth = width / bins.length;
 	const padding = 2;
+	const plotHeight = height - 20;
 
 	return (
 		<svg class="v2-histogram" width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
 			{bins.map((bin, i) => {
-				const barHeight = maxCount > 0 ? (bin.count / maxCount) * (height - 20) : 0;
-				const isPositive = bin.start >= 0;
+				const segments = histogramBarSegments(bin, maxCount, plotHeight);
 				return (
-					<rect
-						key={i}
-						x={i * barWidth + padding / 2}
-						y={height - 20 - barHeight}
-						width={barWidth - padding}
-						height={barHeight}
-						class={isPositive ? 'uma2' : 'uma1'}
-					/>
+					<Fragment key={i}>
+						{segments.map((seg) => (
+							<rect
+								key={seg.kind}
+								x={i * barWidth + padding / 2}
+								y={plotHeight - seg.offset - seg.height}
+								width={barWidth - padding}
+								height={seg.height}
+								class={seg.kind}
+							/>
+						))}
+					</Fragment>
 				);
 			})}
 			{/* Zero line */}
@@ -367,7 +350,7 @@ function UmaStatsCard({ label, snapshot, umaIndex, staminaStats, allruns, colorC
 					<div class="v2-stat-item">
 						<Shield size={14} />
 						<span class="value">{Number.isNaN(stamina.staminaSurvivalRate) ? '—' : stamina.staminaSurvivalRate.toFixed(1) + '%'}</span>
-						<span class="label">HP Survival</span>
+						<span class="label">HP never ran out</span>
 					</div>
 				</div>
 
@@ -501,6 +484,7 @@ function GlobalSimStatsBlock({ gs, isRunning }: { gs: GlobalSimStats; isRunning:
 	};
 	const survival = (left: number[] | undefined, n: number | undefined) => left && n != null ? hpSurvivalRate(left, n, survivalM) : NaN;
 	const hasSpurt = Number.isFinite(gs.fullSpurtRate1 ?? NaN) || Number.isFinite(gs.fullSpurtRate2 ?? NaN);
+	const advice = staminaAdvice(gs);
 	const racers = gs.placing1.length;
 	const layoutNote = gs.fieldLayout === 'h2h'
 		? `Head-to-head: both umas in every race + ${racers - 2} mob${racers === 3 ? '' : 's'}, mirrored gate pairs; margin = averaged finish difference.`
@@ -516,6 +500,11 @@ function GlobalSimStatsBlock({ gs, isRunning }: { gs: GlobalSimStats; isRunning:
 						: gs.elapsedMs > 0 ? `${(gs.elapsedMs / 1000).toFixed(1)} s · ${gs.threads} threads` : ''}
 				</span>
 			</div>
+			{advice.length > 0 && (
+				<div className="v2-opt-notice v2-stamina-advice" role="status">
+					{staminaAdviceText(advice)}
+				</div>
+			)}
 			<div className="v2-gs-tiles">
 				<GsTile label="Uma 1 ahead"><span class="uma1">{pct(gs.winRateUma1)}</span></GsTile>
 				<GsTile label="Uma 2 ahead"><span class="uma2">{pct(gs.winRateUma2)}</span></GsTile>
@@ -588,6 +577,8 @@ interface V2ResultsPaneProps {
 	roster?: CompareRoster | null;
 	/** The umas, course, conditions or field changed since these results were run. */
 	dirty?: boolean;
+	/** The user stopped this run before it covered the requested samples. */
+	stopped?: boolean;
 	/** Uma 1 and Uma 2 are the same build (the run's, or the current ones before a run). */
 	sameUmas?: boolean;
 	/** Opens the uma editor, from the same-build notice. */
@@ -604,11 +595,18 @@ function SameUmasNotice({ onEditUmas }: { onEditUmas?: () => void }) {
 	);
 }
 
-export function V2ResultsPane({ results, isRunning, progress, onRunSimulation, displayRun, onDisplayRunChange, roster, dirty, sameUmas, onEditUmas }: V2ResultsPaneProps) {
+export function V2ResultsPane({ results, isRunning, progress, onRunSimulation, displayRun, onDisplayRunChange, roster, dirty, stopped, sameUmas, onEditUmas }: V2ResultsPaneProps) {
 
 	const stats = useMemo(() => {
 		if (!results) return null;
 		return calcStats(results.results);
+	}, [results]);
+
+	const displayTallies = useMemo(() => {
+		const gs = results?.globalsim;
+		if (!gs) return null;
+		const own = compareDisplayTallies(gs);
+		return own ? { ...gs, ...own } : gs;
 	}, [results]);
 
 	const currentSnapshot = useMemo(() => {
@@ -643,16 +641,27 @@ export function V2ResultsPane({ results, isRunning, progress, onRunSimulation, d
 		);
 	}
 
+	const gs = results.globalsim;
 	return (
 		<div class="v2-results-pane">
+			{stopped && !isRunning && gs && gs.doneSeeds < gs.sampleCount && (
+				<div class="v2-opt-notice" role="status">
+					Stopped at {gs.doneSeeds.toLocaleString('en-US')} of {gs.sampleCount.toLocaleString('en-US')} samples.
+				</div>
+			)}
 			{dirty && !isRunning && (
 				<div class="v2-opt-notice warn" role="status">
-					The umas, course, conditions or field changed since this run, so these results are for the old setup. Press RUN to update them.
+					The umas, course, conditions, field or run settings changed since this run, so these results are for the old setup. Press RUN to update them.
 				</div>
 			)}
 			{sameUmas && !isRunning && <SameUmasNotice onEditUmas={onEditUmas} />}
 			{/* Summary stats */}
 			<ResultsSummary stats={stats!} samples={results.results.length} displayRun={displayRun} />
+			{gs?.seedBase != null && (
+				<div class="v2-run-meta">
+					Run: {gs.sampleCount.toLocaleString('en-US')} samples, seed {gs.seedBase}, {gs.paired ? 'paired seeds' : 'unpaired seeds'}.
+				</div>
+			)}
 
 			{/* Histogram */}
 			<div class="v2-results-histogram">
@@ -663,8 +672,8 @@ export function V2ResultsPane({ results, isRunning, progress, onRunSimulation, d
 			{results.globalsim && <GlobalSimStatsBlock gs={results.globalsim} isRunning={isRunning} />}
 
 			{/* The two builds' places and skills */}
-			{results.globalsim?.own && results.globalsim.skills && (
-				<RunnerDetailsCard tallies={results.globalsim as any} roster={roster ?? null} />
+			{results.globalsim?.own && results.globalsim.skills && displayTallies && (
+				<RunnerDetailsCard tallies={displayTallies as any} roster={roster ?? null} />
 			)}
 
 			{/* Run selector */}

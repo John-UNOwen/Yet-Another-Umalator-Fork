@@ -225,6 +225,9 @@ export interface GlobalsimStatsBlock {
 	distanceM: number;
 	sampleCount: number;   // target
 	doneSeeds: number;     // paired so far
+	/** The run's own seed and paired-stream setting. */
+	seedBase: number;
+	paired: boolean;
 	/** Uma 1's and Uma 2's own places and skill activations, every layout. */
 	own: [RunnerTally, RunnerTally];
 	/** One tally per field runner in field order, or empty when field records were not asked. */
@@ -586,6 +589,8 @@ function buildResults(
 			distanceM: input.distance,
 			sampleCount: input.sampleCount,
 			doneSeeds,
+			seedBase: input.seedBase,
+			paired: input.paired === true,
 			own: [cloneTally(tallies.own[0]), cloneTally(tallies.own[1])],
 			field: tallies.field.map(cloneTally),
 			fieldSeeds: tallies.fieldSeeds,

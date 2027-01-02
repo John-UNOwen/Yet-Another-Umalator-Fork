@@ -10,6 +10,7 @@ import { h } from 'preact';
 import type { ComponentChildren } from 'preact';
 import { useState, useRef, useEffect } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
+import { themePortalRoot } from './portal-root';
 
 export interface DropdownItem {
 	id: string;
@@ -140,7 +141,7 @@ export function Dropdown({
 				{trigger}
 			</div>
 
-			{isOpen && (portal ? (position && createPortal(menuContent, document.body)) : menuContent)}
+			{isOpen && (portal ? (position && createPortal(menuContent, themePortalRoot())) : menuContent)}
 		</div>
 	);
 }

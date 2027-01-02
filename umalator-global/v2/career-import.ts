@@ -79,6 +79,8 @@ import careerCardSkillsRaw from '../career-card-skills.json';
 import type { UmaState } from './uma-panel';
 import { uniqueSkillForUma } from '../../components/HorseDefTypes';
 import { FAST_LEARNER_PERCENT } from './skill-chart-utils';
+import { CourseShape, CourseAptitudeGrades, CourseAptitudeState, courseGrades, courseLabel, gradesFromAptitudes } from '../../components/course-aptitudes';
+import { leftOutSkillNames } from './left-out';
 
 /** The Hachimi dump's tag. `version` is a literal 1 with no versioning logic behind it. */
 export const CAREER_DUMP_KIND = 'hachimi-career-dump';
@@ -120,13 +122,28 @@ interface CareerRow {
 	OriginNeedPoint?: number;
 }
 
-export interface CareerImport {
+/** The grade fields the course offer needs, shared by a fresh import and a stored career. */
+export interface CareerAptitudeSource {
+	/** A stored career record keeps the outfit here. */
+	outfitId?: string;
+	uma?: {
+		outfitId?: string | null;
+		surfaceAptitude?: string;
+		distanceAptitude?: string;
+	};
+	aptitudes?: CourseAptitudeState;
+	summary?: string;
+}
+
+export interface CareerImport extends CareerAptitudeSource {
 	/** Source file name, for the message the pane shows. */
 	file: string;
 	/** Which format was read. Only the pool wording in the pane depends on it. */
 	format: 'dump' | 'snapshot';
 	/** Patch for the current uma; feed it over the existing state and revalidate. */
 	uma: Partial<UmaState>;
+	/** The file's own grades and the course they were applied for. Plain JSON. */
+	aptitudes: CourseAptitudeState;
 	/** skillId → hint level (1-5), the whole hint map of that career: it replaces the app's. */
 	hints: Map<string, number>;
 	/** Fast Learner: skills cost 10% less. `null` when the file has no condition field. */
@@ -280,21 +297,27 @@ function applyStats(uma: Partial<UmaState>, src: Record<string, any>, warnings: 
 }
 
 /**
- * Aptitudes and the running style, both read as the game's `ProperGrade` numbers
- * (1=G … 8=S) under the Hachimi names: `distanceShort` … `distanceLong`,
- * `groundTurf`, `runningStyle`, `styleNige`/`styleSenko`/`styleSashi`/`styleOikomi`.
+ * The file's raw grades on the game's `ProperGrade` scale (1=G … 8=S). The selected
+ * course picks the distance and surface grades later, in `applyCareerCourse`.
  */
-function applyAptitudes(uma: Partial<UmaState>, apt: Record<string, any>, warnings: string[]): void {
-	const distGrades = ['distanceShort', 'distanceMile', 'distanceMiddle', 'distanceLong']
-		.map((k) => (isNum(apt[k]) ? Math.round(apt[k]) : 0))
-		.filter((v) => v >= 1 && v <= 8);
-	if (distGrades.length === 4) {
-		uma.distanceAptitude = APT_LETTER[Math.max(...distGrades)];
-	} else {
-		warnings.push('Distance aptitudes incomplete; kept the current distance aptitude.');
-	}
-	if (isNum(apt.groundTurf)) uma.surfaceAptitude = APT_LETTER[clamp(Math.round(apt.groundTurf), 1, 8)];
+function readAptitudes(apt: Record<string, any>): CourseAptitudeGrades {
+	const grade = (k: string): number | null => {
+		if (!isNum(apt[k])) return null;
+		const v = Math.round(apt[k]);
+		return v >= 1 && v <= 8 ? v : null;
+	};
+	return {
+		distanceShort: grade('distanceShort'),
+		distanceMile: grade('distanceMile'),
+		distanceMiddle: grade('distanceMiddle'),
+		distanceLong: grade('distanceLong'),
+		groundTurf: grade('groundTurf'),
+		groundDirt: grade('groundDirt'),
+	};
+}
 
+/** The running style and its own grade. Distance and surface wait for the selected course. */
+function applyAptitudes(uma: Partial<UmaState>, apt: Record<string, any>, warnings: string[]): void {
 	// The strategy is the one the trainee actually runs; its own grade is the
 	// aptitude the sim multiplies with. Only a code with no name at all falls back
 	// to the best style grade, so the two fields stay consistent with each other.
@@ -316,6 +339,71 @@ function applyAptitudes(uma: Partial<UmaState>, apt: Record<string, any>, warnin
 		// Oonige is a race-only style: the career data has no grade column for it.
 		warnings.push(`${strategy} has no aptitude in the career data, so the strategy aptitude was left as it was.`);
 	}
+}
+
+/**
+ * Pick the surface and distance grades for the selected course. The optimizer pane
+ * holds this same import object, so the course is written onto it for the summary.
+ */
+export function applyCareerCourse(imp: CareerImport, course: CourseShape): CareerImport {
+	const picked = courseGrades(course, gradesFromAptitudes(imp.aptitudes.grades));
+	const uma = { ...imp.uma };
+	const warnings = [...imp.warnings];
+	const surface = picked.surface != null ? APT_LETTER[picked.surface] : null;
+	const distance = picked.distance != null ? APT_LETTER[picked.distance] : null;
+	if (surface) uma.surfaceAptitude = surface;
+	else warnings.push(`The file has no readable ${course.surface === 2 ? 'dirt' : 'turf'} grade, so the current surface aptitude was kept.`);
+	if (distance) uma.distanceAptitude = distance;
+	else {
+		const kind = ['', 'sprint', 'mile', 'middle', 'long'][clamp(course.distanceType, 1, 4)];
+		warnings.push(`The file has no readable ${kind} grade, so the current distance aptitude was kept.`);
+	}
+	const label = courseLabel(course);
+	imp.uma = uma;
+	imp.warnings = warnings;
+	imp.summary = `${imp.summary.split(' · aptitudes for ')[0]} · aptitudes for ${label}`;
+	if (surface && distance) imp.aptitudes.applied = { label, surface, distance };
+	else delete imp.aptitudes.applied;
+	return imp;
+}
+
+/** One-click grades for a course that differs from the applied one. */
+export interface CourseAptitudeFix {
+	lead: string;
+	action: string;
+	surface: string;
+	distance: string;
+	fromLabel: string;
+	toLabel: string;
+}
+
+/**
+ * The offer to re-apply raw grades to the selected course. Null when the current
+ * letters differ from the applied ones, a grade is missing, or both courses pick
+ * the same letters.
+ */
+export function courseAptitudeFix(
+	aptitudes: CourseAptitudeState | null | undefined,
+	current: { surface: string; distance: string },
+	course: CourseShape,
+): CourseAptitudeFix | null {
+	const applied = aptitudes?.applied;
+	if (!applied) return null;
+	if (current.surface !== applied.surface || current.distance !== applied.distance) return null;
+	const picked = courseGrades(course, gradesFromAptitudes(aptitudes.grades));
+	const surface = picked.surface != null ? APT_LETTER[picked.surface] : null;
+	const distance = picked.distance != null ? APT_LETTER[picked.distance] : null;
+	if (!surface || !distance) return null;
+	if (surface === applied.surface && distance === applied.distance) return null;
+	const toLabel = courseLabel(course);
+	return {
+		lead: `These grades are for ${applied.label}.`,
+		action: `Use the grades for ${toLabel} (${surface}/${distance})`,
+		surface,
+		distance,
+		fromLabel: applied.label,
+		toLabel,
+	};
 }
 
 /** Game motivation 1..5 (Awful…Great) → app mood -2..2. 0 is the game's
@@ -404,6 +492,7 @@ function convertHachimiDump(dump: any, file: string): CareerImport {
 	const uma: Partial<UmaState> = {};
 	const c = dump.character ?? {};
 	const apt = dump.aptitudes ?? {};
+	const grades = readAptitudes(apt);
 	const stats = dump.stats ?? {};
 
 	// ── Outfit + card level ───────────────────────────────────────────────────
@@ -442,7 +531,7 @@ function convertHachimiDump(dump: any, file: string): CareerImport {
 	const known = (id: string) => !!(skilldata as Record<string, any>)[id];
 	const owned: string[] = [];
 	const offered: string[] = [];
-	let dropped = 0;
+	const droppedIds: string[] = [];
 	let uniqueLv = 0;
 	// The unique skill id pattern depends on the outfit: 100xxx for outfit 01,
 	// 110xxx for 02, 120xxx for 03, so only the outfit can name it.
@@ -450,7 +539,7 @@ function convertHachimiDump(dump: any, file: string): CareerImport {
 	for (const r of rows) {
 		if (!isNum(r.SkillId)) continue;
 		const id = String(r.SkillId);
-		if (!known(id)) { dropped++; continue; }
+		if (!known(id)) { droppedIds.push(id); continue; }
 		if (r.IsGet === 1) {
 			owned.push(id);
 			// The outfit's unique skill row: its level is the app's uniqueLv.
@@ -461,7 +550,9 @@ function convertHachimiDump(dump: any, file: string): CareerImport {
 	}
 	if (owned.length) uma.skills = owned;
 	if (uniqueLv) uma.uniqueLv = uniqueLv;
-	if (dropped) warnings.push(`${dropped} skill id(s) in the dump are not in the local skill table and were skipped.`);
+	if (droppedIds.length) {
+		warnings.push(`${droppedIds.length} skill id(s) in the dump are not in the local skill table and were skipped: ${leftOutSkillNames(droppedIds).join(', ')}.`);
+	}
 
 	const { hints, sourced } = collectHints(rows, dump.skillTipsObserved, warnings);
 
@@ -492,7 +583,7 @@ function convertHachimiDump(dump: any, file: string): CareerImport {
 	if (fastLearner) parts.push(`Fast Learner: skills cost ${FAST_LEARNER_PERCENT}% less`);
 
 	return {
-		file, format: 'dump', uma, hints, fastLearner, budget, owned, offered, blocked: [],
+		file, format: 'dump', uma, aptitudes: { grades }, hints, fastLearner, budget, owned, offered, blocked: [],
 		summary: parts.join(' · '),
 		warnings,
 	};
@@ -506,6 +597,8 @@ function convertUmadumpCareer(snap: any, file: string): CareerImport {
 	const warnings: string[] = [];
 	const c = snap.single_mode_load_common.chara_info ?? {};
 	const uma: Partial<UmaState> = {};
+	const apt = snapshotAptitudes(c);
+	const grades = readAptitudes(apt);
 
 	// ── Outfit + card level ───────────────────────────────────────────────────
 	let outfitKnown = false;
@@ -525,7 +618,7 @@ function convertUmadumpCareer(snap: any, file: string): CareerImport {
 	}
 
 	const statsIn = applyStats(uma, c, warnings);
-	applyAptitudes(uma, snapshotAptitudes(c), warnings);
+	applyAptitudes(uma, apt, warnings);
 	applyMood(uma, c.motivation, warnings);
 	const fastLearner = snapshotFastLearner(c, warnings);
 	if (fastLearner !== null) uma.fastLearner = fastLearner;
@@ -533,19 +626,21 @@ function convertUmadumpCareer(snap: any, file: string): CareerImport {
 	// ── Skills: owned, unique level, blocked ids, and its hint pool ────────────
 	const known = (id: string) => !!(skilldata as Record<string, any>)[id];
 	const owned: string[] = [];
-	let dropped = 0;
+	const droppedIds: string[] = [];
 	let uniqueLv = 0;
 	const uniqueIds = uniqueIdsFor(c.card_id);
 	for (const s of Array.isArray(c.skill_array) ? c.skill_array : []) {
 		if (!isNum(s?.skill_id)) continue;
 		const id = String(s.skill_id);
-		if (!known(id)) { dropped++; continue; }
+		if (!known(id)) { droppedIds.push(id); continue; }
 		owned.push(id);
 		if (uniqueIds.has(id) && isNum(s.level)) uniqueLv = Math.max(uniqueLv, clamp(Math.round(s.level), 1, 6));
 	}
 	if (owned.length) uma.skills = owned;
 	if (uniqueLv) uma.uniqueLv = uniqueLv;
-	if (dropped) warnings.push(`${dropped} skill id(s) in the snapshot are not in the local skill table and were skipped.`);
+	if (droppedIds.length) {
+		warnings.push(`${droppedIds.length} skill id(s) in the snapshot are not in the local skill table and were skipped: ${leftOutSkillNames(droppedIds).join(', ')}.`);
+	}
 
 	const blocked: string[] = [];
 	for (const id of Array.isArray(c.disable_skill_id_array) ? c.disable_skill_id_array : []) {
@@ -573,7 +668,7 @@ function convertUmadumpCareer(snap: any, file: string): CareerImport {
 	if (fastLearner) parts.push(`Fast Learner: skills cost ${FAST_LEARNER_PERCENT}% less`);
 
 	return {
-		file, format: 'snapshot', uma, hints, fastLearner, budget, owned,
+		file, format: 'snapshot', uma, aptitudes: { grades }, hints, fastLearner, budget, owned,
 		offered, blocked,
 		summary: parts.join(' · '),
 		warnings,
@@ -588,6 +683,7 @@ function snapshotAptitudes(c: Record<string, any>): Record<string, any> {
 		distanceMiddle: c.proper_distance_middle,
 		distanceLong: c.proper_distance_long,
 		groundTurf: c.proper_ground_turf,
+		groundDirt: c.proper_ground_dirt,
 		runningStyle: c.race_running_style,
 		styleNige: c.proper_running_style_nige,
 		styleSenko: c.proper_running_style_senko,
@@ -720,14 +816,19 @@ function snapshotPool(tiers: HintTier[], outfitSkills: string[], owned: string[]
  * career format, or it does not parse. It never rejects, so the caller can just
  * show what came back.
  */
-export function pickCareerDump(): Promise<CareerImport | null> {
+export function pickCareerDump(onError?: (message: string) => void): Promise<CareerImport | null> {
 	return new Promise((resolve) => {
 		const input = document.createElement('input');
 		input.type = 'file';
 		input.accept = '.json,application/json';
-		// Cancelling the dialog fires `cancel`, never `change`.
-		input.addEventListener('cancel', () => resolve(null));
+		// Cancelling the dialog fires `cancel`, never `change`. Some engines fire cancel as
+		// the dialog opens, so give change a moment to arrive before settling on null.
+		let cancelTimer: number | undefined;
+		input.addEventListener('cancel', () => {
+			cancelTimer = window.setTimeout(() => resolve(null), 500);
+		});
 		input.onchange = async () => {
+			clearTimeout(cancelTimer);
 			const file = (input.files && input.files[0]) || null;
 			if (!file) { resolve(null); return; }
 			let imp: CareerImport | null = null;
@@ -743,7 +844,10 @@ export function pickCareerDump(): Promise<CareerImport | null> {
 			} catch (e) {
 				why = `${file.name} could not be read: ${e instanceof Error ? e.message : String(e)}`;
 			}
-			if (why) alert(why);
+			if (why) {
+				if (onError) onError(why);
+				else console.error(why);
+			}
 			resolve(imp);
 		};
 		input.click();

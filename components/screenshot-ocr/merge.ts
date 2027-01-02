@@ -15,6 +15,8 @@ export interface Read {
 	stats?: Partial<Record<StatKey, number>>;
 	aptitudes?: Partial<Record<AptitudeKey, Grade>>;
 	skills?: SkillRead[];
+	/** Skill lines the reader saw but could not match to a Global skill. */
+	unmatchedSkills?: string[];
 	name?: string;
 	epithet?: string;
 	star?: number;
@@ -31,6 +33,8 @@ export interface MergedRead {
 	stats: Record<StatKey, Agreed<number>>;
 	aptitudes: Record<AptitudeKey, Agreed<Grade>>;
 	skills: SkillRead[];
+	/** Skill lines across the screenshots that matched no Global skill, in read order. */
+	unmatchedSkills: string[];
 	name: Agreed<string>;
 	epithet: Agreed<string>;
 	star: Agreed<number>;
@@ -109,10 +113,17 @@ export function mergeReads(reads: readonly Read[]): MergedRead {
 	for (const label of STAT_LABELS) stats[label] = agree(reads.map((r) => r.stats?.[label]));
 	const aptitudes = {} as Record<AptitudeKey, Agreed<Grade>>;
 	for (const key of Object.keys(APTITUDE_WORDS) as AptitudeKey[]) aptitudes[key] = agree(reads.map((r) => r.aptitudes?.[key]));
+	const unmatchedSkills: string[] = [];
+	for (const read of reads) {
+		for (const text of read.unmatchedSkills ?? []) {
+			if (!unmatchedSkills.includes(text)) unmatchedSkills.push(text);
+		}
+	}
 	return {
 		stats,
 		aptitudes,
 		skills: mergeSkills(reads),
+		unmatchedSkills,
 		name: agree(reads.map((r) => r.name)),
 		epithet: agree(reads.map((r) => r.epithet)),
 		star: agree(reads.map((r) => r.star)),

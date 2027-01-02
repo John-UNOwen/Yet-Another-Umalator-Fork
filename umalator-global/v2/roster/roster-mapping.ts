@@ -16,14 +16,12 @@ import skilldata from '../../skill_data.json';
 import umas from '../../umas.json';
 import icons from '../../../icons.json';
 import { resolveBase } from '../../../components/base-path';
+import { CourseShape, CourseAptitudeGrades, courseGrades } from '../../../components/course-aptitudes';
+import { uniqueSkillForUma } from '../../../components/HorseDefTypes';
 
 export type AptLetter = 'S' | 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G';
 
-/** Subset of course_data.json we need. Surface: Turf=1, Dirt=2. DistanceType: Short=1, Mile=2, Mid=3, Long=4. */
-export interface RosterCourse {
-	surface: number;
-	distanceType: number;
-}
+export type RosterCourse = CourseShape;
 
 // Roster encodes 1=G .. 8=S (v4 reads 3 bits +1 => 1-8; v1/v2 read 4 bits => 0-9).
 // Index by the raw value; the duplicated G/S ends clamp v1/v2's wider range.
@@ -92,25 +90,71 @@ export function getCharInfo(card_id: number): { charName: string; outfitName: st
 	return { charName, outfitName, iconSrc };
 }
 
+function clampStars(v: number): 1 | 2 | 3 | 4 | 5 {
+	return Math.max(1, Math.min(5, Math.round(v))) as 1 | 2 | 3 | 4 | 5;
+}
+
+function outfitBaseStars(card_id: number): number | null {
+	const charId = String(Math.floor(card_id / 100));
+	const outfit = (umas as any)[charId]?.outfits?.[String(card_id)];
+	return typeof outfit?.rarity === 'number' ? outfit.rarity : null;
+}
+
+/**
+ * Star level from the raw rarity when the record carries it (data.json). A share code has
+ * no rarity, so the outfit's base rarity and which unique skill form the record owns are
+ * the safest stand-ins.
+ */
+export function rosterStars(uma: DecodedUma): 1 | 2 | 3 | 4 | 5 {
+	if (typeof uma.rarity === 'number' && Number.isFinite(uma.rarity)) return clampStars(uma.rarity);
+	const base = outfitBaseStars(uma.card_id);
+	const ids = new Set(uma.skills.map(s => String(s.id)));
+	const high = uniqueSkillForUma(String(uma.card_id), 3);
+	if (high && ids.has(high)) return clampStars(Math.max(base ?? 3, 3));
+	const low = uniqueSkillForUma(String(uma.card_id), 2);
+	if (low && ids.has(low)) return clampStars(base == null ? 2 : Math.min(base, 2));
+	return clampStars(base ?? 3);
+}
+
+/** The unique skill's own row is the real unique level. The star formula is only the fallback. */
+export function rosterUniqueLv(uma: DecodedUma, stars: number): number {
+	const uniqueId = uniqueSkillForUma(String(uma.card_id), stars as 1 | 2 | 3 | 4 | 5);
+	const row = uniqueId ? uma.skills.find(s => String(s.id) === uniqueId) : undefined;
+	if (row && Number.isFinite(row.level) && row.level >= 1) {
+		return Math.max(1, Math.min(6, Math.round(row.level)));
+	}
+	return stars % 3 + Math.floor(stars / 3);
+}
+
+/** The raw grades on the game's 1-8 scale, also for v1/v2's wider 0-9 range. */
+export function rosterAptitudes(uma: DecodedUma): CourseAptitudeGrades {
+	const grade = (v: number): number => Math.max(1, Math.min(8, Math.round(Number.isFinite(v) ? v : 1)));
+	return {
+		distanceShort: grade(uma.apt_short),
+		distanceMile: grade(uma.apt_mile),
+		distanceMiddle: grade(uma.apt_middle),
+		distanceLong: grade(uma.apt_long),
+		groundTurf: grade(uma.apt_turf),
+		groundDirt: grade(uma.apt_dirt),
+	};
+}
+
 export function decodedUmaToUmaState(uma: DecodedUma, course: RosterCourse): UmaState {
-	const surfaceApt = course.surface === 2 ? uma.apt_dirt : uma.apt_turf;
-	const distanceApt = [uma.apt_short, uma.apt_mile, uma.apt_middle, uma.apt_long][
-		Math.max(0, Math.min(3, course.distanceType - 1))
-	];
+	const picked = courseGrades(course, {
+		turf: uma.apt_turf, dirt: uma.apt_dirt,
+		short: uma.apt_short, mile: uma.apt_mile, middle: uma.apt_middle, long: uma.apt_long,
+	});
+	const surfaceApt = picked.surface ?? uma.apt_turf;
+	const distanceApt = picked.distance ?? uma.apt_mile;
 	const stratKey = bestStrategyKey(uma);
 	const strat = STRATEGIES.find(s => s.key === stratKey)!;
+	const stars = rosterStars(uma);
 
 	return {
 		...defaultUmaState,
 		outfitId: String(uma.card_id),
-		// talent_level is the awakening/star level (1-5), not the unique-skill level. v4
-		// encodes it as read(3)+1, so clamp: a corrupt code could yield up to 8, and
-		// starCount is typed 1|2|3|4|5.
-		starCount: Math.max(1, Math.min(5, uma.talent_level ?? 3)) as 1 | 2 | 3 | 4 | 5,
-		uniqueLv: (() => {
-			const s = Math.max(1, Math.min(5, uma.talent_level ?? 3));
-			return s % 3 + Math.floor(s / 3); // v2's formula (uma-panel.tsx, the uniqueLv default)
-		})(),
+		starCount: stars,
+		uniqueLv: rosterUniqueLv(uma, stars),
 		speed: uma.speed,
 		stamina: uma.stamina,
 		power: uma.power,
